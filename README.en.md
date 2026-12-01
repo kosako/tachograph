@@ -323,8 +323,11 @@ tacho setup swiftbar --write   # put tacho.30s.sh in that plugin folder
 (plugins launched by SwiftBar don't see your shell's PATH). With `--write` it
 reads the plugin folder from SwiftBar's settings and writes the plugin there;
 without it, it just prints the plugin. If the folder already has a tacho
-plugin (`tacho.*.sh`), it is replaced under the same name and the old file is
-saved as `~/.config/tachograph/swiftbar-plugin.bak`. Run it again after moving
+plugin (`tacho.*.sh`), it is replaced under the same name. The old file is
+first saved as `~/.config/tachograph/swiftbar-plugin.bak`. On later runs, no
+new backup is made if the replaced plugin matches that backup. Otherwise it
+is saved in the same folder as `swiftbar-plugin.<UTC YYYYmmddTHHMMSSZ>.bak`.
+Existing backups are never overwritten. Run it again after moving
 or reinstalling tacho (for an npm install, also after switching Node
 versions). `tacho doctor` warns when the tacho the plugin's `exec` line runs
 is missing, isn't executable, or is a different install than this one. It
