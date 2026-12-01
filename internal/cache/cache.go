@@ -269,8 +269,9 @@ func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, root stri
 		return nil, r
 	}
 	r.CollectedAt = ts
-	switch age := now.Sub(ts); {
-	case age < -statusClockSlack:
+	age := now.Sub(ts)
+	switch {
+	case afterClockSlack(ts, now):
 		// Observed after now: the clock was set back since the write, so the
 		// snapshot's age can't be told and it would pass as fresh until the
 		// clock caught up (#438, as #415 for status.json).
@@ -316,11 +317,17 @@ func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, root string)
 // callers merging them into a live payload's.
 // maxAge is measured from that observation, so limits that are only being
 // carried forward still age out (#186). Only a snapshot observed from root
-// is consulted (#321).
+// is consulted (#321). A snapshot collected beyond the clock slack in the
+// future cannot carry limits forward (#508).
 func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, root string) ([]schema.Limit, string, time.Time, bool) {
 	snap, _ := readSnapshotFile(tool)
 	if snap == nil || !sameRoot(snap.Root, root) || len(snap.Limits) == 0 {
 		return nil, "", time.Time{}, false
+	}
+	if snap.CollectedAt != nil {
+		if collected, err := time.Parse(time.RFC3339, *snap.CollectedAt); err == nil && afterClockSlack(collected, now) {
+			return nil, "", time.Time{}, false
+		}
 	}
 	observed, ok := snap.limitsObservedAt()
 	if !ok || !observedWithin(observed, now, maxAge) {
@@ -331,6 +338,12 @@ func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, root s
 		return nil, "", time.Time{}, false
 	}
 	return limits, snap.Backend, observed, true
+}
+
+// afterClockSlack reports whether a timestamp is too far after now to trust
+// after the clock may have been set back (#438).
+func afterClockSlack(at, now time.Time) bool {
+	return now.Sub(at) < -statusClockSlack
 }
 
 // observedWithin reports whether an observation at observed is still usable
@@ -349,7 +362,7 @@ func dropFutureLimits(limits []schema.Limit, now time.Time) []schema.Limit {
 	var out []schema.Limit
 	for _, l := range limits {
 		if l.ObservedAt != nil {
-			if ts, err := time.Parse(time.RFC3339Nano, *l.ObservedAt); err == nil && now.Sub(ts) < -statusClockSlack {
+			if ts, err := time.Parse(time.RFC3339Nano, *l.ObservedAt); err == nil && afterClockSlack(ts, now) {
 				continue
 			}
 		}

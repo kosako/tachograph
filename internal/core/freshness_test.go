@@ -99,6 +99,30 @@ func TestSnapshotFromTheFutureYieldsToTranscript(t *testing.T) {
 	}
 }
 
+func TestMergeSnapshotLimitsDoesNotCarryFutureSnapshot(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T12:05:00Z")
+	collected := now.Add(10 * time.Minute).Format(time.RFC3339)
+	observed := now.Add(-time.Hour)
+	observedAt := observed.Format(time.RFC3339)
+	reset := now.Add(time.Hour).Format(time.RFC3339)
+	pct := 42.0
+	snap := schema.Tool{
+		Tool:        schema.ToolClaudeCode,
+		Backend:     schema.BackendSubscription,
+		CollectedAt: &collected,
+		Limits:      []schema.Limit{{Window: schema.WindowFiveHour, UsedPct: &pct, ObservedAt: &observedAt, ResetsAt: &reset}},
+	}
+	if err := cache.WriteSnapshot(snap, observed, claudeRoot); err != nil {
+		t.Fatal(err)
+	}
+	live := schema.Tool{Tool: schema.ToolClaudeCode, Backend: schema.BackendSubscription}
+	mergeSnapshotLimits(&live, now, claudeRoot)
+	if len(live.Limits) != 0 {
+		t.Errorf("Limits = %+v, want none carried from a future snapshot", live.Limits)
+	}
+}
+
 // collected_at keeps whole seconds, so a transcript response 0.9s after a
 // stale snapshot reads as the snapshot's second. The transcript is fresh, so
 // it is the newer observation and wins the tie instead of leaving the stale
