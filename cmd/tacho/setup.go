@@ -164,14 +164,25 @@ func runSetupSwiftBar(args []string) int {
 	// Replace an installed tacho plugin in place, keeping its name (the name
 	// carries the refresh interval); otherwise add tacho.30s.sh. A folder that
 	// can't be listed could hide an installed plugin, so nothing is written.
-	path, err := tachoPluginIn(dir)
+	plugins, err := tachoPluginsIn(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tacho: cannot read SwiftBar's plugin folder:", err)
 		return 1
 	}
+	if len(plugins) > 1 {
+		fmt.Fprintln(os.Stderr, "tacho: multiple tacho plugins found in SwiftBar's plugin folder; keep one and remove or move the others, then run this again:")
+		for _, plugin := range plugins {
+			fmt.Fprintln(os.Stderr, "  "+plugin)
+		}
+		return 1
+	}
+	path := ""
+	if len(plugins) == 1 {
+		path = plugins[0]
+	}
 	if path == "" {
 		// A tacho plugin linked in from elsewhere is still the installed one
-		// when its link can't be resolved, though tachoPluginIn doesn't count
+		// when its link can't be resolved, though tachoPluginsIn doesn't count
 		// it: adding tacho.30s.sh beside it would leave two plugins once the
 		// link is mended, so nothing is written (#413).
 		link, err := unresolvedPluginLink(dir)
