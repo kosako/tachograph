@@ -203,8 +203,8 @@ func Load() Table {
 }
 
 // Validate reports whether b decodes as a pricing.json the way Load reads it.
-// Load ignores the whole file on any decode error — a wrongly typed value as
-// much as a syntax error — so doctor uses this to surface both (#260).
+// Load ignores the whole file on any decode or rate error, so doctor uses this
+// to surface invalid values (#260).
 func Validate(b []byte) error {
 	_, err := parseOverrides(b)
 	return err
@@ -213,8 +213,25 @@ func Validate(b []byte) error {
 // parseOverrides is the single decode path shared by Load and Validate.
 func parseOverrides(b []byte) (map[string]rateOverride, error) {
 	var over map[string]rateOverride
-	err := json.Unmarshal(b, &over)
-	return over, err
+	if err := json.Unmarshal(b, &over); err != nil {
+		return nil, err
+	}
+	for model, rate := range over {
+		for _, field := range []struct {
+			name  string
+			value *float64
+		}{
+			{"input", rate.In},
+			{"output", rate.Out},
+			{"cache_read", rate.CacheRead},
+			{"cache_write", rate.CacheWrite},
+		} {
+			if field.value != nil && *field.value < 0 {
+				return nil, fmt.Errorf("model %q: %s must not be negative", model, field.name)
+			}
+		}
+	}
+	return over, nil
 }
 
 // rateOverride mirrors Rate with pointer fields so an omitted price keeps the

@@ -503,9 +503,9 @@ standard speed is priced at the standard rate even with `/fast` on, and a
 premium. Models not in the price table still count toward the
 token total, but are excluded from the cost calculation and the cost total (if
 no priced model ran that day, cost shows as unknown, `--`). If `pricing.json`
-can't be parsed (bad JSON, or a value of the wrong type), the whole file is
-ignored and the built-in prices stand; `tacho doctor` flags both syntax errors
-and wrongly typed values.
+can't be parsed (bad JSON, a value of the wrong type, or a negative rate), the
+whole file is ignored and the built-in prices stand; `tacho doctor` flags syntax
+errors, wrongly typed values, and negative rates.
 
 ### Per-day cost / tokens (`tacho daily`)
 
