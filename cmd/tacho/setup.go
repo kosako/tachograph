@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/kosako/tachograph/internal/agentpath"
 	"github.com/kosako/tachograph/internal/atomicfile"
@@ -30,6 +31,8 @@ when that is set.
 // writeBackup writes the backup of the settings or plugin --write is about to
 // replace; tests make it fail to check that nothing is replaced then (#445).
 var writeBackup = atomicfile.Write
+
+var swiftBarBackupNow = time.Now
 
 func runSetup(args []string) int {
 	if len(args) > 0 && args[0] == "swiftbar" {
@@ -200,11 +203,37 @@ func runSetupSwiftBar(args []string) int {
 			fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
 			return 1
 		}
-		if err := writeBackup(bak, existing, 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
+		if _, err := os.Lstat(bak); err == nil {
+			info, err := os.Stat(bak)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "tacho: cannot check the backup:", err)
+				return 1
+			}
+			if !info.Mode().IsRegular() {
+				fmt.Fprintln(os.Stderr, "tacho: the backup "+bak+" is not a regular file; move it aside and re-run")
+				return 1
+			}
+			previous, err := os.ReadFile(bak)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "tacho: cannot read the backup:", err)
+				return 1
+			}
+			if string(previous) == string(existing) {
+				bak = ""
+			} else {
+				bak = filepath.Join(cfgDir, "swiftbar-plugin."+swiftBarBackupNow().UTC().Format("20060102T150405Z")+".bak")
+			}
+		} else if !os.IsNotExist(err) {
+			fmt.Fprintln(os.Stderr, "tacho: cannot check the backup:", err)
 			return 1
 		}
-		fmt.Println("Backed up the previous plugin to " + bak + " (copy back any export lines you added)")
+		if bak != "" {
+			if err := writeExclusiveSwiftBarBackup(bak, existing); err != nil {
+				fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
+				return 1
+			}
+			fmt.Println("Backed up the previous plugin to " + bak + " (copy back any export lines you added)")
+		}
 	}
 	// 0755: SwiftBar runs the plugin, so it must be executable.
 	if err := atomicfile.WriteThrough(path, []byte(plugin), 0o755); err != nil {
@@ -214,6 +243,24 @@ func runSetupSwiftBar(args []string) int {
 	fmt.Println("Wrote the SwiftBar plugin to " + path + " (runs " + exe + ")")
 	fmt.Println("SwiftBar picks it up on its next refresh.")
 	return 0
+}
+
+// Link a complete temporary backup into place so an existing name cannot be
+// replaced, even if another setup run chose it at the same time.
+func writeExclusiveSwiftBarBackup(path string, content []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".swiftbar-plugin-*.tmp")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	if err := writeBackup(tempPath, content, 0o600); err != nil {
+		return err
+	}
+	return os.Link(tempPath, path)
 }
 
 // unresolvedPluginLink returns the first tacho plugin name (tacho.*.sh) in

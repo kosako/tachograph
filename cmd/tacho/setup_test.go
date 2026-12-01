@@ -783,6 +783,107 @@ func TestSetupSwiftBarWrite(t *testing.T) {
 	}
 }
 
+func TestSetupSwiftBarWriteKeepsEarlierBackups(t *testing.T) {
+	_, setting := isolateSwiftBar(t)
+	cfgDir := t.TempDir()
+	t.Setenv("TACHO_CONFIG_DIR", cfgDir)
+	*setting = t.TempDir()
+	origExe := resolveExe
+	resolveExe = func() string { return "/opt/tools/tacho" }
+	t.Cleanup(func() { resolveExe = origExe })
+	origNow := swiftBarBackupNow
+	swiftBarBackupNow = func() time.Time { return time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC) }
+	t.Cleanup(func() { swiftBarBackupNow = origNow })
+	plugin := filepath.Join(*setting, "tacho.30s.sh")
+	first := []byte("#!/bin/bash\nexport TACHO_APPEARANCE=light\nexec tacho swiftbar\n")
+	second := []byte("#!/bin/bash\nexport TACHO_SWIFTBAR_TEXT=1\nexec tacho swiftbar\n")
+	write := func(content []byte) string {
+		t.Helper()
+		if err := os.WriteFile(plugin, content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		out := capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+		if code != 0 {
+			t.Fatalf("--write returned %d", code)
+		}
+		return out
+	}
+	base := filepath.Join(cfgDir, "swiftbar-plugin.bak")
+	stamped := filepath.Join(cfgDir, "swiftbar-plugin.20261201T020304Z.bak")
+	if out := write(first); !strings.Contains(out, base) {
+		t.Errorf("first backup path missing from output: %q", out)
+	}
+	if out := write(first); strings.Contains(out, "Backed up") {
+		t.Errorf("matching backup was written again: %q", out)
+	}
+	if out := write(second); !strings.Contains(out, stamped) {
+		t.Errorf("dated backup path missing from output: %q", out)
+	}
+	for path, want := range map[string][]byte{base: first, stamped: second} {
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("backup %s = %q, %v; want %q", path, got, err, want)
+		}
+		requirePerm(t, path, 0o600)
+	}
+	backups, err := filepath.Glob(filepath.Join(cfgDir, "swiftbar-plugin*.bak"))
+	if err != nil || len(backups) != 2 {
+		t.Errorf("backups = %v, %v; want exactly two", backups, err)
+	}
+
+	// A third different plugin in the same second must not replace the dated backup.
+	third := []byte("#!/bin/bash\nexport PATH=/opt/homebrew/bin:$PATH\nexec tacho swiftbar\n")
+	if err := os.WriteFile(plugin, third, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var code int
+	capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+	if code != 1 {
+		t.Errorf("dated backup collision: exit = %d, want 1", code)
+	}
+	if got, _ := os.ReadFile(plugin); !bytes.Equal(got, third) {
+		t.Errorf("dated backup collision rewrote plugin to %q", got)
+	}
+	if got, _ := os.ReadFile(stamped); !bytes.Equal(got, second) {
+		t.Errorf("dated backup collision rewrote backup to %q", got)
+	}
+}
+
+func TestSetupSwiftBarWriteRefusesNonRegularBackup(t *testing.T) {
+	_, setting := isolateSwiftBar(t)
+	orig := resolveExe
+	resolveExe = func() string { return "/opt/tools/tacho" }
+	t.Cleanup(func() { resolveExe = orig })
+	for _, kind := range []string{"directory", "dangling link"} {
+		t.Run(kind, func(t *testing.T) {
+			cfgDir := t.TempDir()
+			t.Setenv("TACHO_CONFIG_DIR", cfgDir)
+			*setting = t.TempDir()
+			plugin := filepath.Join(*setting, "tacho.30s.sh")
+			old := []byte("#!/bin/bash\nexec tacho swiftbar\n")
+			if err := os.WriteFile(plugin, old, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			bak := filepath.Join(cfgDir, "swiftbar-plugin.bak")
+			if kind == "directory" {
+				if err := os.Mkdir(bak, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				symlinkOrSkip(t, filepath.Join(cfgDir, "missing"), bak)
+			}
+			var code int
+			capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+			if code != 1 {
+				t.Errorf("--write exit = %d, want 1", code)
+			}
+			if got, _ := os.ReadFile(plugin); !bytes.Equal(got, old) {
+				t.Errorf("plugin changed to %q", got)
+			}
+		})
+	}
+}
+
 // --write changes nothing when it can't do so safely: no config directory
 // for the backup, or a plugin folder it can't list (which could hide an
 // installed tacho plugin and leave two of them).
