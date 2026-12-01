@@ -232,6 +232,70 @@ func TestReadSnapshotLimits(t *testing.T) {
 	}
 }
 
+func TestReadSnapshotLimitsCollectedInFuture(t *testing.T) {
+	setCacheDir(t)
+	now := time.Now().Truncate(time.Second)
+	pct := 42.0
+	observed := now.Add(-time.Hour)
+	for _, tc := range []struct {
+		name      string
+		collected time.Time
+		want      bool
+	}{
+		{"past the clock slack", now.Add(statusClockSlack + time.Second), false},
+		{"within the clock slack", now.Add(time.Second), true},
+		{"old snapshot with recent limits", now.Add(-SnapshotMaxAge - time.Hour), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			collected := tc.collected.Format(time.RFC3339)
+			tool := schema.Tool{
+				Tool:        schema.ToolClaudeCode,
+				Backend:     schema.BackendSubscription,
+				CollectedAt: &collected,
+				Limits:      []schema.Limit{{Window: schema.WindowFiveHour, UsedPct: &pct}},
+			}
+			if err := WriteSnapshot(tool, observed, snapRoot); err != nil {
+				t.Fatal(err)
+			}
+			limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+			if ok != tc.want || (tc.want && len(limits) != 1) {
+				t.Errorf("ReadSnapshotLimits = %+v, %v; want ok %v", limits, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadSnapshotLimitsWithoutReadableCollectedAt(t *testing.T) {
+	setCacheDir(t)
+	now := time.Now().Truncate(time.Second)
+	observed := now.Add(-time.Hour)
+	pct := 42.0
+	invalid := "not-a-time"
+	for _, tc := range []struct {
+		name        string
+		collectedAt *string
+	}{
+		{"missing", nil},
+		{"unreadable", &invalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := schema.Tool{
+				Tool:        schema.ToolClaudeCode,
+				Backend:     schema.BackendSubscription,
+				CollectedAt: tc.collectedAt,
+				Limits:      []schema.Limit{{Window: schema.WindowFiveHour, UsedPct: &pct}},
+			}
+			if err := WriteSnapshot(tool, observed, snapRoot); err != nil {
+				t.Fatal(err)
+			}
+			limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+			if !ok || len(limits) != 1 {
+				t.Errorf("ReadSnapshotLimits = %+v, %v; want limits from the valid observation", limits, ok)
+			}
+		})
+	}
+}
+
 // After the clock was set back, a snapshot collected in the future isn't
 // served, and a window whose own observed_at is in the future is left out of
 // both readers: carried forward, it would win every merge against the live
