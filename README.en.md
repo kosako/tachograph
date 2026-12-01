@@ -325,8 +325,9 @@ reads the plugin folder from SwiftBar's settings and writes the plugin there;
 without it, it just prints the plugin. If the folder already has a tacho
 plugin (`tacho.*.sh`), it is replaced under the same name. If the folder has
 multiple tacho plugins, `--write` stops without writing; leave only one and
-run it again. The old file is first saved as
-`~/.config/tachograph/swiftbar-plugin.bak`. On later runs, no
+run it again. The old file is first saved as `swiftbar-plugin.bak` in the
+config directory (by default `~/.config/tachograph/`, or
+`$XDG_CONFIG_HOME/tachograph/` when `XDG_CONFIG_HOME` is set). On later runs, no
 new backup is made if the replaced plugin matches that backup. Otherwise it
 is saved in the same folder as `swiftbar-plugin.<UTC YYYYmmddTHHMMSSZ>.bak`.
 Existing backups are never overwritten. Run it again after moving
