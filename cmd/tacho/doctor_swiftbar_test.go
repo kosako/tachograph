@@ -207,3 +207,49 @@ func TestReportSwiftBarPlugin(t *testing.T) {
 		t.Errorf("unreadable plugin: got %q, want it to start with %q", out, want)
 	}
 }
+
+func TestReportSwiftBarMultiplePlugins(t *testing.T) {
+	home, setting := isolateSwiftBar(t)
+	*setting = t.TempDir()
+	first := filepath.Join(*setting, "tacho.1m.sh")
+	second := filepath.Join(*setting, "tacho.30s.sh")
+	if err := os.WriteFile(first, []byte(setup.SwiftBarPlugin("/nonexistent-506/tacho")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("#!/bin/bash\nexec tacho swiftbar\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defaultDir := filepath.Join(home, "Library", "Application Support", "SwiftBar", "Plugins")
+	if err := os.MkdirAll(defaultDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	later := filepath.Join(defaultDir, "tacho.5m.sh")
+	if err := os.WriteFile(later, []byte("#!/bin/bash\nexec tacho swiftbar\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
+	for _, want := range []string{
+		"warning: multiple tacho plugins",
+		"plugin found (" + first + ")",
+		"runs /nonexistent-506/tacho, which is missing or not executable",
+		"plugin found (" + second + ")",
+		"not checked — the plugin looks `tacho` up on the PATH",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output %q does not contain %q", out, want)
+		}
+	}
+	if strings.Index(out, first) > strings.Index(out, second) {
+		t.Errorf("plugin order in doctor output: %q", out)
+	}
+	if strings.Contains(out, later) {
+		t.Errorf("doctor included a plugin from a later folder: %q", out)
+	}
+
+	t.Setenv("SWIFTBAR_PLUGIN_PATH", second)
+	out = capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
+	if !strings.Contains(out, second) || strings.Contains(out, first) || strings.Contains(out, "multiple tacho plugins") {
+		t.Errorf("SWIFTBAR_PLUGIN_PATH did not select only the running plugin: %q", out)
+	}
+}

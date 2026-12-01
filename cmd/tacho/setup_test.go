@@ -783,6 +783,44 @@ func TestSetupSwiftBarWrite(t *testing.T) {
 	}
 }
 
+func TestSetupSwiftBarWriteRefusesMultiplePlugins(t *testing.T) {
+	_, setting := isolateSwiftBar(t)
+	*setting = t.TempDir()
+	cfgDir := t.TempDir()
+	t.Setenv("TACHO_CONFIG_DIR", cfgDir)
+	orig := resolveExe
+	resolveExe = func() string { return "/opt/tools/tacho" }
+	t.Cleanup(func() { resolveExe = orig })
+
+	plugins := map[string][]byte{
+		filepath.Join(*setting, "tacho.1m.sh"):  []byte("#!/bin/bash\nexec old-tacho swiftbar\n"),
+		filepath.Join(*setting, "tacho.30s.sh"): []byte("#!/bin/bash\nexec another-tacho swiftbar\n"),
+	}
+	for path, content := range plugins {
+		if err := os.WriteFile(path, content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var code int
+	stderr := capture(t, &os.Stderr, func() {
+		capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+	})
+	if code != 1 || !strings.Contains(stderr, "remove or move the others") {
+		t.Errorf("--write: exit %d, stderr %q; want refusal and remedy", code, stderr)
+	}
+	for path, content := range plugins {
+		if !strings.Contains(stderr, path) {
+			t.Errorf("stderr %q does not name %s", stderr, path)
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, content) {
+			t.Errorf("plugin %s = %q, %v; want unchanged %q", path, got, err, content)
+		}
+	}
+	if entries, err := os.ReadDir(cfgDir); err != nil || len(entries) != 0 {
+		t.Errorf("backup directory contains %v, %v; want empty", entries, err)
+	}
+}
+
 func TestSetupSwiftBarWriteKeepsEarlierBackups(t *testing.T) {
 	_, setting := isolateSwiftBar(t)
 	cfgDir := t.TempDir()

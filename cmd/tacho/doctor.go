@@ -309,11 +309,20 @@ func reportIntegrations(exe string) {
 // moved or removed (an npm install's path after switching Node) fails on
 // every run while its file is still found.
 func reportSwiftBarPlugin(exe string) {
-	plugin := findSwiftBarPlugin()
-	if plugin == "" {
+	plugins := findSwiftBarPlugins()
+	if len(plugins) == 0 {
 		fmt.Println("  SwiftBar:   plugin not found in the SwiftBar / xbar plugin folders — run `tacho setup swiftbar --write` (ignore this if you don't use SwiftBar)")
 		return
 	}
+	if len(plugins) > 1 {
+		fmt.Println("  SwiftBar:   warning: multiple tacho plugins found in " + filepath.Dir(plugins[0]))
+	}
+	for _, plugin := range plugins {
+		reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1)
+	}
+}
+
+func reportSwiftBarPluginFile(plugin, exe string, showOK bool) {
 	fmt.Println("  SwiftBar:   plugin found (" + plugin + ")")
 	var warning, note string
 	if script, err := readPluginScript(plugin); err != nil {
@@ -326,6 +335,9 @@ func reportSwiftBarPlugin(exe string) {
 	}
 	if note != "" {
 		fmt.Println("    note:     " + note)
+	}
+	if showOK && warning == "" && note == "" {
+		fmt.Println("    exec:     ok")
 	}
 }
 
@@ -591,31 +603,40 @@ func isInertShellByte(c byte) bool {
 // renaming the interval (tacho.1m.sh). SWIFTBAR_PLUGIN_PATH is the running
 // plugin file itself, set only when doctor runs from inside a plugin.
 func findSwiftBarPlugin() string {
-	if p := os.Getenv("SWIFTBAR_PLUGIN_PATH"); p != "" && isTachoPluginName(filepath.Base(p)) && isRegularFile(p) {
-		return p
-	}
-	for _, dir := range swiftBarPluginDirs() {
-		// A missing or unreadable folder just has no plugin to report.
-		if p, _ := tachoPluginIn(dir); p != "" {
-			return p
-		}
+	plugins := findSwiftBarPlugins()
+	if len(plugins) > 0 {
+		return plugins[0]
 	}
 	return ""
 }
 
-// tachoPluginIn returns the first tacho plugin file (tacho.*.sh) in dir, ""
-// when there is none, or the error listing dir.
-func tachoPluginIn(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
+func findSwiftBarPlugins() []string {
+	if p := os.Getenv("SWIFTBAR_PLUGIN_PATH"); p != "" && isTachoPluginName(filepath.Base(p)) && isRegularFile(p) {
+		return []string{p}
 	}
-	for _, e := range entries {
-		if p := filepath.Join(dir, e.Name()); isTachoPluginName(e.Name()) && isRegularFile(p) {
-			return p, nil
+	for _, dir := range swiftBarPluginDirs() {
+		// A missing or unreadable folder just has no plugin to report.
+		if plugins, _ := tachoPluginsIn(dir); len(plugins) > 0 {
+			return plugins
 		}
 	}
-	return "", nil
+	return nil
+}
+
+// tachoPluginsIn returns the regular tacho plugin files (tacho.*.sh) in dir,
+// or the error listing dir.
+func tachoPluginsIn(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var plugins []string
+	for _, e := range entries {
+		if p := filepath.Join(dir, e.Name()); isTachoPluginName(e.Name()) && isRegularFile(p) {
+			plugins = append(plugins, p)
+		}
+	}
+	return plugins, nil
 }
 
 // swiftBarPluginDirs lists the plugin folders to search: SwiftBar's
