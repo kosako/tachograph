@@ -631,6 +631,35 @@ func TestRenderHistory(t *testing.T) {
 	}
 }
 
+func TestRenderHistoryWithoutShownColumn(t *testing.T) {
+	t.Setenv("TACHO_SWIFTBAR_TEXT", "1")
+	now, _ := time.Parse(time.RFC3339, "2026-07-04T11:00:00+09:00")
+	s := schema.Status{Tools: []schema.Tool{tool(schema.ToolClaudeCode, false, 24, 41), tool(schema.ToolCodex, false, 7, 2)}}
+	hist := core.DailyHistory{
+		Days: []string{"2026-07-03", "2026-07-04"},
+		Tools: map[string][]*schema.Daily{
+			schema.ToolClaudeCode: {{Tokens: 1_000_000, CostUSD: usd(1)}, {Tokens: 2_000_000, CostUSD: usd(2.5)}},
+		},
+	}
+	for _, tc := range []struct {
+		name  string
+		tools []string
+	}{
+		{"no tools selected", []string{}},
+		{"selected tool has no column", []string{schema.ToolCodex}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Tools = tc.tools
+			got := (Renderer{}).Render(s, now, true, cfg, hist)
+			want := (Renderer{}).Render(s, now, true, cfg, core.DailyHistory{})
+			if got != want {
+				t.Errorf("history without a shown column added a section:\ngot:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 // A day of $1000 or 1000M tokens widens its tool's columns on every row, so
 // the next tool's column still lines up (#415); a week without one keeps the
 // usual widths (TestRenderHistory).
@@ -700,12 +729,6 @@ func TestRenderHistoryTotal(t *testing.T) {
 	}}
 	if out := (Renderer{}).Render(s, now, true, config.Default(), claudeOnly); !strings.Contains(out, "2日計  C $3.50 | font=") || strings.Contains(out, "  計 ") {
 		t.Errorf("single-column total row wrong:\n%s", out)
-	}
-
-	// No shown tool has a column: the day rows stay, the total row doesn't.
-	noColumn := core.DailyHistory{Days: days, Tools: map[string][]*schema.Daily{}}
-	if out := (Renderer{}).Render(s, now, true, config.Default(), noColumn); !strings.Contains(out, "07/04 | font=") || strings.Contains(out, "日計") {
-		t.Errorf("total row should be absent without columns:\n%s", out)
 	}
 }
 

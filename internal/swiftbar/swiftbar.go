@@ -407,8 +407,6 @@ func (r Renderer) history(b *strings.Builder, h core.DailyHistory, cfg config.Co
 	if len(h.Days) == 0 {
 		return
 	}
-	b.WriteString("---\n")
-	fmt.Fprintf(b, "直近 %d 日の cost/tokens(青 = cost 上位 %d 日) | color=%s size=11 %s\n", len(h.Days), historyTop, colorGray, enableParams)
 	top := map[string]map[int]bool{}
 	widths := map[string]historyWidth{}
 	for _, name := range cfg.Tools {
@@ -417,6 +415,11 @@ func (r Renderer) history(b *strings.Builder, h core.DailyHistory, cfg config.Co
 			widths[name] = historyWidths(col)
 		}
 	}
+	if len(widths) == 0 {
+		return
+	}
+	b.WriteString("---\n")
+	fmt.Fprintf(b, "直近 %d 日の cost/tokens(青 = cost 上位 %d 日) | color=%s size=11 %s\n", len(h.Days), historyTop, colorGray, enableParams)
 	for i, day := range h.Days {
 		line := historyDay(day)
 		for _, name := range cfg.Tools {
