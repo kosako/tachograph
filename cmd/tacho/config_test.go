@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kosako/tachograph/internal/cache"
 	"github.com/kosako/tachograph/internal/config"
@@ -249,12 +250,22 @@ func TestConfigSetNotifyThresholds(t *testing.T) {
 	}
 }
 
+// shortLockWaits shortens, for this test, how long tacho waits for a lock
+// another process holds. The tests that hold a lock until the caller gives up
+// would otherwise wait the whole second each time (#526); the path they check
+// (wait, give up, say why, save nothing) is the same at any length.
+func shortLockWaits(t *testing.T) {
+	t.Helper()
+	t.Cleanup(cache.SetLockWaitsForTest(50 * time.Millisecond))
+}
+
 // While another process holds the config file's lock past its wait, `config
 // set` and the dropdown's tool toggle save nothing and exit 1 with the reason,
 // instead of saving over that process's update (#439); once it lets go they
 // save. The lock belongs to the file, so a process with another cache dir is
 // held off too.
 func TestConfigEditsWaitForTheConfigLock(t *testing.T) {
+	shortLockWaits(t)
 	dir := t.TempDir()
 	t.Setenv("TACHO_CONFIG_DIR", dir)
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
@@ -292,6 +303,7 @@ func TestConfigLockFollowsALinkedConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges, and directory modes don't bind, on Windows")
 	}
+	shortLockWaits(t)
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	dotfiles := t.TempDir()
 	target := filepath.Join(dotfiles, "config.json")
