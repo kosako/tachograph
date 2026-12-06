@@ -22,6 +22,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# Raise to start the Go build caches the jobs carry from main's pushes over
+# from empty (#524). Each main push restores the previous push's cache before
+# saving its own, so an entry stays as long as main keeps using it. Go's cache
+# is keyed by content, and code changes never need this: it is for a CI build
+# failure that a clean local build doesn't reproduce.
+env:
+  GO_BUILD_CACHE_VERSION: v1
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -151,19 +159,55 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # As in test (#520): GoReleaser's builds would otherwise trim the
-      # restored cache before the check-release-assets build below.
-      - name: Keep the restored Go build cache through this job
+          cache: false # restored and saved below (#524)
+      # The Go build cache, carried from main's pushes (#524). setup-go keys
+      # its cache on go.mod and the Go version only, so its cache never moved
+      # with main and held no cross-compiled package: the six targets were
+      # built from scratch on every run (30-45s). Here the key ends in the
+      # commit, and restore-keys takes the newest cache saved under the
+      # prefix: on a PR, main's latest (a PR can restore its base branch's
+      # caches); on main, the previous push's. Only a push to main saves,
+      # after every Go step, so a PR never writes what main or another PR
+      # restores (a cache a PR saved stays in that PR's scope anyway), and
+      # release.yml restores no cache (#522). The key names the job, so jobs
+      # don't race for one key: test and release-snapshot did for setup-go's,
+      # and only the first save wins. GOMODCACHE isn't cached: there are no
+      # dependencies; revisit with the first one.
+      - name: Go build cache key
+        id: go-cache-key
         run: |
-          cache="$(go env GOCACHE)"
-          mkdir -p "$cache"
-          date +%s > "$cache/trim.txt"
+          echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "prefix=go-build-$GO_BUILD_CACHE_VERSION-$GITHUB_JOB-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-" >> "$GITHUB_OUTPUT"
+      - name: Restore the Go build cache
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.dir }}
+          key: ${{ steps.go-cache-key.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
+      # As in test (#520): GoReleaser's builds would otherwise trim the
+      # restored cache before the check-release-assets build below. On a PR
+      # only: on main, Go's trim keeps the cache main saves to the entries
+      # used within 5 days.
+      - name: Keep the restored Go build cache through this job
+        if: github.event_name == 'pull_request'
+        env:
+          GOCACHE_DIR: ${{ steps.go-cache-key.outputs.dir }}
+        run: |
+          mkdir -p "$GOCACHE_DIR"
+          date +%s > "$GOCACHE_DIR/trim.txt"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.18.3
           args: release --snapshot --clean --skip=publish
       - run: node -e 'for (const a of require("./npm/asset.js").allAssets()) console.log(a.asset + " " + a.binary)' > "$RUNNER_TEMP/npm-assets.txt"
       - run: go run ./scripts/check-release-assets -skip-version -npm-assets "$RUNNER_TEMP/npm-assets.txt" dist
+      - name: Save the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.dir }}
+          key: ${{ steps.go-cache-key.outputs.prefix }}${{ github.sha }}
 
   # Exercise the real npm install path on every supported OS (see
   # npm-install-smoke.yml) against the release matching npm/package.json's
