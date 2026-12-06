@@ -170,8 +170,8 @@ jobs:
       # empty credential.helper and GIT_TERMINAL_PROMPT=0 make a fetch that
       # would ask for one fail at once instead of waiting. Retried, as
       # actions/checkout does, for a transient network error. bash for this
-      # step only: go test keeps the default shell (pwsh), since bash's PATH
-      # and TMP would change what the tests run in.
+      # step only: go test runs under cmd (below), since bash's PATH and TMP
+      # would change what the tests run in.
       - name: Check out the commit without a credential
         shell: bash
         env:
@@ -214,12 +214,12 @@ jobs:
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
       # -count=1 as in test (#520): the restored cache holds the test results
       # of the run that saved it, which skipped unchanged packages here.
-      # -vet=off: test vets the Windows build, with every analyzer (#535);
-      # go test's vet took about 1.5s of this step. cmd, not the default
-      # pwsh: pwsh's first start in a job takes about 1.4s, cmd's 0.1s, and
-      # no other step here uses pwsh. Under cmd the tests see the runner's
-      # environment without what pwsh adds (its directory at the front of
-      # PATH, .CPL in PATHEXT, its PSModulePath).
+      # -vet=off: test vets the Windows build, with every analyzer (#535).
+      # cmd, not the default pwsh: pwsh's first start in a job takes about
+      # 1.4s, cmd's 0.1s, and no other step here uses pwsh. Under cmd the
+      # tests see the runner's environment without what pwsh adds (its
+      # directory at the front of PATH, .CPL in PATHEXT, its PSModulePath).
+      # In a measurement, the two took this step from about 14.5s to 12s.
       - run: go test -count=1 -vet=off ./...
         shell: cmd
       - name: Save the Go build cache
