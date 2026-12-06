@@ -89,11 +89,18 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
+      # The Windows build vetted here too, with every analyzer, so Windows'
+      # own files (atomicfile's rename, the cache's LockFileEx) are checked
+      # and test-windows' go test can leave vet off (#535).
+      - name: go vet for Windows
+        run: GOOS=windows go vet ./...
       - run: go build ./...
       # -count=1 runs every test: with the trim held off, the restored cache
       # keeps the test results of the run that saved it, and go test would
       # report unchanged packages as (cached) without running them (#520).
-      - run: go test -count=1 ./...
+      # -vet=off: the go vet steps above already ran every analyzer over the
+      # packages and their tests, of which go test's vet is a subset (#535).
+      - run: go test -count=1 -vet=off ./...
       # After the last Go step and before the Node steps, so the Go build
       # cache main saves holds what every Go step here built (#530).
       - name: Save the Go build cache
@@ -207,7 +214,14 @@ jobs:
           restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
       # -count=1 as in test (#520): the restored cache holds the test results
       # of the run that saved it, which skipped unchanged packages here.
-      - run: go test -count=1 ./...
+      # -vet=off: test vets the Windows build, with every analyzer (#535);
+      # go test's vet took about 1.5s of this step. cmd, not the default
+      # pwsh: pwsh's first start in a job takes about 1.4s, cmd's 0.1s, and
+      # no other step here uses pwsh. Under cmd the tests see the runner's
+      # environment without what pwsh adds (its directory at the front of
+      # PATH, .CPL in PATHEXT, its PSModulePath).
+      - run: go test -count=1 -vet=off ./...
+        shell: cmd
       - name: Save the Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
