@@ -101,8 +101,8 @@ jobs:
       # -vet=off: the go vet steps above already ran every analyzer over the
       # packages and their tests, of which go test's vet is a subset (#535).
       - run: go test -count=1 -vet=off ./...
-      # After the last Go step and before the Node steps, so the Go build
-      # cache main saves holds what every Go step here built (#530).
+      # After the last Go step, so the Go build cache main saves holds what
+      # every Go step here built (#530).
       - name: Save the Go build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
