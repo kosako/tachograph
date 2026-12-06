@@ -44,21 +44,38 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # setup-go keys its cache on go.mod and the Go version only. With no
-      # dependencies the key doesn't move, so every run restores the cache
-      # first saved for this Go version (#520). At the end of a build, Go
-      # deletes the entries unused for 5 days, at most once a day: it skips
-      # the trim while trim.txt in the cache is under a day old
-      # (cmd/go/internal/cache/cache.go, trimLimit). Once the restored cache
-      # was 5 days old, the first build in a job deleted what the later steps
-      # needed; release-snapshot's check-release-assets build took 5-8s, not
-      # under 1s. Stamping trim.txt keeps the restored entries for this job.
-      # If a Go release changes the file, this only loses the speed.
-      - name: Keep the restored Go build cache through this job
+          cache: false # restored and saved below (#530)
+      # The Go build cache, carried from main's pushes as in release-snapshot
+      # (#524, #530): setup-go's key never moved with main, so the cache it
+      # restored was the one first saved for this Go version.
+      - name: Go build cache key
+        id: go-cache-key
         run: |
-          cache="$(go env GOCACHE)"
-          mkdir -p "$cache"
-          date +%s > "$cache/trim.txt"
+          echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "prefix=go-build-$GO_BUILD_CACHE_VERSION-$GITHUB_JOB-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-" >> "$GITHUB_OUTPUT"
+      - name: Restore the Go build cache
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.dir }}
+          key: ${{ steps.go-cache-key.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
+      # At the end of a build, Go deletes the cache entries unused for 5 days,
+      # at most once a day: it skips the trim while trim.txt in the cache is
+      # under a day old (cmd/go/internal/cache/cache.go, trimLimit). A
+      # restored cache's entries keep the times main last used them, so the
+      # first build in the job (go vet) could delete what the later steps
+      # need (#520); stamping trim.txt keeps them for this job. On a PR only:
+      # on main, Go's trim keeps the cache main saves to the entries used
+      # within 5 days. If a Go release changes the file, this only loses the
+      # speed.
+      - name: Keep the restored Go build cache through this job
+        if: github.event_name == 'pull_request'
+        env:
+          GOCACHE_DIR: ${{ steps.go-cache-key.outputs.dir }}
+        run: |
+          mkdir -p "$GOCACHE_DIR"
+          date +%s > "$GOCACHE_DIR/trim.txt"
       # Fail when a Go file isn't gofmt'd (#390), naming the files and showing
       # the diff that gofmt -w applies. Only in this job: formatting doesn't
       # depend on the OS, and a Windows checkout may turn line endings to CRLF.
@@ -77,6 +94,14 @@ jobs:
       # keeps the test results of the run that saved it, and go test would
       # report unchanged packages as (cached) without running them (#520).
       - run: go test -count=1 ./...
+      # After the last Go step and before the Node steps, so the Go build
+      # cache main saves holds what every Go step here built (#530).
+      - name: Save the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.dir }}
+          key: ${{ steps.go-cache-key.outputs.prefix }}${{ github.sha }}
       # The npm wrapper carries the release-delivery logic (platform→asset
       # mapping, tag normalization). Run its suite so a drift fails on PR, not
       # on a release tag that's already public — on the oldest Node that
@@ -156,9 +181,39 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # Restored and saved below (#530). setup-go's own cache step also
+          # spent about 3.5s here before it even looked the cache up.
+          cache: false
+      # The Go build cache, carried from main's pushes as in release-snapshot
+      # (#524, #530), and kept on D: with the workspace and the runner's temp
+      # directory rather than in the user's profile on C:. No trim stamp, as
+      # test has: go test is the only build here, so Go's trim at its end
+      # can't delete what a later step needs.
+      - name: Put the Go build cache on the D drive
+        shell: bash
+        run: echo "GOCACHE=$RUNNER_TEMP\\go-build" >> "$GITHUB_ENV"
+      - name: Go build cache key
+        id: go-cache-key
+        shell: bash
+        run: |
+          echo "dir=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "prefix=go-build-$GO_BUILD_CACHE_VERSION-$GITHUB_JOB-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-" >> "$GITHUB_OUTPUT"
+      - name: Restore the Go build cache
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.dir }}
+          key: ${{ steps.go-cache-key.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
       # -count=1 as in test (#520): the restored cache holds the test results
       # of the run that saved it, which skipped unchanged packages here.
       - run: go test -count=1 ./...
+      - name: Save the Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.dir }}
+          key: ${{ steps.go-cache-key.outputs.prefix }}${{ github.sha }}
 
   # Builds every release target as the release does — GoReleaser pinned as in
   # release.yml, its build flags and archives — and checks the archives the
