@@ -584,3 +584,4 @@ Anything that writes there — terminal, desktop, or IDE — is counted.
 ## License
 
 [MIT](LICENSE)
+<!-- A comment added only to measure CI; this change is never merged. -->

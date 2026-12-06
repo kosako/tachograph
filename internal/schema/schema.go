@@ -1,6 +1,5 @@
 // Package schema defines the unified JSON schema emitted by `tacho status --json`.
 // docs/schema.md is the authoritative specification.
-// (A comment added only to measure CI; this change is never merged.)
 package schema
 
 const Version = "3.1"
