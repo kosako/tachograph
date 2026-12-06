@@ -89,8 +89,8 @@ npm_config_cache="$(mktemp -d)" npm pack --dry-run
 
 - CI runs `node test.js` on the Node floor that `engines.node` in
   `npm/package.json` declares (`>=N`, read from the file and run as exactly
-  `N.0.0`) and on the current LTS. When raising the floor, update the Node version in `npm/README.md`
-  too.
+  `N.0.0`) and on the current LTS, in `npm-install-smoke.yml`'s ubuntu job.
+  When raising the floor, update the Node version in `npm/README.md` too.
 - `.github/repo-baseline.json` lists, by check-run name, the PR checks the
   default branch requires (`required_checks`). When renaming or removing a CI
   job listed there, update the list in the same change.
