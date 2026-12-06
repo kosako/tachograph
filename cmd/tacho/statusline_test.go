@@ -706,6 +706,7 @@ func TestRunStatuslineLeavesLockedSnapshot(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		t.Skip("no snapshot lock on " + runtime.GOOS)
 	}
+	shortLockWaits(t)
 	root := subscriptionStatuslineEnv(t)
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
 	resets := now.Add(time.Hour)

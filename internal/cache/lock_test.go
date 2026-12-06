@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+// SetLockWaitsForTest shortens all three waits, and the func it returns
+// puts them back (#526), so one test's short waits don't reach the next.
+func TestSetLockWaitsForTest(t *testing.T) {
+	waits := func() [3]time.Duration {
+		return [3]time.Duration{snapshotLockWait, notifyStateLockWait, configLockWait}
+	}
+	before := waits()
+	restore := SetLockWaitsForTest(5 * time.Millisecond)
+	if got, want := waits(), [3]time.Duration{5 * time.Millisecond, 5 * time.Millisecond, 5 * time.Millisecond}; got != want {
+		t.Errorf("waits while set = %v, want %v", got, want)
+	}
+	restore()
+	if got := waits(); got != before {
+		t.Errorf("waits after restore = %v, want %v", got, before)
+	}
+}
+
 // A second open of the lock file is excluded while the first holds it —
 // even within one process — and gets it once the first lets go.
 func TestLockFileExcludesAnotherHolder(t *testing.T) {

@@ -13,8 +13,9 @@ import (
 // snapshot, which takes milliseconds. Past it the caller still draws its line
 // from its merge but doesn't save it, so as not to roll back what the holder
 // saves; only a system without a file lock saves unlocked (see the statusline's
-// writeStatuslineSnapshot).
-const snapshotLockWait = time.Second
+// writeStatuslineSnapshot). A var only so tests can shorten it
+// (SetLockWaitsForTest).
+var snapshotLockWait = time.Second
 
 // checkLockFile refuses a lock file that isn't a regular file — a link left
 // in its place (opened as itself, not followed: see lockPath), a FIFO, a
@@ -35,6 +36,20 @@ func checkLockFile(f *os.File) error {
 // contended path ran before it lets the holder go.
 var lockContended func()
 
+// SetLockWaitsForTest sets the waits that LockSnapshot, LockNotifyState, and
+// LockConfig give a lock another process holds to d, and returns a func that
+// puts them back. It is for tests that hold a lock past the wait on purpose
+// to see the caller give up, which would otherwise sit through the whole
+// second each time (#526). The CLI never calls it, and a test that does must
+// not run in parallel with others: the waits are the package's.
+func SetLockWaitsForTest(d time.Duration) (restore func()) {
+	snapshot, notify, config := snapshotLockWait, notifyStateLockWait, configLockWait
+	snapshotLockWait, notifyStateLockWait, configLockWait = d, d, d
+	return func() {
+		snapshotLockWait, notifyStateLockWait, configLockWait = snapshot, notify, config
+	}
+}
+
 // LockSnapshot holds tool's snapshot across processes for one read-merge-
 // write: every Claude session's statusline rewrites the one file, and a
 // merge read before another session's write would save over it, rolling a
@@ -46,8 +61,8 @@ func LockSnapshot(tool string) (unlock func(), err error) {
 }
 
 // notifyStateLockWait bounds the wait for another plugin's notification
-// pass, which takes about as long as one `open`.
-const notifyStateLockWait = time.Second
+// pass, which takes about as long as one `open`. A var as snapshotLockWait.
+var notifyStateLockWait = time.Second
 
 // LockNotifyState holds the notification record across processes for one
 // read-evaluate-send-write pass: SwiftBar plugins for different profiles
@@ -59,8 +74,8 @@ func LockNotifyState() (unlock func(), err error) {
 }
 
 // configLockWait bounds the wait for another process's config update, which
-// reads, edits, and rewrites one small file.
-const configLockWait = time.Second
+// reads, edits, and rewrites one small file. A var as snapshotLockWait.
+var configLockWait = time.Second
 
 // LockConfig holds the config file at path across processes for one
 // read-edit-write update (config.Update): every `tacho config` edit rewrites
