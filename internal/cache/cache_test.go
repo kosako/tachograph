@@ -92,7 +92,6 @@ func TestReadStatusModifiedInFuture(t *testing.T) {
 // (#371).
 func TestWriteStatusConcurrent(t *testing.T) {
 	dir := setCacheDir(t)
-	now := time.Now()
 
 	const writers = 20
 	want := make(map[string]bool, writers)
@@ -114,15 +113,19 @@ func TestWriteStatusConcurrent(t *testing.T) {
 				return
 			default:
 			}
-			b, err := os.ReadFile(path)
-			if err != nil {
-				continue // not written yet, or mid-rename — both fine
+			// An error is fine: not written yet, or mid-rename.
+			if b, err := os.ReadFile(path); err == nil {
+				var s schema.Status
+				if json.Unmarshal(b, &s) != nil {
+					t.Error("reader observed a partial/corrupt status.json")
+					return
+				}
 			}
-			var s schema.Status
-			if json.Unmarshal(b, &s) != nil {
-				t.Error("reader observed a partial/corrupt status.json")
-				return
-			}
+			// A short pause between reads. A reader that has the file open
+			// nearly all the time, as no tacho reader does, keeps a Windows
+			// rename failing until a writer on a busy machine runs out of
+			// its retry budget (#539).
+			time.Sleep(time.Millisecond)
 		}
 	}()
 
@@ -141,7 +144,10 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	close(stop)
 	readerWG.Wait()
 
-	got, ok := ReadStatus(StatusTTL, now, testRoots)
+	// Now, not when the test began: on a busy machine the writes can take
+	// longer than statusClockSlack, and ReadStatus refuses a file modified
+	// that far after the now it is given (#539).
+	got, ok := ReadStatus(StatusTTL, time.Now(), testRoots)
 	if !ok {
 		t.Fatal("ReadStatus miss after concurrent writes")
 	}
