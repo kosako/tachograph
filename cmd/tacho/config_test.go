@@ -251,7 +251,8 @@ func TestConfigSetNotifyThresholds(t *testing.T) {
 }
 
 // shortLockWaits shortens, for this test, how long tacho waits for a lock
-// another process holds. The tests that hold a lock until the caller gives up
+// that is already held. The tests that hold a lock themselves (a separate
+// open of the lock file, as another process would) until the caller gives up
 // would otherwise wait the whole second each time (#526); the path they check
 // (wait, give up, say why, save nothing) is the same at any length.
 func shortLockWaits(t *testing.T) {
