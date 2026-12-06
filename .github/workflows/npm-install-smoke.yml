@@ -9,7 +9,9 @@ name: npm install smoke
 # Called from ci.yml, where a missing release (a release-prep PR: version
 # bumped, tag not pushed yet) skips the install, and from release.yml as the
 # gate before npm publish, where it must fail instead (#351): the same steps
-# CI runs on every PR are what guards the release.
+# CI runs on every PR are what guards the release. In CI, the ubuntu job also
+# runs the wrapper's own suite (node test.js) on the Node floor and the LTS
+# (#537).
 on:
   workflow_call:
     inputs:
@@ -91,3 +93,47 @@ jobs:
           out="$(tacho version)"
           echo "$out"
           test "$out" = "tacho v${{ steps.release.outputs.version }}"
+      # The npm wrapper's own suite, run here from ci.yml's test job, which it
+      # held up for about 8s (#537); on ubuntu only, and not in release.yml's
+      # gate, whose goreleaser job runs it before publishing. The wrapper
+      # carries the release-delivery logic (platform→asset mapping, tag
+      # normalization), so a drift fails on a PR, not on a release tag that's
+      # already public. It runs on the current LTS (set up above) and on the
+      # oldest Node that npm/package.json's engines accepts (read from it, so
+      # the two can't drift), so an API newer than that floor fails here, not
+      # in a user's postinstall (#382). The floor is padded to N.N.N, as
+      # setup-node resolves a bare 22 to the newest 22.x rather than 22.0.0,
+      # and the run checks it got exactly that version (#416).
+      - name: node test.js on the current LTS
+        if: matrix.os == 'ubuntu-latest' && !inputs.require-release
+        working-directory: npm
+        run: node test.js
+      - name: Node floor from npm/package.json engines
+        if: matrix.os == 'ubuntu-latest' && !inputs.require-release
+        id: node-floor
+        run: |
+          engines="$(jq -r '.engines.node | strings' npm/package.json)"
+          floor='^>=([0-9]+(\.[0-9]+){0,2})$'
+          if [[ ! "$engines" =~ $floor ]]; then
+            echo "::error::npm/package.json engines.node is ${engines:-not a string}; want >=N (or >=N.N, >=N.N.N) to test the floor"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          until [[ "$version" == *.*.* ]]; do version+=.0; done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - if: matrix.os == 'ubuntu-latest' && !inputs.require-release
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.node-floor.outputs.version }}
+          package-manager-cache: false
+      - name: node test.js on the Node floor
+        if: matrix.os == 'ubuntu-latest' && !inputs.require-release
+        working-directory: npm
+        env:
+          NODE_FLOOR: ${{ steps.node-floor.outputs.version }}
+        run: |
+          if [ "$(node --version)" != "v$NODE_FLOOR" ]; then
+            echo "::error::Node is $(node --version), want exactly the floor v$NODE_FLOOR"
+            exit 1
+          fi
+          node test.js
