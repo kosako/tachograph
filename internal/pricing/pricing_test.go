@@ -130,8 +130,8 @@ func TestDefaultPricesCurrent(t *testing.T) {
 		{"gpt-6.2-sol", Rate{2, 10, 0.1, 2.5}},                  // GPT-6.2 Sol, launched 2026-11-17; previously unpriced (#490)
 		{"gpt-6-cyber", Rate{20, 100, 2, 25}},                   // Specialized trusted-access tier; previously unpriced (#490)
 		{"gpt-6-rosalind", Rate{10, 50, 1, 12.5}},               // Specialized, promotional rate; previously unpriced (#490)
-		{"gpt-5.6", Rate{4, 20, 0.4, 5}},                        // Sol (default tier), promo price since 2026-08-21 (#216)
-		{"gpt-5.6-sol", Rate{4, 20, 0.4, 5}},                    // full Sol id → base alias
+		{"gpt-5.6", Rate{5, 30, 0.5, 6.25}},                     // Sol (default tier), standard price after the promo ended 2026-11-30 (#516)
+		{"gpt-5.6-sol", Rate{5, 30, 0.5, 6.25}},                 // full Sol id → base alias
 		{"gpt-5.6-terra", Rate{2, 12, 0.2, 2.5}},                // 2026-07-30 cut
 		{"gpt-5.6-luna", Rate{0.2, 1.2, 0.02, 0.25}},            // 2026-07-30 cut (-80%)
 		{"gpt-5.6-cyber", Rate{12.5, 75, 1.25, 15.625}},         // dedicated key, not shadowed by the gpt-5.6 Sol alias

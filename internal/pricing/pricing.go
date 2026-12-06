@@ -108,11 +108,12 @@ var defaults = map[string]Rate{
 	// gpt-5.6 ships Sol/Terra/Luna/Cyber tiers; bare "gpt-5.6" is OpenAI's alias
 	// for the default Sol tier, and Codex logs the full "gpt-5.6-sol" id (which
 	// prefix-matches this base). Unlike earlier gpt-5.x, 5.6 publishes a
-	// cache-write price at 1.25x input. Rates reflect the 2026-07-30 Terra/Luna
-	// cuts and the 2026-08-21 Sol promotional price (available until
-	// 2026-11-30 per OpenAI's pricing page; the price after it is unpublished)
-	// — #216, #484.
-	"gpt-5.6":       {In: 4, Out: 20, CacheRead: 0.4, CacheWrite: 5}, // Sol (default tier); alias of gpt-5.6-sol
+	// cache-write price at 1.25x input (the 30-minute write). Rates reflect the
+	// 2026-07-30 Terra/Luna cuts (#216). Sol's 2026-08-21 promotional price
+	// ($4/$20) ended on 2026-11-30, and the pricing page now lists Sol at its
+	// standard rates (#484, #516). The table has one rate per model, so days
+	// before the change are priced at it too.
+	"gpt-5.6":       {In: 5, Out: 30, CacheRead: 0.5, CacheWrite: 6.25}, // Sol (default tier); alias of gpt-5.6-sol
 	"gpt-5.6-terra": {In: 2, Out: 12, CacheRead: 0.2, CacheWrite: 2.5},
 	"gpt-5.6-luna":  {In: 0.2, Out: 1.2, CacheRead: 0.02, CacheWrite: 0.25},
 	"gpt-5.6-cyber": {In: 12.5, Out: 75, CacheRead: 1.25, CacheWrite: 15.625},
