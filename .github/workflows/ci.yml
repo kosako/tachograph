@@ -7,8 +7,9 @@ on:
 
 # Every job only reads the repository, so pin GITHUB_TOKEN to read here rather
 # than inherit the repository's default workflow permissions (#341). The
-# checkouts also drop the token afterwards (persist-credentials: false): no
-# step pushes or fetches with it, and the jobs go on to run repo scripts.
+# checkouts also drop the token afterwards (persist-credentials: false), and
+# test-windows and npm-smoke check out without it (#528): no step pushes or
+# fetches with it, and the jobs go on to run repo scripts.
 permissions:
   contents: read
 
@@ -130,9 +131,28 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15 # above go test's default -timeout, as in test
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # actions/checkout spends about 7s of a Windows job setting a credential
+      # up and taking it down again (git config and submodule foreach, then a
+      # post step), though this public repository needs none (#528). This
+      # fetches the one commit the run is for, never holding a credential: an
+      # empty credential.helper and GIT_TERMINAL_PROMPT=0 make a fetch that
+      # would ask for one fail at once instead of waiting. Retried, as
+      # actions/checkout does, for a transient network error. bash for this
+      # step only: go test keeps the default shell (pwsh), since bash's PATH
+      # and TMP would change what the tests run in.
+      - name: Check out the commit without a credential
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          git init --quiet
+          for try in 1 2 3; do
+            git -c credential.helper= fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" && break
+            if [ "$try" -eq 3 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
+          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          git log -1 --format='%H %s'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

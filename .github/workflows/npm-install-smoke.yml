@@ -36,9 +36,22 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # Checks out without a credential, as ci.yml's test-windows does
+      # (#528): actions/checkout's credential setup and removal took about 7s
+      # of the Windows job. GITHUB_SHA is the caller's commit: the PR's merge
+      # commit or main's in CI, the tag's commit in release.yml's gate.
+      - name: Check out the commit without a credential
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          git init --quiet
+          for try in 1 2 3; do
+            git -c credential.helper= fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" && break
+            if [ "$try" -eq 3 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
+          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          git log -1 --format='%H %s'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: lts/*
