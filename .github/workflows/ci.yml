@@ -35,6 +35,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # setup-go keys its cache on go.mod and the Go version only. With no
+      # dependencies the key doesn't move, so every run restores the cache
+      # first saved for this Go version (#520). At the end of a build, Go
+      # deletes the entries unused for 5 days, at most once a day: it skips
+      # the trim while trim.txt in the cache is under a day old
+      # (cmd/go/internal/cache/cache.go, trimLimit). Once the restored cache
+      # was 5 days old, the first build in a job deleted what the later steps
+      # needed; release-snapshot's check-release-assets build took 5-8s, not
+      # under 1s. Stamping trim.txt keeps the restored entries for this job.
+      # If a Go release changes the file, this only loses the speed.
+      - name: Keep the restored Go build cache through this job
+        run: |
+          cache="$(go env GOCACHE)"
+          mkdir -p "$cache"
+          date +%s > "$cache/trim.txt"
       # Fail when a Go file isn't gofmt'd (#390), naming the files and showing
       # the diff that gofmt -w applies. Only in this job: formatting doesn't
       # depend on the OS, and a Windows checkout may turn line endings to CRLF.
@@ -49,7 +64,10 @@ jobs:
           fi
       - run: go vet ./...
       - run: go build ./...
-      - run: go test ./...
+      # -count=1 runs every test: with the trim held off, the restored cache
+      # keeps the test results of the run that saved it, and go test would
+      # report unchanged packages as (cached) without running them (#520).
+      - run: go test -count=1 ./...
       # The npm wrapper carries the release-delivery logic (platform→asset
       # mapping, tag normalization). Run its suite so a drift fails on PR, not
       # on a release tag that's already public — on the oldest Node that
@@ -110,7 +128,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test ./...
+      # -count=1 as in test (#520): the restored cache holds the test results
+      # of the run that saved it, which skipped unchanged packages here.
+      - run: go test -count=1 ./...
 
   # Builds every release target as the release does — GoReleaser pinned as in
   # release.yml, its build flags and archives — and checks the archives the
@@ -131,6 +151,13 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # As in test (#520): GoReleaser's builds would otherwise trim the
+      # restored cache before the check-release-assets build below.
+      - name: Keep the restored Go build cache through this job
+        run: |
+          cache="$(go env GOCACHE)"
+          mkdir -p "$cache"
+          date +%s > "$cache/trim.txt"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.18.3
