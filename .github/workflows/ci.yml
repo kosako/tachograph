@@ -23,10 +23,10 @@ concurrency:
   cancel-in-progress: true
 
 # Raise to start the Go build caches the jobs carry from main's pushes over
-# from empty (#524). Each main push restores the previous push's cache before
-# saving its own, so an entry stays as long as main keeps using it. Go's cache
-# is keyed by content, and code changes never need this: it is for a CI build
-# failure that a clean local build doesn't reproduce.
+# from empty (#524). Each main push restores the newest cache saved so far
+# before saving its own, so an entry stays as long as main keeps using it.
+# Go's cache is keyed by content, and code changes never need this: it is for
+# a CI build failure that a clean local build doesn't reproduce.
 env:
   GO_BUILD_CACHE_VERSION: v1
 
@@ -164,15 +164,15 @@ jobs:
       # its cache on go.mod and the Go version only, so its cache never moved
       # with main and held no cross-compiled package: the six targets were
       # built from scratch on every run (30-45s). Here the key ends in the
-      # commit, and restore-keys takes the newest cache saved under the
-      # prefix: on a PR, main's latest (a PR can restore its base branch's
-      # caches); on main, the previous push's. Only a push to main saves,
-      # after every Go step, so a PR never writes what main or another PR
-      # restores (a cache a PR saved stays in that PR's scope anyway), and
-      # release.yml restores no cache (#522). The key names the job, so jobs
-      # don't race for one key: test and release-snapshot did for setup-go's,
-      # and only the first save wins. GOMODCACHE isn't cached: there are no
-      # dependencies; revisit with the first one.
+      # commit, and restore-keys takes the newest cache main has saved under
+      # the prefix, on a PR too (a PR can restore its base branch's
+      # caches). Only a push to main saves, after every Go step, so a PR
+      # never writes what main or another PR restores (a cache a PR saved
+      # stays in that PR's scope anyway), and release.yml restores no cache
+      # (#522). The key names the job, so jobs don't race for one key: test
+      # and release-snapshot did for setup-go's, and only the first save
+      # wins. GOMODCACHE isn't cached: there are no dependencies; revisit
+      # with the first one.
       - name: Go build cache key
         id: go-cache-key
         run: |
