@@ -94,6 +94,11 @@ npm_config_cache="$(mktemp -d)" npm pack --dry-run
 - `.github/repo-baseline.json` lists, by check-run name, the PR checks the
   default branch requires (`required_checks`). When renaming or removing a CI
   job listed there, update the list in the same change.
+- CI's Go jobs (`test`, `test-windows`, `release-snapshot`) carry the Go build
+  cache from main's pushes: only a push to main saves it, a PR restores the
+  newest one main saved, and `release.yml` restores no cache. If CI fails to
+  build in a way a clean local build doesn't reproduce, raise
+  `GO_BUILD_CACHE_VERSION` in `ci.yml` to start the caches over (#533).
 
 ## Release Notes
 
