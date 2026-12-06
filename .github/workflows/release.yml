@@ -26,6 +26,13 @@ on:
 permissions:
   contents: write
 
+# The release builds and checks what it publishes from a clean state: no job
+# here, nor npm-install-smoke.yml as it calls it, restores or saves a GitHub
+# Actions cache (#522). ci.yml's caches are saved by main's pushes and
+# restored by PRs; none of them goes into a published binary. setup-go and
+# setup-node are told so too, so they don't try.
+cache-mode: none
+
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
@@ -38,9 +45,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # no cache in the release (#522)
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: lts/*
+          package-manager-cache: false # no cache in the release (#522)
       # The npm installer derives its download tag from npm/package.json's
       # version, so it must equal the pushed git tag or every `npm i` 404s.
       # Fail the release before publishing if they drift.
@@ -98,6 +107,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # no cache in the release (#522)
       - name: Download the release's archives
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,6 +132,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: lts/*
+          package-manager-cache: false # no cache in the release (#522)
       # Trusted publishing requires npm >= 11.5.1; the runner's bundled npm
       # may be older. The npm that publishes is pinned, like GoReleaser: this
       # job holds the OIDC token, so a new npm release must not publish with
