@@ -322,6 +322,72 @@ func TestRenderTextTitleMoonFallback(t *testing.T) {
 	}
 }
 
+// The dropdown drops the row of a window the tool doesn't report while it
+// reports the other one, as the menu bar falls back to the remaining window.
+// A window entry without a value keeps its "--" row, and a tool reporting
+// neither window keeps both, leaving their removal to menubar.limits (#544).
+// "weekly only" is also what Claude's transcript route carries once the 5h
+// window has reset (core.RunningLimits). The reset-passed "--" row is pinned
+// by TestRenderResetPassedWindowUnknown.
+func TestRenderDropdownUnreportedWindow(t *testing.T) {
+	t.Setenv("TACHO_SWIFTBAR_TEXT", "1")
+	now, _ := time.Parse(time.RFC3339, "2026-06-13T11:00:00+09:00") // before tool()'s 5h reset
+	resets := " " + render.ResetShort("2026-06-13T14:00:00+09:00", now)
+	missing := func(label string) string {
+		return fmt.Sprintf("\n%-*s %s | font=", labelW, label, render.Missing)
+	}
+	value := func(label string, pct float64, suffix string) string {
+		return "\n" + barRow(label, pct, suffix) + " | font="
+	}
+	fiveOnly := tool(schema.ToolClaudeCode, false, 24, 41)
+	fiveOnly.Limits = fiveOnly.Limits[:1]
+	fiveUnknown := tool(schema.ToolClaudeCode, false, 24, 41)
+	fiveUnknown.Limits[0].UsedPct = nil
+	weeklyUnknown := weeklyOnlyTool(15)
+	weeklyUnknown.Limits[0].UsedPct = nil
+	noLimits := tool(schema.ToolClaudeCode, false, 24, 41)
+	noLimits.Limits = nil
+	emptyLimits := tool(schema.ToolClaudeCode, false, 24, 41)
+	emptyLimits.Limits = []schema.Limit{}
+
+	for _, tc := range []struct {
+		name     string
+		tool     schema.Tool
+		fiveRow  string // "" = no 5h row
+		weekRow  string // "" = no weekly row
+		hideRows bool
+	}{
+		{"weekly only", weeklyOnlyTool(15), "", value("weekly", 85, ""), false},
+		{"5h only", fiveOnly, value("5h", 76, resets), "", false},
+		{"both", tool(schema.ToolClaudeCode, false, 24, 41), value("5h", 76, resets), value("weekly", 59, ""), false},
+		{"5h without a value", fiveUnknown, missing("5h"), value("weekly", 59, ""), false},
+		{"weekly only, without a value", weeklyUnknown, "", missing("weekly"), false},
+		{"no limits", noLimits, missing("5h"), missing("weekly"), false},
+		{"empty limits", emptyLimits, missing("5h"), missing("weekly"), false},
+		{"no limits, rows hidden", noLimits, "", "", true},
+		{"weekly only, rows hidden", weeklyOnlyTool(15), "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Default()
+			if tc.hideRows {
+				cfg.Menubar.Limits = config.VisibilityHide
+			}
+			out := (Renderer{}).Render(schema.Status{Tools: []schema.Tool{tc.tool}}, now, true, cfg, core.DailyHistory{})
+			for _, row := range []struct{ label, want string }{{"5h", tc.fiveRow}, {"weekly", tc.weekRow}} {
+				prefix := fmt.Sprintf("\n%-*s ", labelW, row.label)
+				if got := strings.Count(out, prefix); row.want == "" && got != 0 {
+					t.Errorf("%s row shown, want none:\n%s", row.label, out)
+				} else if row.want != "" && (got != 1 || !strings.Contains(out, row.want)) {
+					t.Errorf("%s rows = %d, want one %q:\n%s", row.label, got, row.want, out)
+				}
+			}
+			if !strings.Contains(out, fmt.Sprintf("\n%-*s ", labelW, "context")) {
+				t.Errorf("context row missing:\n%s", out)
+			}
+		})
+	}
+}
+
 // The moon-dial text title follows menubar.metric like the ring and the
 // number style; it was pinned to the 5h window (#266).
 func TestRenderTextTitleFollowsMetric(t *testing.T) {
