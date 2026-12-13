@@ -343,7 +343,10 @@ const enableParams = "bash=/usr/bin/true terminal=false refresh=false"
 // section renders one tool's dropdown block. showLimits adds the 5h / weekly
 // rows. It comes from menubar.limits alone, not the backend: a user of a
 // backend without subscription windows hides them with menubar.limits=hide
-// (#301).
+// (#301). Within it, a tool reporting only one of the two windows gets that
+// window's row alone: the provider dropped the other (as OpenAI did with
+// Codex's 5h in 2026-07), and the menu bar already falls back to the window
+// that remains (#544). A tool reporting neither keeps both rows as "--".
 func (r Renderer) section(b *strings.Builder, t schema.Tool, now time.Time, limits render.LimitDisplay, showLimits bool) {
 	name := "Codex"
 	if t.Tool == schema.ToolClaudeCode {
@@ -375,8 +378,13 @@ func (r Renderer) section(b *strings.Builder, t schema.Tool, now time.Time, limi
 	// Show every metric in the dropdown — the menu bar shows one, the
 	// dropdown is the full readout. Limits carry a moon + reset time.
 	if showLimits {
-		r.limitRow(b, t, schema.WindowFiveHour, "5h", now, limits)
-		r.limitRow(b, t, schema.WindowWeekly, "weekly", now, limits)
+		has5h, hasWeekly := reportsWindow(t, schema.WindowFiveHour), reportsWindow(t, schema.WindowWeekly)
+		if has5h || !hasWeekly {
+			r.limitRow(b, t, schema.WindowFiveHour, "5h", now, limits)
+		}
+		if hasWeekly || !has5h {
+			r.limitRow(b, t, schema.WindowWeekly, "weekly", now, limits)
+		}
 	}
 	r.metricRow(b, t, render.MetricContext, "context", limits)
 	r.metricRow(b, t, render.MetricCost, "cost", limits)
@@ -573,6 +581,19 @@ func (r Renderer) limitRow(b *strings.Builder, t schema.Tool, window, label stri
 		}
 	}
 	r.dataRow(b, fmt.Sprintf("%-*s %s", labelW, label, render.Missing), r.staleOnly(t))
+}
+
+// reportsWindow reports whether the tool's limits carry an entry for window,
+// with or without a value. An entry whose use is unknown (#322) or whose reset
+// time has passed (#374) still counts: its row reads "--" instead of
+// disappearing.
+func reportsWindow(t schema.Tool, window string) bool {
+	for _, l := range t.Limits {
+		if l.Window == window {
+			return true
+		}
+	}
+	return false
 }
 
 // metricRow renders context/cost/tokens. Percentage metrics get a usage bar;

@@ -357,7 +357,12 @@ tokens); the menu bar shows the one you select. If a tool doesn't report the
 selected 5h / weekly window (e.g. Codex temporarily without a 5h window), the
 menu bar shows a window it does report instead (tagged like `X wk85%` in the
 number style). The moon-dial text (`TACHO_SWIFTBAR_TEXT=1`) also draws the
-selected window and falls back the same way.
+selected window and falls back the same way. Likewise, when a tool reports
+only one of the 5h / weekly windows, the dropdown leaves out the row of the
+one it doesn't report. A window without a value or past its reset time reads
+`--`, and a tool reporting neither window (e.g. on Bedrock) shows both as
+`--`. Once Claude's row has switched to a fresher transcript (see above),
+windows past their reset aren't carried over, so their rows are left out too.
 
 Below them, the **last 7 days of cost/tokens** appear one row per day
 (`09/17  C $150.76/179M  X $0.13/27k`). The figures are defined exactly like
