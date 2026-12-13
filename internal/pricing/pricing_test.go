@@ -128,6 +128,9 @@ func TestDefaultPricesCurrent(t *testing.T) {
 		{"openai.gpt-6.2-astra", Rate{8, 40, 0.4, 10}},          // Bedrock form of the same
 		{"gpt-6.2-astra-law", Rate{8, 40, 0.4, 10}},             // legal configuration, same price, by prefix
 		{"gpt-6.2-sol", Rate{2, 10, 0.1, 2.5}},                  // GPT-6.2 Sol, launched 2026-11-17; previously unpriced (#490)
+		{"gpt-6.3-astra", Rate{8, 40, 0.4, 10}},                 // GPT-6.3 Astra, launched 2026-12; previously unpriced (#541)
+		{"openai.gpt-6.3-astra", Rate{8, 40, 0.4, 10}},          // Bedrock form of the same
+		{"gpt-6.3-astra-healthcare", Rate{8, 40, 0.4, 10}},      // Healthcare configuration, same price, by prefix
 		{"gpt-6-cyber", Rate{20, 100, 2, 25}},                   // Specialized trusted-access tier; previously unpriced (#490)
 		{"gpt-6-rosalind", Rate{10, 50, 1, 12.5}},               // Specialized, promotional rate; previously unpriced (#490)
 		{"gpt-5.6", Rate{5, 30, 0.5, 6.25}},                     // Sol (default tier), standard price after the promo ended 2026-11-30 (#516)
@@ -171,13 +174,13 @@ func TestDefaultPricesCurrent(t *testing.T) {
 	}
 }
 
-// GPT-6 / GPT-6.1 / GPT-6.2 have no bare alias: an id that isn't a published
-// tier stays unpriced instead of borrowing a guessed rate (#220, #252, #296,
-// #490).
+// GPT-6 / GPT-6.1 / GPT-6.2 / GPT-6.3 have no bare alias: an id that isn't a
+// published tier stays unpriced instead of borrowing a guessed rate (#220,
+// #252, #296, #490, #541).
 func TestNoBareGPT6Alias(t *testing.T) {
 	t.Setenv("TACHO_CONFIG_DIR", t.TempDir()) // pure defaults, ignore any local pricing.json
 	tab := Load()
-	for _, model := range []string{"gpt-6", "gpt-6-unknown", "gpt-6.1", "gpt-6.1-unknown", "gpt-6.2", "gpt-6.2-unknown"} {
+	for _, model := range []string{"gpt-6", "gpt-6-unknown", "gpt-6.1", "gpt-6.1-unknown", "gpt-6.2", "gpt-6.2-unknown", "gpt-6.3", "gpt-6.3-unknown"} {
 		if r, ok := tab.For(model); ok {
 			t.Errorf("%s: priced %+v, want unpriced", model, r)
 		}

@@ -94,6 +94,11 @@ var defaults = map[string]Rate{
 	// prices the same and resolves here by prefix.
 	"gpt-6.2-astra": {In: 8, Out: 40, CacheRead: 0.4, CacheWrite: 10},
 	"gpt-6.2-sol":   {In: 2, Out: 10, CacheRead: 0.1, CacheWrite: 2.5},
+	// GPT-6.3 Astra (December 2026, #541), OpenAI's new flagship, keeps 6.2
+	// Astra's Standard rates for inputs up to 272K tokens: cache hits at 0.05x
+	// input, writes at 1.25x. No bare "gpt-6.3" alias is guessed. Its
+	// Healthcare configuration prices the same and resolves here by prefix.
+	"gpt-6.3-astra": {In: 8, Out: 40, CacheRead: 0.4, CacheWrite: 10},
 	// Trusted-access GPT-6 tiers from the Specialized section, which no other
 	// key prefix-matches (#490). Rosalind's rate is promotional, through at
 	// least 2026-12-31 per OpenAI's pricing page.
