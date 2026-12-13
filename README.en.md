@@ -362,7 +362,8 @@ only one of the 5h / weekly windows, the dropdown leaves out the row of the
 one it doesn't report. A window without a value or past its reset time reads
 `--`, and a tool reporting neither window (e.g. on Bedrock) shows both as
 `--`. Once Claude's row has switched to a fresher transcript (see above),
-windows past their reset aren't carried over, so their rows are left out too.
+windows past their reset aren't carried over: if only one window is left,
+only its row is shown, and if neither is, both read `--`.
 
 Below them, the **last 7 days of cost/tokens** appear one row per day
 (`09/17  C $150.76/179M  X $0.13/27k`). The figures are defined exactly like
