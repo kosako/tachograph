@@ -111,11 +111,12 @@ GOCACHE="$(mktemp -d)" go test -run='^$' -fuzz='^FuzzParseEvent$' -fuzztime=1m .
 - When `fuzz.yml` fails on a finding, the failing input is the job's artifact
   `fuzz-<target>`. Download it into the package's `testdata/fuzz/<target>/`,
   where it then runs as a seed, open an Issue for the fix, and commit it with
-  the fix:
+  the fix. The `&&` keeps a failed download from passing on the seeds already
+  there:
 
 ```sh
-gh run download <run-id> -n fuzz-FuzzParseEvent -D internal/collector/codex/testdata/fuzz/FuzzParseEvent
-go test -run='^FuzzParseEvent$' ./internal/collector/codex
+gh run download <run-id> -n fuzz-FuzzParseEvent -D internal/collector/codex/testdata/fuzz/FuzzParseEvent &&
+  go test -run='^FuzzParseEvent$' ./internal/collector/codex
 ```
 
 - CI's Go jobs (`test`, `test-windows`, `release-snapshot`) carry the Go build
