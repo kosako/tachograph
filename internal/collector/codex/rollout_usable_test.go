@@ -9,11 +9,31 @@ import (
 // info:{} with every child null renders nothing and is as unusable as
 // info:null (PR #207 review should).
 func TestTokenCountUsable(t *testing.T) {
-	cases := []struct {
-		name string
-		line string
-		want bool
-	}{
+	for _, c := range tokenCountUsableCases() {
+		ev, ok := ParseEvent([]byte(c.line))
+		if !ok {
+			t.Fatalf("%s: ParseEvent failed", c.name)
+		}
+		tc := ev.TokenCount()
+		if tc == nil {
+			t.Fatalf("%s: TokenCount() = nil", c.name)
+		}
+		if got := tc.Usable(); got != c.want {
+			t.Errorf("%s: Usable() = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+type tokenCountUsableCase struct {
+	name string
+	line string
+	want bool
+}
+
+// tokenCountUsableCases are TestTokenCountUsable's lines, which seed
+// FuzzParseEvent too (#549).
+func tokenCountUsableCases() []tokenCountUsableCase {
+	return []tokenCountUsableCase{
 		{"refused run (info null, no windows)",
 			`{"timestamp":"2026-07-10T13:34:51Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":null,"secondary":null,"credits":{"has_credits":false},"plan_type":null}}}`,
 			false},
@@ -41,19 +61,6 @@ func TestTokenCountUsable(t *testing.T) {
 		{"credits object without unlimited",
 			`{"timestamp":"2026-07-10T13:34:51Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":null,"secondary":null,"credits":{"has_credits":true,"balance":"5"},"plan_type":null}}}`,
 			false},
-	}
-	for _, c := range cases {
-		ev, ok := ParseEvent([]byte(c.line))
-		if !ok {
-			t.Fatalf("%s: ParseEvent failed", c.name)
-		}
-		tc := ev.TokenCount()
-		if tc == nil {
-			t.Fatalf("%s: TokenCount() = nil", c.name)
-		}
-		if got := tc.Usable(); got != c.want {
-			t.Errorf("%s: Usable() = %v, want %v", c.name, got, c.want)
-		}
 	}
 }
 

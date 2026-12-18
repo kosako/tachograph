@@ -94,6 +94,31 @@ npm_config_cache="$(mktemp -d)" npm pack --dry-run
 - `.github/repo-baseline.json` lists, by check-run name, the PR checks the
   default branch requires (`required_checks`). When renaming or removing a CI
   job listed there, update the list in the same change.
+- Fuzzing (#549): the `Fuzz*` targets in `internal/collector/claude`,
+  `internal/collector/codex`, `internal/setup`, `internal/config`, and
+  `internal/pricing` cover the functions that read other programs' and
+  people's files. Their seeds (the tests' own inputs) run in every
+  `go test`. `fuzz.yml` fuzzes each target for 5 minutes once a week and on
+  `workflow_dispatch`, starting from the seeds each time. It is not a PR
+  check; keep it out of `required_checks`. To fuzz one locally, use a fresh
+  `GOCACHE`, since the generated inputs are kept under it and the next run
+  starts from them:
+
+```sh
+GOCACHE="$(mktemp -d)" go test -run='^$' -fuzz='^FuzzParseEvent$' -fuzztime=1m ./internal/collector/codex
+```
+
+- When `fuzz.yml` fails on a finding, the failing input is the job's artifact
+  `fuzz-<target>`. Download it into the package's `testdata/fuzz/<target>/`,
+  where it then runs as a seed, open an Issue for the fix, and commit it with
+  the fix. The `&&` keeps a failed download from passing on the seeds already
+  there:
+
+```sh
+gh run download <run-id> -n fuzz-FuzzParseEvent -D internal/collector/codex/testdata/fuzz/FuzzParseEvent &&
+  go test -run='^FuzzParseEvent$' ./internal/collector/codex
+```
+
 - CI's Go jobs (`test`, `test-windows`, `release-snapshot`) carry the Go build
   cache from main's pushes: only a push to main saves it, a PR restores the
   newest one main saved, and `release.yml` restores no cache. If CI fails to
