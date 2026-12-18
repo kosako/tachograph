@@ -1,0 +1,83 @@
+name: Fuzz
+
+# The Go fuzz targets over what tacho reads from other programs and people
+# (#549): Claude Code's statusline payload and transcripts, Codex's rollout
+# lines, Claude Code's settings file, config.json, and pricing.json. A trial
+# of four weekly runs, 5 minutes per target. Not a PR check: the targets'
+# seeds already run in every go test, in CI's test and test-windows jobs.
+#
+# Each run starts from the seeds in the repository; the inputs a run's fuzzing
+# generates are not carried over to the next. GitHub evicts a cache entry
+# unused for 7 days, the very interval between the runs, so a carried corpus
+# would be there one week and gone the next; and starting from the same seeds
+# keeps each week's time to a finding comparable.
+#
+# A failing input is uploaded as the job's artifact fuzz-<target>. To
+# reproduce, download it into the package's testdata/fuzz/<target>/ and run
+# that target with go test (AGENTS.md, Fuzzing).
+on:
+  schedule:
+    - cron: "17 18 * * 0" # weekly, Sunday 18:17 UTC
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: How long to fuzz each target
+        type: choice
+        options: ["5m", "30s"]
+        default: "5m"
+
+# Only reads the repository (#341); the artifact upload uses the job's own
+# runtime token, not GITHUB_TOKEN.
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    # Above the 5 minutes of fuzzing plus the setup, the build, and the
+    # baseline coverage run over the seeds.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { pkg: internal/collector/claude, target: FuzzStatusline }
+          - { pkg: internal/collector/claude, target: FuzzUsageLines }
+          - { pkg: internal/collector/codex, target: FuzzParseEvent }
+          - { pkg: internal/setup, target: FuzzMergeSettings }
+          - { pkg: internal/config, target: FuzzParse }
+          - { pkg: internal/pricing, target: FuzzParseOverrides }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # go test -fuzz takes one package and a pattern matching one target.
+      # The log keeps go test's progress lines (elapsed time, execs, new
+      # interesting inputs) for the trial's report.
+      - name: Fuzz
+        shell: bash
+        env:
+          PKG: ${{ matrix.pkg }}
+          TARGET: ${{ matrix.target }}
+          FUZZTIME: ${{ inputs.fuzztime || '5m' }}
+        run: go test -run='^$' -fuzz="^${TARGET}\$" -fuzztime="$FUZZTIME" "./$PKG" 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          last="$(grep '^fuzz: elapsed' "$RUNNER_TEMP/fuzz.log" | tail -n 1 || true)"
+          echo "$TARGET: ${last:-no fuzz progress line}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: ${{ matrix.pkg }}/testdata/fuzz/${{ matrix.target }}
+          retention-days: 30
