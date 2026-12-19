@@ -70,13 +70,7 @@ func runDoctor(args []string) int {
 	}
 	fmt.Println()
 
-	fmt.Println("config (" + config.Dir() + "):")
-	reportJSONFile("config.json", filepath.Join(config.Dir(), "config.json"), config.Validate)
-	for _, w := range configValueWarnings() {
-		fmt.Println("    warning:  " + w)
-	}
-	reportFile("statusline.tmpl", filepath.Join(config.Dir(), "statusline.tmpl"))
-	reportJSONFile("pricing.json", filepath.Join(config.Dir(), "pricing.json"), pricing.Validate)
+	reportConfig()
 	fmt.Println()
 
 	reportDataSources(now)
@@ -820,6 +814,29 @@ func doctorAge(ts, now time.Time) string {
 	}
 }
 
+// reportConfig reports tacho's own files in the config directory as the
+// loaders read them. config.Path, pricing.Load, and the template loader read
+// nothing when the directory can't be located, so doctor says so rather than
+// check files of the same names in the working directory, which tacho never
+// reads (#555). config.json is read once, for its state and its value
+// warnings, so both describe the same content.
+func reportConfig() {
+	dir := config.Dir()
+	if dir == "" {
+		fmt.Println("config:")
+		fmt.Println("  unavailable — cannot locate the config directory (set TACHO_CONFIG_DIR, XDG_CONFIG_HOME, or HOME); no config.json, statusline.tmpl, or pricing.json is read, and the defaults apply")
+		return
+	}
+	fmt.Println("config (" + dir + "):")
+	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	fmt.Println("  config.json:  " + jsonStateOf(b, err, config.Validate))
+	for _, w := range configValueWarnings(b, err) {
+		fmt.Println("    warning:  " + w)
+	}
+	reportFile("statusline.tmpl", filepath.Join(dir, "statusline.tmpl"))
+	reportJSONFile("pricing.json", filepath.Join(dir, "pricing.json"), pricing.Validate)
+}
+
 func reportFile(label, path string) {
 	if _, err := os.Stat(path); err == nil {
 		fmt.Println("  " + label + ":  present")
@@ -828,12 +845,16 @@ func reportFile(label, path string) {
 	}
 }
 
-// configValueWarnings lists the config.json values the read path ignores
-// (unknown tools, styles, metrics, limit displays, out-of-range thresholds)
-// with what tacho shows instead (#230). Nothing when the file is missing or
-// can't be decoded — reportJSONFile covers those.
-func configValueWarnings() []string {
-	c, err := config.LoadStrict()
+// configValueWarnings lists the values in config.json's content b (read
+// with readErr) that the read path ignores (unknown tools, styles, metrics,
+// limit displays, out-of-range thresholds), with what tacho shows instead
+// (#230). Nothing when the file is missing or can't be read or decoded: its
+// state says so.
+func configValueWarnings(b []byte, readErr error) []string {
+	if readErr != nil {
+		return nil
+	}
+	c, err := config.Decode(b)
 	if err != nil {
 		return nil
 	}
@@ -853,6 +874,12 @@ func reportJSONFile(label, path string, validate func([]byte) error) {
 // validate checks JSON syntax only.
 func jsonFileState(path string, validate func([]byte) error) string {
 	b, err := os.ReadFile(path)
+	return jsonStateOf(b, err, validate)
+}
+
+// jsonStateOf is jsonFileState for a file already read: b is its content,
+// err the error reading it.
+func jsonStateOf(b []byte, err error, validate func([]byte) error) string {
 	if errors.Is(err, fs.ErrNotExist) {
 		return "(default)"
 	}

@@ -264,6 +264,13 @@ func Validate(b []byte) error {
 	return err
 }
 
+// Decode is the Config b decodes to, as Load reads it, or the error Load
+// would fall back to the defaults for; doctor reads config.json once and
+// takes both its state and its value warnings from the same content (#555).
+func Decode(b []byte) (Config, error) {
+	return parse(b)
+}
+
 // parse is the single decode path shared by load and Validate. On error it
 // returns clean defaults.
 func parse(b []byte) (Config, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,24 +102,45 @@ func TestJSONFileStateFlagsWrongTypes(t *testing.T) {
 
 // The doctor's config section lists the values Load ignores; a missing or
 // unparsable file yields no value warnings (its state is reported instead).
+// The warnings come from the content doctor read for the state (#555).
 func TestConfigValueWarnings(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("TACHO_CONFIG_DIR", dir)
-	if got := configValueWarnings(); len(got) != 0 {
+	if got := configValueWarnings(nil, fs.ErrNotExist); len(got) != 0 {
 		t.Errorf("no file: warnings = %q, want none", got)
 	}
-	path := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(path, []byte(`{"limits":{"display":"usage"}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got := configValueWarnings()
+	got := configValueWarnings([]byte(`{"limits":{"display":"usage"}}`), nil)
 	if len(got) != 1 || !strings.Contains(got[0], `limits.display: "usage"`) {
 		t.Errorf("warnings = %q, want the limits.display one", got)
 	}
-	if err := os.WriteFile(path, []byte(`{"limits": INVALID`), 0o644); err != nil {
+	if got := configValueWarnings([]byte(`{"limits": INVALID`), nil); len(got) != 0 {
+		t.Errorf("invalid JSON: warnings = %q, want none (reported as invalid JSON instead)", got)
+	}
+}
+
+// Without a config directory (no TACHO_CONFIG_DIR, XDG_CONFIG_HOME, or home),
+// tacho reads no config files, and doctor says the section is unavailable
+// rather than check the working directory's files of the same names (#555).
+func TestReportConfigWithoutAConfigDirectory(t *testing.T) {
+	t.Setenv("TACHO_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "") // the home os.UserHomeDir reads on Windows
+	if _, err := os.UserHomeDir(); err == nil {
+		t.Skip("a home directory is still found here")
+	}
+	work := t.TempDir()
+	for _, name := range []string{"config.json", "pricing.json"} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte("{broken"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(work, "statusline.tmpl"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := configValueWarnings(); len(got) != 0 {
-		t.Errorf("invalid JSON: warnings = %q, want none (reported as invalid JSON instead)", got)
+	t.Chdir(work)
+
+	out := capture(t, &os.Stdout, reportConfig)
+	if !strings.Contains(out, "config:\n  unavailable — cannot locate the config directory") ||
+		strings.Contains(out, "present") || strings.Contains(out, "INVALID") {
+		t.Errorf("doctor config section:\n%s\nwant unavailable, with no file of the working directory reported", out)
 	}
 }
