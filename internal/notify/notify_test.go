@@ -119,6 +119,53 @@ func TestEvaluateIgnoresReadingsOlderThanTheRecord(t *testing.T) {
 	}
 }
 
+// A record observed after now beyond the clock slack was written before the
+// clock was set back (#553). Its time can't order the readings: a reading
+// observed before it is still evaluated, so a new cycle's low reading
+// announces, and the record takes the reading's time. The record's cycle and
+// announced thresholds still stand, so within its cycle nothing fires again.
+// A record within the slack (cache's 2 s) still sets an older reading aside,
+// as #438 has it; one a fraction of a second past it doesn't.
+func TestEvaluateDisregardsTheTimeOfARecordFromTheFuture(t *testing.T) {
+	th := []int{50}
+	r1 := "2026-09-20T03:00:00+09:00"
+	r2 := "2026-09-20T08:00:00+09:00"
+	key := keyOf(schema.ToolClaudeCode, schema.WindowFiveHour)
+	reading := func(resets string) schema.Status { // 40% left, observed a minute ago
+		return status(observedAgo(limitsTool(schema.ToolClaudeCode, false, 60, 10, resets), time.Minute))
+	}
+	record := func(ahead time.Duration) State {
+		return State{key: {ResetsAt: r1, ObservedAt: testNow.Add(ahead).Format(time.RFC3339Nano), Notified: []int{50}}}
+	}
+
+	ev, st := Evaluate(reading(r2), th, record(2*time.Hour), testRoots, testNow)
+	if len(ev) != 1 || ev[0].Threshold != 50 {
+		t.Errorf("new cycle under a record 2 h ahead: events = %+v, want 50", ev)
+	}
+	if w := st[key]; w.ResetsAt != r2 || w.ObservedAt != testNow.Add(-time.Minute).Format(time.RFC3339) {
+		t.Errorf("record = %+v, want the new cycle at the reading's time", w)
+	}
+	ev, st = Evaluate(reading(r1), th, record(2*time.Hour), testRoots, testNow)
+	if len(ev) != 0 {
+		t.Errorf("same cycle under a record 2 h ahead: events = %+v, want none (50 stays announced)", ev)
+	}
+	if w := st[key]; w.ObservedAt != testNow.Add(-time.Minute).Format(time.RFC3339) || len(w.Notified) != 1 {
+		t.Errorf("record = %+v, want the reading's time with 50 announced", w)
+	}
+
+	for _, c := range []struct {
+		ahead time.Duration
+		fires bool
+	}{
+		{2 * time.Second, false},                     // within the slack: the older reading is set aside
+		{2*time.Second + 500*time.Millisecond, true}, // past it: the record's time is dropped
+	} {
+		if ev, _ := Evaluate(reading(r2), th, record(c.ahead), testRoots, testNow); (len(ev) == 1) != c.fires {
+			t.Errorf("record %v ahead: events = %+v, want fired = %v", c.ahead, ev, c.fires)
+		}
+	}
+}
+
 // Codex writes the same cycle's reset time a few seconds apart from one
 // token_count to the next (up to 10 s in the rollouts seen, #412). A reset
 // time within cycleJitter of the recorded one — the same instant written

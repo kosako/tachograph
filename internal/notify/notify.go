@@ -99,7 +99,12 @@ type Event struct {
 // the one the record last took in: evaluations can run out of the order their
 // readings were observed in (overlapping plugin passes, a late status.json
 // write), and an older reading would re-arm a threshold the newer one had
-// announced, or restart a cycle the newer one had moved to (#438). Records are kept per config root (Key),
+// announced, or restart a cycle the newer one had moved to (#438). A record
+// observed after now beyond the clock slack (cache.AfterClockSlack) was
+// written before the clock was set back: its time can't order the readings,
+// and trusted it would set every reading aside until the clock caught up, so
+// the time is dropped, while the record's cycle and announced thresholds
+// stand (#553). Records are kept per config root (Key),
 // roots giving each tool's; a tool whose root doesn't normalize is skipped,
 // since its record couldn't be told from another profile's — as the caches
 // neither store nor match such a root (#321). thresholds must already be
@@ -135,7 +140,11 @@ func Evaluate(s schema.Status, thresholds []int, st State, roots map[string]stri
 			}
 			w := next[key]
 			observed, hasObserved := observedTime(l.ObservedAt)
-			if last, ok := observedTime(&w.ObservedAt); ok && hasObserved && observed.Before(last) {
+			last, hasLast := observedTime(&w.ObservedAt)
+			if hasLast && cache.AfterClockSlack(last, now) {
+				w.ObservedAt, hasLast = "", false // from before the clock was set back (#553)
+			}
+			if hasLast && hasObserved && observed.Before(last) {
 				continue
 			}
 			if !sameCycle(w.ResetsAt, resetsAt) {
