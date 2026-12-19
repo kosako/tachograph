@@ -14,10 +14,23 @@ import (
 	"github.com/kosako/tachograph/internal/schema"
 )
 
+// clearOfMidnight waits out the last seconds before local midnight, if the
+// test starts in them: the status cache it writes is served only on the day
+// it was generated (#552), and the command reads the real clock.
+func clearOfMidnight(t *testing.T) {
+	t.Helper()
+	now := time.Now()
+	y, m, d := now.Date()
+	if wait := time.Date(y, m, d+1, 0, 0, 0, 0, time.Local).Sub(now); wait < 5*time.Second {
+		time.Sleep(wait + time.Second)
+	}
+}
+
 // tacho status --json is the way out of the public JSON contract
 // (docs/schema.md): one JSON document alone on stdout, from the TTL cache
 // unless --no-cache, and exit 2 without --json (#445).
 func TestRunStatusJSON(t *testing.T) {
+	clearOfMidnight(t)
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())

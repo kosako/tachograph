@@ -243,7 +243,8 @@ func reportStatusCache(now time.Time) {
 	case cache.StatusFileOtherDay:
 		why := "it records no generation time that can be placed on a day"
 		if gen, err := time.Parse(time.RFC3339, r.GeneratedAt); err == nil {
-			why = "generated on " + gen.Local().Format("2006-01-02") + ", not today, and its daily totals are that day's"
+			const day = "2006-01-02 (UTC-07:00)"
+			why = "its daily totals are for " + gen.Format(day) + ", not today, " + now.Local().Format(day)
 		}
 		fmt.Printf("  %-16s present (modified %s) but not used — %s; %s\n", key, doctorAge(r.ModTime, now), why, rewrite)
 	case cache.StatusFileOtherRoot:

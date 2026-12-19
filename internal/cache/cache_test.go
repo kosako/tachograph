@@ -69,14 +69,16 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 // fresh its file: its daily totals are that day's (#552). Neither is one
 // whose generated_at can't be placed on a day. InspectStatus says why.
 func TestReadStatusGeneratedOnAnotherDay(t *testing.T) {
+	offsetOf := func(t time.Time) int { _, off := t.Zone(); return off }
 	dir := setCacheDir(t)
 	now := time.Date(2026, 7, 4, 0, 0, 5, 0, time.Local)
 	for _, c := range []struct {
 		generated string
 		hit       bool
 	}{
-		{now.Add(-15 * time.Second).Format(time.RFC3339), false}, // 23:59:50 the day before
-		{now.Add(-5 * time.Second).Format(time.RFC3339), true},   // 00:00:00, today
+		{now.Add(-15 * time.Second).Format(time.RFC3339), false},                              // 23:59:50 the day before
+		{now.Add(-5 * time.Second).Format(time.RFC3339), true},                                // 00:00:00, today
+		{now.In(time.FixedZone("elsewhere", offsetOf(now)+3600)).Format(time.RFC3339), false}, // the same instant in another zone
 		{"not a time", false},
 		{"", false},
 	} {
@@ -136,7 +138,7 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	const writers = 20
 	// Each payload is told apart by its generated_at, a time of today, so the
 	// survivor is served (#552).
-	base := time.Now()
+	base := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local) // a fixed noon: midnight can't fall between the writes and the read
 	payload := func(i int) string { return base.Add(time.Duration(i) * time.Microsecond).Format(time.RFC3339Nano) }
 	seed := payload(-1)
 	want := make(map[string]bool, writers)
@@ -214,10 +216,11 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	close(stop)
 	<-readerDone
 
-	// Now, not when the test began: on a busy machine the writes can take
-	// longer than statusClockSlack, and ReadStatus refuses a file modified
-	// that far after the now it is given (#539).
-	got, ok := ReadStatus(StatusTTL, time.Now(), testRoots)
+	// Read at the payloads' noon, with the file stamped then: on a busy
+	// machine the writes can take longer than statusClockSlack, and ReadStatus
+	// refuses a file modified that far after the now it is given (#539).
+	stampStatus(t, dir, base)
+	got, ok := ReadStatus(StatusTTL, base, testRoots)
 	if !ok {
 		t.Fatal("ReadStatus miss after concurrent writes")
 	}
@@ -232,11 +235,13 @@ func TestWriteStatusConcurrent(t *testing.T) {
 
 func TestStatusRejectsOtherSchemaVersion(t *testing.T) {
 	dir := setCacheDir(t)
+	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local) // a document of now's day: only its schema is wrong
 	if err := os.WriteFile(filepath.Join(dir, "status.json"),
-		[]byte(`{"schema_version":"9.9","roots":{"claude-code":"`+snapRoot+`","codex":"/profiles/codex"},"generated_at":"x","tools":[]}`), 0o644); err != nil {
+		[]byte(`{"schema_version":"9.9","roots":{"claude-code":"`+snapRoot+`","codex":"/profiles/codex"},"generated_at":"`+now.Format(time.RFC3339)+`","tools":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ReadStatus(StatusTTL, time.Now(), testRoots); ok {
+	stampStatus(t, dir, now)
+	if _, ok := ReadStatus(StatusTTL, now, testRoots); ok {
 		t.Error("ReadStatus accepted a different schema_version")
 	}
 }

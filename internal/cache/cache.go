@@ -178,7 +178,7 @@ func inspectStatus(ttl time.Duration, now time.Time, roots map[string]string) (*
 	// both days (#552). A generated_at that doesn't parse can't be placed
 	// on a day, so it isn't served either.
 	r.GeneratedAt = f.GeneratedAt
-	if gen, err := time.Parse(time.RFC3339, f.GeneratedAt); err != nil || localDay(gen) != localDay(now) {
+	if gen, err := time.Parse(time.RFC3339, f.GeneratedAt); err != nil || !SameGenerationDay(gen, now) {
 		r.State = StatusFileOtherDay
 		return nil, r
 	}
@@ -186,10 +186,15 @@ func inspectStatus(ttl time.Duration, now time.Time, roots map[string]string) (*
 	return &f, r
 }
 
-// localDay names t's local calendar day, as the daily totals and their
-// history key a day (daily.DayKey).
-func localDay(t time.Time) string {
-	return t.Local().Format("2006-01-02")
+// SameGenerationDay reports whether a status document generated at gen
+// holds the daily totals of now's local day. Its generated_at carries the
+// generating run's local date and offset, and its totals are that date's in
+// that offset: both must be now's. A run in another time zone, or on the
+// other side of a change of offset, totals another span of hours under the
+// same date (#552); such a document is assembled again rather than served.
+func SameGenerationDay(gen, now time.Time) bool {
+	const layout = "2006-01-02 -0700"
+	return gen.Format(layout) == now.Local().Format(layout)
 }
 
 // ReadStatus returns the cached status if its file is fresh for ttl (see

@@ -39,6 +39,9 @@ func TestReportStatusCache(t *testing.T) {
 	}
 	valid := generated(now.Format(time.RFC3339))
 	yesterday := now.AddDate(0, 0, -1)
+	_, offset := now.Zone()
+	elsewhere := now.In(time.FixedZone("elsewhere", offset+3600))
+	const day = "2006-01-02 (UTC-07:00)"
 	raw := func(body string) func(t *testing.T) {
 		return func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -67,7 +70,8 @@ func TestReportStatusCache(t *testing.T) {
 		{"another schema", raw(`{"schema_version":"0.1"}`), 10 * time.Second, "present (modified 10s ago) but not used — written for schema \"0.1\", this tacho reads " + schema.Version},
 		{"other config dirs", otherRoots, 10 * time.Second, "present (modified 10s ago) but not used — assembled for other Claude Code / Codex config dirs"},
 		{"no config dirs recorded", raw(`{"schema_version":"` + schema.Version + `"}`), 10 * time.Second, "present (modified 10s ago) but not used — it records no config dirs"},
-		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — generated on " + yesterday.Format("2006-01-02") + ", not today"},
+		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + yesterday.Format(day) + ", not today, " + now.Format(day)},
+		{"generated in another time zone", generated(elsewhere.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + elsewhere.Format(day) + ", not today, " + now.Format(day)},
 		{"no generation time", generated(""), 10 * time.Second, "present (modified 10s ago) but not used — it records no generation time that can be placed on a day"},
 	} {
 		c.write(t)
