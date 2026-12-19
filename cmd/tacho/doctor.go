@@ -608,14 +608,17 @@ func isInertShellByte(c byte) bool {
 // folder that has any (#265). A plugin is any tacho.*.sh: the README invites
 // renaming the interval (tacho.1m.sh). SWIFTBAR_PLUGIN_PATH is the running
 // plugin file itself, set only when doctor runs from inside a plugin. When
-// that folder's only tacho plugin is a link whose target can't be resolved,
-// it returns that link as unresolved instead: setup stops on such a link, so
-// doctor reports it rather than send the user to setup (#556).
+// the folder setup writes to (SwiftBar's PluginDirectory setting) has no
+// tacho plugin but a link whose target can't be resolved, it returns that
+// link as unresolved: setup stops on such a link, so doctor reports it rather
+// than send the user to setup (#556). Such a link in another folder is passed
+// over, as setup doesn't look there.
 func findSwiftBarPlugins() (plugins []string, unresolved string) {
 	if p := os.Getenv("SWIFTBAR_PLUGIN_PATH"); p != "" && isTachoPluginName(filepath.Base(p)) && isRegularFile(p) {
 		return []string{p}, ""
 	}
-	for _, dir := range swiftBarPluginDirs() {
+	setupDir := swiftBarPluginDirectory()
+	for _, dir := range swiftBarPluginDirs(setupDir) {
 		// A missing or unreadable folder just has no plugin to report.
 		found, err := scanPluginDir(dir)
 		if err != nil {
@@ -624,7 +627,7 @@ func findSwiftBarPlugins() (plugins []string, unresolved string) {
 		if len(found.plugins) > 0 {
 			return found.plugins, ""
 		}
-		if len(found.unresolved) > 0 {
+		if len(found.unresolved) > 0 && dir == setupDir {
 			return nil, found.unresolved[0]
 		}
 	}
@@ -667,9 +670,9 @@ func scanPluginDir(dir string) (pluginDir, error) {
 
 // swiftBarPluginDirs lists the plugin folders to search: SwiftBar's
 // SWIFTBAR_PLUGINS_PATH (set for plugins), its user-chosen PluginDirectory
-// setting, then the SwiftBar and xbar defaults. xbar passes plugins no
-// folder variable of its own.
-func swiftBarPluginDirs() []string {
+// setting (configured, as swiftBarPluginDirectory read it), then the SwiftBar
+// and xbar defaults. xbar passes plugins no folder variable of its own.
+func swiftBarPluginDirs(configured string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(dir string) {
@@ -680,7 +683,7 @@ func swiftBarPluginDirs() []string {
 		out = append(out, dir)
 	}
 	add(os.Getenv("SWIFTBAR_PLUGINS_PATH"))
-	add(swiftBarPluginDirectory())
+	add(configured)
 	if home, err := os.UserHomeDir(); err == nil {
 		add(filepath.Join(home, "Library", "Application Support", "SwiftBar", "Plugins"))
 		add(filepath.Join(home, "Library", "Application Support", "xbar", "plugins"))
