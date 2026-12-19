@@ -37,6 +37,20 @@ func IsTranscript(e fs.DirEntry) bool {
 	return !e.IsDir() && filepath.Ext(e.Name()) == ".jsonl"
 }
 
+// TranscriptInfo is the file information of the transcript at path, listed
+// as e. IsTranscript accepts a symbolic link, and a transcript's content is
+// read through it, so for a link this is the file it leads to, whose
+// modification time and size say when it was last written: the link's own
+// would hide every line added after the link was made (#554). For anything
+// else it is e's own. A link whose target can't be reached returns the
+// error, as reading it would.
+func TranscriptInfo(path string, e fs.DirEntry) (fs.FileInfo, error) {
+	if e.Type()&fs.ModeSymlink != 0 {
+		return os.Stat(path)
+	}
+	return e.Info()
+}
+
 // WalkTranscripts calls fn for every transcript under projects (ProjectsDir),
 // main and nested, project by project in lexical order. Entries of projects
 // that aren't directories are skipped. A missing projects directory holds no

@@ -214,7 +214,7 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 		if !claude.IsTranscript(f) {
 			return nil
 		}
-		info, err := f.Info()
+		info, err := claude.TranscriptInfo(path, f)
 		if err != nil {
 			treeErr = true
 			return nil
@@ -412,7 +412,7 @@ func ClaudeDays(root string, from, to time.Time, prices pricing.Table) (map[stri
 	// that can't be descended into or stat'ed leaves the totals unknown, so
 	// it is an error and callers keep daily null, not 0.
 	err := claude.WalkTranscripts(claude.ProjectsDir(root), func(path string, f fs.DirEntry) error {
-		info, err := f.Info()
+		info, err := claude.TranscriptInfo(path, f)
 		if err != nil {
 			return err // can't check the mtime filter: totals are unknown
 		}

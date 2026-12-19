@@ -352,6 +352,31 @@ func writeTranscript(t *testing.T, dir, name, line string, mod time.Time) {
 	}
 }
 
+// The visit order puts a transcript placed by a symbolic link by the file it
+// leads to, which is what is read, not by the link's own mtime (#554): the
+// link made long ago to a target written last goes first.
+func TestTranscriptsByRecencyOrdersALinkByItsTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	projects := filepath.Join(t.TempDir(), "projects")
+	dir := filepath.Join(projects, "-proj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	writeTranscript(t, dir, "plain.jsonl", `{"type":"user"}`, now.Add(time.Hour))
+	target := filepath.Join(t.TempDir(), "elsewhere.jsonl")
+	writeTranscript(t, filepath.Dir(target), filepath.Base(target), `{"type":"user"}`, now.Add(2*time.Hour))
+	if err := os.Symlink(target, filepath.Join(dir, "linked.jsonl")); err != nil { // the link itself is from now
+		t.Fatal(err)
+	}
+	paths, err := transcriptsByRecency(projects)
+	if err != nil || len(paths) != 2 || filepath.Base(paths[0]) != "linked.jsonl" {
+		t.Errorf("transcriptsByRecency = %v, %v, want linked.jsonl first", paths, err)
+	}
+}
+
 // The newest transcript may have no assistant usage yet; collection must fall
 // back to the next most recent transcript that does.
 func TestTranscriptFallbackPastEmpty(t *testing.T) {

@@ -697,6 +697,31 @@ func TestClaudeTotalsErrorWhenTranscriptUnreadable(t *testing.T) {
 	}
 }
 
+// A transcript placed by a symbolic link is judged by the file it leads to,
+// whose content is what gets read (#554). Here the link is made before now's
+// day (now is two days ahead) while its target was last written within it:
+// judged by the link's own mtime, the day's messages would be left out.
+func TestClaudeTotalsReadsThroughALinkedTranscript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	root := t.TempDir()
+	now := time.Now().Add(48 * time.Hour)
+	target := filepath.Join(t.TempDir(), "elsewhere.jsonl")
+	writeFile(t, target, claudeMsg(now, 10, 20, 100, 5)+"\n", now) // 135
+	link := filepath.Join(root, "projects", "p", "linked.jsonl")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ClaudeTotals(root, now, noPrices)
+	if err != nil || got.Tokens != 135 {
+		t.Errorf("ClaudeTotals = %+v, %v, want 135 tokens from the linked transcript", got, err)
+	}
+}
+
 // Same contract on the Codex side: one unreadable rollout in a scanned day
 // directory means the total is unknown, not partial (#187).
 func TestCodexTotalsErrorWhenRolloutUnreadable(t *testing.T) {

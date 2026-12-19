@@ -150,6 +150,48 @@ func TestClaudeSessionTreeCachesOlderFiles(t *testing.T) {
 	}
 }
 
+// Nested transcripts placed by symbolic links are judged by the files they
+// lead to (#554). The links are made before now's day (now is two days
+// ahead): a target written within the day still counts as today, and an
+// older target's cache entry is keyed by the target's size and mtime, so the
+// target's growth is read rather than served from the cache.
+func TestClaudeSessionTreeReadsThroughLinkedFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	root, elsewhere := t.TempDir(), t.TempDir()
+	now := time.Now().Add(48 * time.Hour)
+	yesterday := yesterdayOf(now)
+	mainPath := filepath.Join(root, "projects", "p", "main.jsonl")
+	writeFile(t, mainPath, claudeMsg(now, 10, 20, 100, 5)+"\n", now) // 135
+	link := func(target, name string) {
+		t.Helper()
+		p := filepath.Join(root, "projects", "p", "main", "subagents", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	todayTarget := filepath.Join(elsewhere, "today.jsonl")
+	writeFile(t, todayTarget, claudeMsg(now, 1, 2, 50, 3)+"\n", now) // 56
+	link(todayTarget, "today-agent.jsonl")
+	oldTarget := filepath.Join(elsewhere, "old.jsonl")
+	writeFile(t, oldTarget, claudeMsg(yesterday, 1000, 1000, 1000, 1000)+"\n", yesterday) // 4000
+	link(oldTarget, "old-agent.jsonl")
+
+	fc := &memTreeCache{m: map[string]memTreeEntry{}}
+	cum, today, _ := ClaudeSessionTree(mainPath, now, noPrices, fc)
+	if cum.Total != 135+56+4000 || today.Tokens != 135+56 {
+		t.Fatalf("cumulative %d / today %d, want %d / %d", cum.Total, today.Tokens, 135+56+4000, 135+56)
+	}
+	writeFile(t, oldTarget, claudeMsg(yesterday, 1000, 1000, 1000, 1000)+"\n"+claudeMsg(yesterday, 1, 1, 1, 1)+"\n", yesterday)
+	if cum, _, _ := ClaudeSessionTree(mainPath, now, noPrices, fc); cum.Total != 135+56+4004 {
+		t.Errorf("after the linked file grew: cumulative %d, want %d (re-read)", cum.Total, 135+56+4004)
+	}
+}
+
 // Late on a 25-hour day (America/New_York, 2026-11-01, summer time ending),
 // the day runs an hour past 24: a file written the evening before is still
 // older and cached, and only today's lines count as today (#354).

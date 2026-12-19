@@ -404,12 +404,13 @@ func transcriptsByRecency(projects string) ([]string, error) {
 			if !IsTranscript(f) {
 				continue
 			}
-			info, err := f.Info()
+			path := filepath.Join(projects, d.Name(), f.Name())
+			info, err := TranscriptInfo(path, f)
 			if err != nil {
 				fail(err)
 				continue
 			}
-			entries = append(entries, entry{filepath.Join(projects, d.Name(), f.Name()), info.ModTime()})
+			entries = append(entries, entry{path, info.ModTime()})
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool {
