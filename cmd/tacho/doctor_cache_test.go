@@ -88,8 +88,8 @@ func TestReportStatusCache(t *testing.T) {
 		{"another schema", raw(`{"schema_version":"0.1"}`), 10 * time.Second, "present (modified 10s ago) but not used — written for schema \"0.1\", this tacho reads " + schema.Version},
 		{"other config dirs", otherRoots, 10 * time.Second, "present (modified 10s ago) but not used — assembled for other Claude Code / Codex config dirs"},
 		{"no config dirs recorded", raw(`{"schema_version":"` + schema.Version + `"}`), 10 * time.Second, "present (modified 10s ago) but not used — it records no config dirs"},
-		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for the day that began " + daily.DayStart(yesterday).Format(time.RFC3339) + ", not today, which began " + today.Format(time.RFC3339)},
-		{"a day that began at another hour", laterStart, 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for the day that began " + today.Add(time.Hour).Format(time.RFC3339) + ", not today"},
+		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + daily.DayKey(yesterday) + ", which began " + daily.DayStart(yesterday).Format(time.RFC3339) + ", not today, " + daily.DayKey(now) + ", which began " + today.Format(time.RFC3339)},
+		{"a day that began at another hour", laterStart, 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + daily.DayKey(now) + ", which began " + today.Add(time.Hour).Format(time.RFC3339) + ", not today"},
 		{"no generation time", generated(""), 10 * time.Second, "present (modified 10s ago) but not used — it records no day its daily totals are for"},
 	} {
 		c.write(t)

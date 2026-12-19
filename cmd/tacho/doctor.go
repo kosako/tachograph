@@ -243,8 +243,8 @@ func reportStatusCache(now time.Time) {
 			key, doctorAge(r.ModTime, now), written, schema.Version, rewrite)
 	case cache.StatusFileOtherDay:
 		why := "it records no day its daily totals are for"
-		if start, err := time.Parse(time.RFC3339, r.DayStart); err == nil {
-			why = "its daily totals are for the day that began " + start.Format(time.RFC3339) + ", not today, which began " + daily.DayStart(now).Format(time.RFC3339)
+		if start, err := time.Parse(time.RFC3339, r.DayStart); err == nil && r.Day != "" {
+			why = "its daily totals are for " + r.Day + ", which began " + start.Format(time.RFC3339) + ", not today, " + daily.DayKey(now) + ", which began " + daily.DayStart(now).Format(time.RFC3339)
 		}
 		fmt.Printf("  %-16s present (modified %s) but not used — %s; %s\n", key, doctorAge(r.ModTime, now), why, rewrite)
 	case cache.StatusFileOtherRoot:

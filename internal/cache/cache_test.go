@@ -85,7 +85,7 @@ func TestReadStatusOnAnotherDay(t *testing.T) {
 	raw := func(dayStart string) func() {
 		return func() {
 			b, _ := json.Marshal(map[string]any{
-				"schema_version": schema.Version, "generated_at": now.Format(time.RFC3339), "day_start": dayStart,
+				"schema_version": schema.Version, "generated_at": now.Format(time.RFC3339), "day_start": dayStart, "day": "2026-07-04",
 				"roots": map[string]string{schema.ToolClaudeCode: snapRoot, schema.ToolCodex: "/profiles/codex"},
 			})
 			if err := os.WriteFile(filepath.Join(dir, "status.json"), b, 0o600); err != nil {
@@ -104,6 +104,13 @@ func TestReadStatusOnAnotherDay(t *testing.T) {
 		{"no generated_at", write(""), false},
 		{"today's start written in UTC", raw(today.UTC().Format(time.RFC3339)), true},
 		{"a day that began an hour later", raw(today.Add(time.Hour).Format(time.RFC3339)), false},
+		{"today's start with another date", func() {
+			raw(today.Format(time.RFC3339))()
+			b, _ := os.ReadFile(filepath.Join(dir, "status.json"))
+			if err := os.WriteFile(filepath.Join(dir, "status.json"), []byte(strings.Replace(string(b), `"day":"2026-07-04"`, `"day":"2026-07-03"`, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
 	} {
 		c.write()
 		stampStatus(t, dir, now)
@@ -120,7 +127,10 @@ func TestReadStatusOnAnotherDay(t *testing.T) {
 // day (America/New_York, 2026-03-08, summer time beginning at 02:00) the
 // document stays today's, and a document written in another zone whose day
 // began at another hour (America/Puerto_Rico, at -04:00 all year) isn't
-// served, though its date and offset read the same as New York's (#552).
+// served, though its date and offset read the same as New York's. Neither is
+// one written across the date line, whose day began at the same instant as
+// today but under another date (Pacific/Honolulu's 3rd, Pacific/Kiritimati's
+// 4th, #552).
 func TestReadStatusDayStartIsTheWriters(t *testing.T) {
 	newYork := loadLocation(t, "America/New_York")
 	puertoRico := loadLocation(t, "America/Puerto_Rico")
@@ -146,6 +156,16 @@ func TestReadStatusDayStartIsTheWriters(t *testing.T) {
 	setLocal(t, newYork)
 	if _, ok := ReadStatus(StatusTTL, at.Add(10*time.Second), testRoots); ok {
 		t.Error("a Puerto Rico document read in New York: hit, want a miss (its day began an hour earlier)")
+	}
+
+	honolulu := loadLocation(t, "Pacific/Honolulu")
+	kiritimati := loadLocation(t, "Pacific/Kiritimati")
+	setLocal(t, honolulu)
+	noon := time.Date(2026, 7, 3, 12, 0, 0, 0, honolulu) // the 3rd began at 10:00 UTC, as Kiritimati's 4th
+	write(noon)
+	setLocal(t, kiritimati)
+	if _, ok := ReadStatus(StatusTTL, noon.Add(10*time.Second), testRoots); ok {
+		t.Error("a Honolulu document read in Kiritimati: hit, want a miss (another date)")
 	}
 }
 
@@ -308,13 +328,15 @@ func TestWriteStatusConcurrent(t *testing.T) {
 func TestStatusRejectsOtherSchemaVersion(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local) // a document of now's day: only its schema is wrong
-	if err := os.WriteFile(filepath.Join(dir, "status.json"),
-		[]byte(`{"schema_version":"9.9","roots":{"claude-code":"`+snapRoot+`","codex":"/profiles/codex"},"generated_at":"`+now.Format(time.RFC3339)+`","tools":[]}`), 0o644); err != nil {
+	if err := WriteStatus(&schema.Status{SchemaVersion: "9.9", GeneratedAt: now.Format(time.RFC3339)}, testRoots); err != nil {
 		t.Fatal(err)
 	}
 	stampStatus(t, dir, now)
 	if _, ok := ReadStatus(StatusTTL, now, testRoots); ok {
 		t.Error("ReadStatus accepted a different schema_version")
+	}
+	if r := InspectStatus(StatusTTL, now, testRoots); r.State != StatusFileOldSchema {
+		t.Errorf("InspectStatus = %+v, want %s", r, StatusFileOldSchema)
 	}
 }
 
