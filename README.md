@@ -114,7 +114,7 @@ tacho setup claude --write   # ~/.claude/settings.json にマージ(statusLine �
 tacho setup claude           # 貼り付け用スニペットを表示するだけ(自動編集しない)
 ```
 
-既存の `settings.json` を書き換えるとき、`--write` の退避先 `settings.json.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、指す先に関わらず `settings.json` を書き換えずに止まります。退避のつもりのリンクが `settings.json` 自身を指していると、元の内容が残らないためです。退避先を別の場所へ動かしてから実行し直してください。
+空でない既存の `settings.json` を書き換えるとき、`--write` の退避先 `settings.json.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、指す先に関わらず `settings.json` を書き換えずに止まります。退避のつもりのリンクが `settings.json` 自身を指していると、元の内容が残らないためです。退避先を別の場所へ動かしてから実行し直してください。
 
 PATH 上の `tacho` が実行中のバイナリ自身であれば `tacho statusline`、そうでなければ(PATH 未通、または別のインストールが PATH にある場合)解決済みの絶対パスを自動で埋めます。npm で入れた場合も、statusLine の更新のたびに Node を起動しないよう、Node の版ごとのディレクトリにある実体の絶対パスを埋めます。Node の版を切り替えたり入れ直したりしたら `tacho setup claude --write` をやり直してください(statusLine が別の tacho を指したままだと `tacho doctor` が警告します)。手で書く場合は `~/.claude/settings.json`(`CLAUDE_CONFIG_DIR` を設定している場合はその下の `settings.json`。`--write` の書き込み先も同じ)に追加:
 

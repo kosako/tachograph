@@ -160,7 +160,7 @@ tacho setup claude --write   # merge into ~/.claude/settings.json (keeps other k
 tacho setup claude           # just print the snippet to paste (no file edits)
 ```
 
-When `--write` replaces an existing `settings.json` and its backup
+When `--write` replaces a non-empty `settings.json` and its backup
 `settings.json.bak` isn't a regular file (a symlink, wherever it points, or a
 directory), it stops without touching `settings.json`: a
 link meant as the backup that points at `settings.json` itself would keep
