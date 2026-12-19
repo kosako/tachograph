@@ -1127,24 +1127,14 @@ func TestSetupClaudeWriteStopsOnAnUnusableBackup(t *testing.T) {
 			}
 		}, "is not a regular file"},
 		{"a link to settings.json", func(t *testing.T, bak string) {
-			if runtime.GOOS == "windows" {
-				t.Skip("symlink creation needs privileges on windows")
-			}
-			if err := os.Symlink(strings.TrimSuffix(bak, ".bak"), bak); err != nil {
-				t.Fatal(err)
-			}
+			symlinkOrSkip(t, strings.TrimSuffix(bak, ".bak"), bak)
 		}, "is not a regular file"},
 		{"a link to another file", func(t *testing.T, bak string) {
-			if runtime.GOOS == "windows" {
-				t.Skip("symlink creation needs privileges on windows")
-			}
 			other := filepath.Join(t.TempDir(), "elsewhere.json")
 			if err := os.WriteFile(other, []byte(`{}`), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(other, bak); err != nil {
-				t.Fatal(err)
-			}
+			symlinkOrSkip(t, other, bak)
 		}, "is not a regular file"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

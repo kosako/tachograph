@@ -160,6 +160,11 @@ tacho setup claude --write   # merge into ~/.claude/settings.json (keeps other k
 tacho setup claude           # just print the snippet to paste (no file edits)
 ```
 
+If the backup `settings.json.bak` isn't a regular file (a symlink, wherever it
+points, or a directory), `--write` stops without touching `settings.json`: a
+link meant as the backup that points at `settings.json` itself would keep
+nothing of the original. Move it aside and run it again.
+
 It uses a bare `tacho statusline` when the `tacho` on your PATH is this very
 binary, or bakes in the resolved absolute path otherwise (not on PATH, or a
 different install shadows it). An npm install also gets the real binary's
@@ -330,7 +335,10 @@ config directory (by default `~/.config/tachograph/`, or
 `$XDG_CONFIG_HOME/tachograph/` when `XDG_CONFIG_HOME` is set). On later runs, no
 new backup is made if the replaced plugin matches that backup. Otherwise it
 is saved in the same folder as `swiftbar-plugin.<UTC YYYYmmddTHHMMSSZ>.bak`.
-Existing backups are never overwritten. Run it again after moving
+Existing backups are never overwritten. If `swiftbar-plugin.bak` isn't a
+regular file (a symlink, wherever it points, or a directory), `--write`
+stops before comparing, without touching the plugin; move it aside and run
+it again. Run it again after moving
 or reinstalling tacho (for an npm install, also after switching Node
 versions). `tacho doctor` warns when the tacho the plugin's `exec` line runs
 is missing, isn't executable, or is a different install than this one. It
