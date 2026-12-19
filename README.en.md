@@ -150,8 +150,8 @@ Claude's rate limits and context % only come through the statusLine, so while
 the statusLine hasn't run in Claude Code in the last 30 days (e.g. before you
 set it up), the Claude line shows just the session tokens counted from the
 transcript, with `ctx --%`. Set it up with `tacho setup claude` (below). Once
-the transcript was last observed more than 60 minutes ago, the line is stale
-and shows no session tokens either.
+the last response with usage data in the transcript is more than 60 minutes
+old, the line is stale and shows no session tokens either.
 
 ### Claude Code status line
 
