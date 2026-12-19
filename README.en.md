@@ -149,7 +149,9 @@ on Bedrock), and also for Claude on a subscription until its limits arrive.
 Claude's rate limits and context % only come through the statusLine, so while
 the statusLine hasn't run in Claude Code in the last 30 days (e.g. before you
 set it up), the Claude line shows just the session tokens counted from the
-transcript, with `ctx --%`. Set it up with `tacho setup claude` (below).
+transcript, with `ctx --%`. Set it up with `tacho setup claude` (below). Once
+the last response with usage data in the transcript is more than 60 minutes
+old, the line is stale and shows no session tokens either.
 
 ### Claude Code status line
 
@@ -331,9 +333,11 @@ reads the plugin folder from SwiftBar's settings and writes the plugin there;
 without it, it just prints the plugin. If the folder already has a tacho
 plugin (`tacho.*.sh`), it is replaced under the same name. If the folder has
 multiple tacho plugins, `--write` stops without writing; leave only one and
-run it again. The old file is first saved as `swiftbar-plugin.bak` in the
-config directory (by default `~/.config/tachograph/`, or
-`$XDG_CONFIG_HOME/tachograph/` when `XDG_CONFIG_HOME` is set). On later runs, no
+run it again. When the replaced file isn't empty and differs from the new
+plugin, it is first saved as `swiftbar-plugin.bak` in the config directory
+(the one the CLI settings below use: the directory of the `config.json` that
+`tacho config path` prints). On later
+runs, no
 new backup is made if the replaced plugin matches that backup. Otherwise it
 is saved in the same folder as `swiftbar-plugin.<UTC YYYYmmddTHHMMSSZ>.bak`.
 Existing backups are never overwritten. When a backup is needed (the
@@ -389,7 +393,11 @@ same rule as the `tacho daily` total row. Tokens are not totalled. Earlier days 
 only when the cache lacks them — normally just yesterday, after midnight; the
 6 days up to yesterday at once on the first run or when the cache is rebuilt —
 and kept in `daily-history.json` in the cache directory (`tacho doctor`
-prints where); anything older than 7 days is dropped. It is a derived cache
+prints where); anything older than 7 days is dropped. For 10 minutes after
+midnight, yesterday is recomputed on every refresh and not cached. That picks
+up logs still being written. A day left unknown because its logs couldn't be
+read is retried hourly. The retry computes that day through yesterday at once.
+It is a derived cache
 that can always be rebuilt from the logs: it is rebuilt when the tacho binary
 (version), `pricing.json`, or the config directories it reads
 (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) change, days whose midnights move with a
@@ -413,12 +421,14 @@ These submenu labels are shown in Japanese: Display = 表示形式 (meter / numb
 and the `/d` note (当日合計 = today's total across all sessions) are in
 Japanese too.
 
-Or via the CLI (config lives in `~/.config/tachograph/config.json` — or under
+Or via the CLI (config lives in `~/.config/tachograph/config.json` — or in
+`TACHO_CONFIG_DIR`, used as given, when that is set, or else under
 `$XDG_CONFIG_HOME/tachograph/` when `XDG_CONFIG_HOME` is set, along with
 `statusline.tmpl` and `pricing.json`; `tacho config path` prints the actual
 location. `tacho config` edits take turns through `config.json.lock` beside
-`config.json` (beside its target when it is a link), so two that run at once
-don't lose either change):
+`config.json` (when `config.json` is a link, beside its target and named
+after it with `.lock` added), so two that run at once don't lose either
+change):
 
 ```sh
 tacho config show
@@ -494,7 +504,8 @@ Only the fields you set override the built-in defaults (e.g. set just `input`
 and the other rates stay at their defaults — partial overrides merge). A **new
 model id** not in the table has no defaults, so any rate you leave out is `0` —
 even when the key extends a built-in one (`claude-fable-5-3` does not inherit
-`claude-fable`'s rates). Keys match model ids by prefix (`claude-fable` matches
+`claude-fable`'s rates). A day with usage whose estimated cost comes to 0
+shows its daily cost as `--`. Keys match model ids by prefix (`claude-fable` matches
 `claude-fable-5`), except that a key ending in a digit doesn't match where the
 id goes on with another digit (`claude-fable-5-2` doesn't match
 `claude-fable-5-20260801`, which prices as `claude-fable`), and the **longest
@@ -524,7 +535,8 @@ standard speed is priced at the standard rate even with `/fast` on, and a
 `fast` speed on any other model keeps the standard rate rather than a guessed
 premium. Models not in the price table still count toward the
 token total, but are excluded from the cost calculation and the cost total (if
-no priced model ran that day, cost shows as unknown, `--`). If `pricing.json`
+a day with usage has an estimated cost of 0, because no priced model ran or
+every rate it used is 0, its cost shows as unknown, `--`). If `pricing.json`
 can't be parsed (bad JSON, a value of the wrong type, or a negative rate), the
 whole file is ignored and the built-in prices stand; `tacho doctor` flags syntax
 errors, wrongly typed values, and negative rates.
@@ -565,7 +577,8 @@ note: recomputed from the logs still on disk; days past Claude Code's transcript
   was (that is what the footnote warns about). For long-term retention or
   analysis, use a dedicated tool.
 - `--` means that tool's logs could not be read (unknown); 0 means the logs
-  hold no usage. Cost is `--` on a day with usage but no priced model, and
+  hold no usage. Cost is `--` on a day with usage whose estimated cost is 0
+  (no priced model, or every rate it used is 0), and
   `$0.00` on a day with no usage. In the `total` row, a tool reads `--` if any
   of its days is unknown, and its cost reads `--` if any day's cost does.
 

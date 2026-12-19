@@ -46,9 +46,9 @@ func (t *Totals) add(o Totals) {
 	t.Cost += o.Cost
 }
 
-// Schema packs Totals into the wire type. Cost is set only when non-zero (a
-// priced model was seen), so an unpriced model reads as "tokens known, cost
-// unknown" rather than "$0.00".
+// Schema packs Totals into the wire type. Cost is set only when positive: a
+// day whose estimate is 0 (no priced model, or rates of 0) reads as "tokens
+// known, cost unknown" rather than "$0.00", as docs/schema.md specifies.
 func (t Totals) Schema() *schema.Daily {
 	d := &schema.Daily{Tokens: t.Tokens, Input: t.Input, CachedInput: t.CachedInput, Output: t.Output}
 	if t.Cost > 0 {
