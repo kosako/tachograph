@@ -140,8 +140,11 @@ func TestWriteStatusConcurrent(t *testing.T) {
 			select {
 			case <-stop:
 				if complete == 0 {
-					if b, err := os.ReadFile(path); err != nil || !whole(b) {
-						t.Errorf("reader never completed a read of status.json (last: %v)", err)
+					switch b, err := os.ReadFile(path); {
+					case err != nil:
+						t.Errorf("reader never completed a read of status.json: %v", err)
+					case !whole(b):
+						t.Errorf("reader never completed a read of status.json: the last one held %q", b)
 					}
 				}
 				return
