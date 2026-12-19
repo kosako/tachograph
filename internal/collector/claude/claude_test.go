@@ -398,6 +398,27 @@ func TestCollectReadErrorForALinkThatLeadsNowhere(t *testing.T) {
 	}
 }
 
+// A link to a directory beside a transcript without usage is still a
+// transcript that can't be read: read_error, not no_usage (#554).
+func TestCollectReadErrorForALinkToADirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "projects", "-proj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript(t, dir, "user-only.jsonl", `{"timestamp":"2026-06-12T12:01:00Z","sessionId":"u","type":"user"}`, time.Now())
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "dir.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	got := Collect(Options{Root: root, Now: time.Now(), Getenv: noEnv})
+	if got.Error == nil || got.Error.Code != "read_error" {
+		t.Errorf("Available=%v Error=%+v, want read_error", got.Available, got.Error)
+	}
+}
+
 // The newest transcript may have no assistant usage yet; collection must fall
 // back to the next most recent transcript that does.
 func TestTranscriptFallbackPastEmpty(t *testing.T) {

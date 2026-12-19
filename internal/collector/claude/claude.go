@@ -406,6 +406,12 @@ func transcriptsByRecency(projects string) ([]string, error) {
 			}
 			path := filepath.Join(projects, d.Name(), f.Name())
 			info, err := TranscriptInfo(path, f)
+			if err != nil && f.Type()&fs.ModeSymlink != 0 {
+				// A link to a directory is listed by its own time: reading it
+				// fails, and the failure is reported as for any transcript
+				// that can't be read, whatever the others hold (#554).
+				info, err = f.Info()
+			}
 			if err != nil {
 				fail(err)
 				continue
