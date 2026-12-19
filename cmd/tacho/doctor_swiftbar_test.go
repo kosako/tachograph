@@ -253,3 +253,30 @@ func TestReportSwiftBarMultiplePlugins(t *testing.T) {
 		t.Errorf("SWIFTBAR_PLUGIN_PATH did not select only the running plugin: %q", out)
 	}
 }
+
+// When the plugin folder's only tacho plugin is a link whose target can't be
+// resolved, setup stops on it, so doctor reports that link rather than "plugin
+// not found" and a pointer to setup (#556). Both name the same link.
+func TestDoctorAndSetupAgreeOnAnUnresolvedPluginLink(t *testing.T) {
+	_, setting := isolateSwiftBar(t)
+	orig := resolveExe
+	resolveExe = func() string { return "/opt/tools/tacho" }
+	t.Cleanup(func() { resolveExe = orig })
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	*setting = t.TempDir()
+	link := filepath.Join(*setting, "tacho.30s.sh")
+	symlinkOrSkip(t, filepath.Join(t.TempDir(), "gone.sh"), link)
+
+	out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
+	if !strings.Contains(out, link+" is a symlink whose target can't be resolved") || strings.Contains(out, "plugin not found") {
+		t.Errorf("doctor output %q, want the unresolved link reported, not plugin not found", out)
+	}
+
+	var code int
+	stderr := capture(t, &os.Stderr, func() {
+		capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+	})
+	if code != 1 || !strings.Contains(stderr, link+" is a symlink whose target can't be resolved") {
+		t.Errorf("setup swiftbar --write = %d, stderr %q; want 1 naming the same link", code, stderr)
+	}
+}

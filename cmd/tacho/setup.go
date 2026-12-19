@@ -166,11 +166,12 @@ func runSetupSwiftBar(args []string) int {
 	// Replace an installed tacho plugin in place, keeping its name (the name
 	// carries the refresh interval); otherwise add tacho.30s.sh. A folder that
 	// can't be listed could hide an installed plugin, so nothing is written.
-	plugins, err := tachoPluginsIn(dir)
+	found, err := scanPluginDir(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tacho: cannot read SwiftBar's plugin folder:", err)
 		return 1
 	}
+	plugins := found.plugins
 	if len(plugins) > 1 {
 		fmt.Fprintln(os.Stderr, "tacho: multiple tacho plugins found in SwiftBar's plugin folder; keep one and remove or move the others, then run this again:")
 		for _, plugin := range plugins {
@@ -184,16 +185,12 @@ func runSetupSwiftBar(args []string) int {
 	}
 	if path == "" {
 		// A tacho plugin linked in from elsewhere is still the installed one
-		// when its link can't be resolved, though tachoPluginsIn doesn't count
-		// it: adding tacho.30s.sh beside it would leave two plugins once the
-		// link is mended, so nothing is written (#413).
-		link, err := unresolvedPluginLink(dir)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "tacho: cannot read SwiftBar's plugin folder:", err)
-			return 1
-		}
-		if link != "" {
-			fmt.Fprintln(os.Stderr, "tacho: "+link+" is a symlink whose target can't be resolved; fix or remove it, then run this again")
+		// when its link can't be resolved, though it isn't counted as a
+		// plugin: adding tacho.30s.sh beside it would leave two plugins once
+		// the link is mended, so nothing is written (#413). doctor reports the
+		// same link (#556).
+		if len(found.unresolved) > 0 {
+			fmt.Fprintln(os.Stderr, "tacho: "+found.unresolved[0]+" is a symlink whose target can't be resolved; fix or remove it, then run this again")
 			return 1
 		}
 		path = filepath.Join(dir, "tacho.30s.sh")
@@ -272,26 +269,6 @@ func writeExclusiveSwiftBarBackup(path string, content []byte) error {
 		return err
 	}
 	return os.Link(tempPath, path)
-}
-
-// unresolvedPluginLink returns the first tacho plugin name (tacho.*.sh) in
-// dir that is a symlink whose target can't be resolved — it leads nowhere or
-// round in a loop — or "" when there is none.
-func unresolvedPluginLink(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-	for _, e := range entries {
-		if !isTachoPluginName(e.Name()) || e.Type()&os.ModeSymlink == 0 {
-			continue
-		}
-		p := filepath.Join(dir, e.Name())
-		if _, err := os.Stat(p); err != nil {
-			return p, nil
-		}
-	}
-	return "", nil
 }
 
 // resolveExe returns the absolute path to the running binary, following

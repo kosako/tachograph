@@ -187,34 +187,48 @@ func TestFindSwiftBarPlugin(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(defaultDir, "tacho.dir.sh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := findSwiftBarPlugin(); got != "" {
-		t.Fatalf("no tacho plugin: findSwiftBarPlugin() = %q, want \"\"", got)
+	if got := firstSwiftBarPlugin(t); got != "" {
+		t.Fatalf("no tacho plugin: findSwiftBarPlugins() first = %q, want \"\"", got)
 	}
 
 	// Renamed interval in the default folder.
 	renamed := write(defaultDir, "tacho.1m.sh")
-	if got := findSwiftBarPlugin(); got != renamed {
+	if got := firstSwiftBarPlugin(t); got != renamed {
 		t.Errorf("renamed plugin: got %q, want %q", got, renamed)
 	}
 
 	// The PluginDirectory setting is searched before the default folder.
 	custom := write(filepath.Join(t.TempDir(), "plugins"), "tacho.30s.sh")
 	*setting = filepath.Dir(custom)
-	if got := findSwiftBarPlugin(); got != custom {
+	if got := firstSwiftBarPlugin(t); got != custom {
 		t.Errorf("PluginDirectory: got %q, want %q", got, custom)
 	}
 
 	// SWIFTBAR_PLUGINS_PATH is a folder; SWIFTBAR_PLUGIN_PATH is the file.
 	viaEnv := write(t.TempDir(), "tacho.5m.sh")
 	t.Setenv("SWIFTBAR_PLUGINS_PATH", filepath.Dir(viaEnv))
-	if got := findSwiftBarPlugin(); got != viaEnv {
+	if got := firstSwiftBarPlugin(t); got != viaEnv {
 		t.Errorf("SWIFTBAR_PLUGINS_PATH: got %q, want %q", got, viaEnv)
 	}
 	self := write(t.TempDir(), "tacho.10s.sh")
 	t.Setenv("SWIFTBAR_PLUGIN_PATH", self)
-	if got := findSwiftBarPlugin(); got != self {
+	if got := firstSwiftBarPlugin(t); got != self {
 		t.Errorf("SWIFTBAR_PLUGIN_PATH: got %q, want %q", got, self)
 	}
+}
+
+// firstSwiftBarPlugin is the first plugin findSwiftBarPlugins returns, or ""
+// when it returns none; these cases have no unresolved link.
+func firstSwiftBarPlugin(t *testing.T) string {
+	t.Helper()
+	plugins, unresolved := findSwiftBarPlugins()
+	if unresolved != "" {
+		t.Fatalf("findSwiftBarPlugins unresolved = %q, want none", unresolved)
+	}
+	if len(plugins) == 0 {
+		return ""
+	}
+	return plugins[0]
 }
 
 // isolateSwiftBar keeps doctor's plugin detection off the machine's real
