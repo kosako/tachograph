@@ -823,8 +823,12 @@ func doctorAge(ts, now time.Time) string {
 func reportConfig() {
 	dir := config.Dir()
 	if dir == "" {
+		home := "HOME" // the variable os.UserHomeDir reads
+		if runtime.GOOS == "windows" {
+			home = "USERPROFILE"
+		}
 		fmt.Println("config:")
-		fmt.Println("  unavailable — cannot locate the config directory (set TACHO_CONFIG_DIR, XDG_CONFIG_HOME, or HOME); no config.json, statusline.tmpl, or pricing.json is read, and the defaults apply")
+		fmt.Println("  unavailable — cannot locate the config directory (set TACHO_CONFIG_DIR, XDG_CONFIG_HOME, or " + home + "); no config.json, statusline.tmpl, or pricing.json is read, and the defaults apply")
 		return
 	}
 	fmt.Println("config (" + dir + "):")

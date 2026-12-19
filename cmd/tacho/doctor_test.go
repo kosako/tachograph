@@ -120,6 +120,7 @@ func TestConfigValueWarnings(t *testing.T) {
 // tacho reads no config files, and doctor says the section is unavailable
 // rather than check the working directory's files of the same names (#555).
 func TestReportConfigWithoutAConfigDirectory(t *testing.T) {
+	work := t.TempDir() // before the home is cleared: on Windows, the temp dir can derive from it
 	t.Setenv("TACHO_CONFIG_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "")
@@ -127,7 +128,6 @@ func TestReportConfigWithoutAConfigDirectory(t *testing.T) {
 	if _, err := os.UserHomeDir(); err == nil {
 		t.Skip("a home directory is still found here")
 	}
-	work := t.TempDir()
 	for _, name := range []string{"config.json", "pricing.json"} {
 		if err := os.WriteFile(filepath.Join(work, name), []byte("{broken"), 0o644); err != nil {
 			t.Fatal(err)
