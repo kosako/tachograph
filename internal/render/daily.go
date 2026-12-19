@@ -120,8 +120,9 @@ func dailyCells(d *schema.Daily) []string {
 }
 
 // DailyCost formats a day's cost. It follows the daily contract — null means
-// no priced model was seen — except that a day with no tokens at all is an
-// exact $0.00, not unknown.
+// the estimated cost came to 0: no priced model was seen, or every rate used
+// is 0 — except that a day with no tokens at all is an exact $0.00, not
+// unknown.
 func DailyCost(d *schema.Daily) string {
 	switch {
 	case d.CostUSD != nil:
