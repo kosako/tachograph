@@ -99,7 +99,8 @@ npm_config_cache="$(mktemp -d)" npm pack --dry-run
   `internal/pricing` cover the functions that read other programs' and
   people's files. Their seeds (the tests' own inputs) run in every
   `go test`. `fuzz.yml` fuzzes each target for 5 minutes once a week and on
-  `workflow_dispatch`, starting from the seeds each time. It is not a PR
+  `workflow_dispatch`, starting from the seeds each time; a job whose target
+  is no longer in its package fails before fuzzing (#557). It is not a PR
   check; keep it out of `required_checks`. To fuzz one locally, use a fresh
   `GOCACHE`, since the generated inputs are kept under it and the next run
   starts from them:

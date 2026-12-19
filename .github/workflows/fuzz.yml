@@ -58,10 +58,28 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # go test -fuzz passes, with only a warning, when no target matches its
+      # pattern: a renamed or removed target would stop being fuzzed while
+      # its job stayed green (#557). go test -list names the package's
+      # matching targets, so the job fails here unless there is exactly one.
+      - name: Check the target
+        shell: bash
+        env:
+          PKG: ${{ matrix.pkg }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          list="$(go test -list "^${TARGET}\$" "./$PKG")"
+          printf '%s\n' "$list"
+          n="$(printf '%s\n' "$list" | grep -cxF -- "$TARGET" || true)"
+          if [ "$n" != 1 ]; then
+            echo "::error::./$PKG has $n fuzz targets named $TARGET, want 1"
+            exit 1
+          fi
       # go test -fuzz takes one package and a pattern matching one target.
       # The log keeps go test's progress lines (elapsed time, execs, new
       # interesting inputs) for the trial's report.
       - name: Fuzz
+        id: fuzz
         shell: bash
         env:
           PKG: ${{ matrix.pkg }}
@@ -77,7 +95,7 @@ jobs:
           last="$(grep '^fuzz: elapsed' "$RUNNER_TEMP/fuzz.log" | tail -n 1 || true)"
           echo "$TARGET: ${last:-no fuzz progress line}" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the failing input
-        if: failure()
+        if: failure() && steps.fuzz.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-${{ matrix.target }}

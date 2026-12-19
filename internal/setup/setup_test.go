@@ -1,10 +1,12 @@
 package setup
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -72,6 +74,66 @@ func TestMergeSettingsPreservesOtherKeys(t *testing.T) {
 	if sl["command"] != "/abs/tacho statusline" {
 		t.Errorf("command not updated: %v", sl)
 	}
+}
+
+// mixedSettings holds a value of every JSON kind beside statusLine: a number
+// past float64's precision, nested arrays and objects, an empty object, and a
+// string with characters json escapes. A merge that drops or rewrites any of
+// them shows (#557).
+const mixedSettings = `{"n":12345678901234567890.5,"a":[1,{"b":null}],"o":{"x":true,"y":false},"e":{},"s":"<a&b> é","statusLine":"old"}`
+
+func TestMergeSettingsPreservesEveryValue(t *testing.T) {
+	out, err := MergeSettings([]byte(mixedSettings), "tacho statusline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertMerged(t, []byte(mixedSettings), out, "tacho statusline")
+}
+
+// assertMerged checks what MergeSettings returned for existing: a JSON object
+// whose statusLine runs command and whose other keys are existing's, each with
+// the same value. Values are compared decoded, with numbers kept as their text,
+// so json's re-escaping of strings passes and a rounded number does not.
+func assertMerged(t *testing.T, existing, out []byte, command string) {
+	t.Helper()
+	var got map[string]json.RawMessage
+	if err := json.Unmarshal(out, &got); err != nil || got == nil {
+		t.Fatalf("MergeSettings(%q) = %q, not a JSON object: %v", existing, out, err)
+	}
+	var sl statusLine
+	if err := json.Unmarshal(got["statusLine"], &sl); err != nil || sl.Command != command {
+		t.Fatalf("MergeSettings(%q) = %q, want statusLine to run %q: %v", existing, out, command, err)
+	}
+	want := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(existing)) > 0 {
+		if err := json.Unmarshal(existing, &want); err != nil {
+			t.Fatalf("MergeSettings accepted %q, which is not a JSON object: %v", existing, err)
+		}
+	}
+	delete(want, "statusLine")
+	if len(got) != len(want)+1 {
+		t.Fatalf("MergeSettings(%q) = %q, want the input's %d other keys and statusLine", existing, out, len(want))
+	}
+	for k, w := range want {
+		g, ok := got[k]
+		if !ok || !sameJSON(w, g) {
+			t.Fatalf("MergeSettings(%q) = %q, dropped or changed %q", existing, out, k)
+		}
+	}
+}
+
+func sameJSON(a, b []byte) bool {
+	va, errA := decodeKeepingNumbers(a)
+	vb, errB := decodeKeepingNumbers(b)
+	return errA == nil && errB == nil && reflect.DeepEqual(va, vb)
+}
+
+func decodeKeepingNumbers(b []byte) (any, error) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var v any
+	err := d.Decode(&v)
+	return v, err
 }
 
 func TestMergeSettingsRejectsNonObject(t *testing.T) {
