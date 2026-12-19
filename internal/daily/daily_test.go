@@ -722,6 +722,31 @@ func TestClaudeTotalsReadsThroughALinkedTranscript(t *testing.T) {
 	}
 }
 
+// A transcript link that leads to a directory makes the total unknown, as
+// reading it would: judged by the directory's old mtime it would be skipped,
+// and the rest would pass for the day's whole total (#554).
+func TestClaudeTotalsErrorWhenATranscriptLinkLeadsToADirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	root := t.TempDir()
+	now := time.Now()
+	writeFile(t, filepath.Join(root, "projects", "p", "ok.jsonl"), claudeMsg(now, 10, 0, 0, 0)+"\n", now)
+	old := filepath.Join(t.TempDir(), "old-dir")
+	if err := os.Mkdir(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(old, now.Add(-72*time.Hour), now.Add(-72*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, filepath.Join(root, "projects", "p", "dir.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ClaudeTotals(root, now, noPrices); err == nil {
+		t.Errorf("ClaudeTotals = %+v, nil; want an error for a link to a directory", got)
+	}
+}
+
 // Same contract on the Codex side: one unreadable rollout in a scanned day
 // directory means the total is unknown, not partial (#187).
 func TestCodexTotalsErrorWhenRolloutUnreadable(t *testing.T) {
