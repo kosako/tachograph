@@ -2,6 +2,7 @@ package claude
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,6 +36,33 @@ func SessionDir(transcriptPath string) string {
 // non-directory .jsonl entry.
 func IsTranscript(e fs.DirEntry) bool {
 	return !e.IsDir() && filepath.Ext(e.Name()) == ".jsonl"
+}
+
+// TranscriptInfo is the file information of the transcript at path, listed
+// as e. IsTranscript accepts a symbolic link, and a transcript's content is
+// read through it, so for a link this is the file it leads to, whose
+// modification time and size say when it was last written: the link's own
+// would hide every line added after the link was made (#554). For anything
+// else it is e's own.
+//
+// A link that leads nowhere (no target, or a loop) gets its own information,
+// so it is still listed, and reading it fails, as for any transcript that
+// can't be read; its absence is not mistaken for an entry removed while
+// listing. A link that leads to a directory is an error: it is no
+// transcript, and judged by the directory's time it could be skipped and
+// leave a total that looks complete.
+func TranscriptInfo(path string, e fs.DirEntry) (fs.FileInfo, error) {
+	if e.Type()&fs.ModeSymlink == 0 {
+		return e.Info()
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return e.Info()
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("transcript %s leads to a directory", path)
+	}
+	return info, nil
 }
 
 // WalkTranscripts calls fn for every transcript under projects (ProjectsDir),
