@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kosako/tachograph/internal/atomicfile"
+	"github.com/kosako/tachograph/internal/daily"
 	"github.com/kosako/tachograph/internal/schema"
 )
 
@@ -82,6 +83,9 @@ func Dir() (string, error) {
 // — another profile on the same machine — doesn't take it for its own (#321).
 type statusFile struct {
 	Roots map[string]string `json:"roots,omitempty"`
+	// DayStart is when the local day of the document's daily totals began,
+	// recorded at the write (RFC 3339, #552).
+	DayStart string `json:"day_start,omitempty"`
 	schema.Status
 }
 
@@ -97,7 +101,7 @@ const (
 	StatusFileInvalid    StatusState = "invalid"    // not valid JSON
 	StatusFileOldSchema  StatusState = "old_schema" // written under another schema version
 	StatusFileOtherRoot  StatusState = "other_root" // assembled from other config roots (#321)
-	StatusFileOtherDay   StatusState = "other_day"  // generated on another local day (#552)
+	StatusFileOtherDay   StatusState = "other_day"  // its local day began at another instant than now's (#552)
 	StatusFileFresh      StatusState = "fresh"      // served
 )
 
@@ -114,9 +118,9 @@ type StatusReport struct {
 	// Roots are the config roots (by tool) the file was assembled from, as
 	// stored (empty when it records none), set from StatusFileOtherRoot on.
 	Roots map[string]string
-	// GeneratedAt is the document's generated_at as stored, set from
-	// StatusFileOtherDay on.
-	GeneratedAt string
+	// DayStart is when the document's local day began, as stored (empty
+	// when it records none), set from StatusFileOtherDay on.
+	DayStart string
 }
 
 // InspectStatus reports what ReadStatus makes of status.json for ttl, now,
@@ -172,29 +176,20 @@ func inspectStatus(ttl time.Duration, now time.Time, roots map[string]string) (*
 		r.State = StatusFileOtherRoot
 		return nil, r
 	}
-	// The document's daily totals are the day it was generated on: served
-	// on the next day, within the TTL after midnight, it would show
-	// yesterday's totals as today's, and the history would count them on
-	// both days (#552). A generated_at that doesn't parse can't be placed
-	// on a day, so it isn't served either.
-	r.GeneratedAt = f.GeneratedAt
-	if gen, err := time.Parse(time.RFC3339, f.GeneratedAt); err != nil || !SameGenerationDay(gen, now) {
+	// The document's daily totals cover its local day from the start the
+	// write recorded. Served once today has begun at another instant — after
+	// midnight, or in a time zone whose day begins at another hour, though
+	// the date and the offset may read the same — it would show another
+	// day's totals as today's, and the history would count them twice (#552).
+	// A document that records no day start can't be placed on a day, so it
+	// isn't served either.
+	r.DayStart = f.DayStart
+	if start, err := time.Parse(time.RFC3339, f.DayStart); err != nil || !start.Equal(daily.DayStart(now)) {
 		r.State = StatusFileOtherDay
 		return nil, r
 	}
 	r.State = StatusFileFresh
 	return &f, r
-}
-
-// SameGenerationDay reports whether a status document generated at gen
-// holds the daily totals of now's local day. Its generated_at carries the
-// generating run's local date and offset, and its totals are that date's in
-// that offset: both must be now's. A run in another time zone, or on the
-// other side of a change of offset, totals another span of hours under the
-// same date (#552); such a document is assembled again rather than served.
-func SameGenerationDay(gen, now time.Time) bool {
-	const layout = "2006-01-02 -0700"
-	return gen.Format(layout) == now.Local().Format(layout)
 }
 
 // ReadStatus returns the cached status if its file is fresh for ttl (see
@@ -207,9 +202,15 @@ func ReadStatus(ttl time.Duration, now time.Time, roots map[string]string) (*sch
 	return &f.Status, true
 }
 
-// WriteStatus caches s as assembled from roots (by tool, see ReadStatus).
+// WriteStatus caches s as assembled from roots (by tool, see ReadStatus),
+// with the start of the local day its daily totals cover: the day of its
+// generated_at, by this run's time zone, as core counted them (#552).
 func WriteStatus(s *schema.Status, roots map[string]string) error {
-	return writeJSON("status.json", statusFile{Roots: storedRoots(roots), Status: *s})
+	f := statusFile{Roots: storedRoots(roots), Status: *s}
+	if gen, err := time.Parse(time.RFC3339, s.GeneratedAt); err == nil {
+		f.DayStart = daily.DayStart(gen).Format(time.RFC3339)
+	}
+	return writeJSON("status.json", f)
 }
 
 // WriteSnapshot persists a single tool's collected state outside the TTL

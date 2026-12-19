@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/kosako/tachograph/internal/cache"
 	"github.com/kosako/tachograph/internal/core"
+	"github.com/kosako/tachograph/internal/daily"
 	"github.com/kosako/tachograph/internal/schema"
 )
 
@@ -16,8 +18,8 @@ import (
 // (#446): a file just modified but not valid, written for another schema
 // version, or assembled for other config dirs is present but not used, and
 // one modified in the future past the slack isn't used either (#415), nor
-// one generated on another day or at no readable time (#552). Each line says
-// fresh exactly when ReadStatus serves the file.
+// one whose day began at another instant than today, or that records no day
+// (#552). Each line says fresh exactly when ReadStatus serves the file.
 func TestReportStatusCache(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	dir := t.TempDir()
@@ -39,9 +41,25 @@ func TestReportStatusCache(t *testing.T) {
 	}
 	valid := generated(now.Format(time.RFC3339))
 	yesterday := now.AddDate(0, 0, -1)
-	_, offset := now.Zone()
-	elsewhere := now.In(time.FixedZone("elsewhere", offset+3600))
-	const day = "2006-01-02 (UTC-07:00)"
+	today := daily.DayStart(now)
+	laterStart := func(t *testing.T) { // a document whose day began an hour after today's: another zone's day
+		valid(t)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["day_start"] = today.Add(time.Hour).Format(time.RFC3339)
+		if b, err = json.Marshal(doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	raw := func(body string) func(t *testing.T) {
 		return func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -70,9 +88,9 @@ func TestReportStatusCache(t *testing.T) {
 		{"another schema", raw(`{"schema_version":"0.1"}`), 10 * time.Second, "present (modified 10s ago) but not used — written for schema \"0.1\", this tacho reads " + schema.Version},
 		{"other config dirs", otherRoots, 10 * time.Second, "present (modified 10s ago) but not used — assembled for other Claude Code / Codex config dirs"},
 		{"no config dirs recorded", raw(`{"schema_version":"` + schema.Version + `"}`), 10 * time.Second, "present (modified 10s ago) but not used — it records no config dirs"},
-		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + yesterday.Format(day) + ", not today, " + now.Format(day)},
-		{"generated in another time zone", generated(elsewhere.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + elsewhere.Format(day) + ", not today, " + now.Format(day)},
-		{"no generation time", generated(""), 10 * time.Second, "present (modified 10s ago) but not used — it records no generation time that can be placed on a day"},
+		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for the day that began " + daily.DayStart(yesterday).Format(time.RFC3339) + ", not today, which began " + today.Format(time.RFC3339)},
+		{"a day that began at another hour", laterStart, 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for the day that began " + today.Add(time.Hour).Format(time.RFC3339) + ", not today"},
+		{"no generation time", generated(""), 10 * time.Second, "present (modified 10s ago) but not used — it records no day its daily totals are for"},
 	} {
 		c.write(t)
 		if err := os.Chtimes(path, now.Add(-c.age), now.Add(-c.age)); err != nil {

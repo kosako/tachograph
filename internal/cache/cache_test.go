@@ -65,35 +65,107 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 	}
 }
 
-// A document generated on another local day than now isn't served, however
-// fresh its file: its daily totals are that day's (#552). Neither is one
-// whose generated_at can't be placed on a day. InspectStatus says why.
-func TestReadStatusGeneratedOnAnotherDay(t *testing.T) {
-	offsetOf := func(t time.Time) int { _, off := t.Zone(); return off }
+// A document whose local day began at another instant than now's isn't
+// served, however fresh its file: its daily totals are that day's (#552).
+// WriteStatus records the day start from generated_at by the writer's zone;
+// a document without one (generated_at missing or not a time) isn't served
+// either, and InspectStatus says why. The day starts are compared as
+// instants, so the same start written at another offset still serves.
+func TestReadStatusOnAnotherDay(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Date(2026, 7, 4, 0, 0, 5, 0, time.Local)
-	for _, c := range []struct {
-		generated string
-		hit       bool
-	}{
-		{now.Add(-15 * time.Second).Format(time.RFC3339), false},                              // 23:59:50 the day before
-		{now.Add(-5 * time.Second).Format(time.RFC3339), true},                                // 00:00:00, today
-		{now.In(time.FixedZone("elsewhere", offsetOf(now)+3600)).Format(time.RFC3339), false}, // the same instant in another zone
-		{"not a time", false},
-		{"", false},
-	} {
-		if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: c.generated}, testRoots); err != nil {
-			t.Fatal(err)
-		}
-		stampStatus(t, dir, now)
-		if _, ok := ReadStatus(StatusTTL, now, testRoots); ok != c.hit {
-			t.Errorf("generated %q: hit = %v, want %v", c.generated, ok, c.hit)
-		}
-		r := InspectStatus(StatusTTL, now, testRoots)
-		if want := map[bool]StatusState{true: StatusFileFresh, false: StatusFileOtherDay}[c.hit]; r.State != want || (!c.hit && r.GeneratedAt != c.generated) {
-			t.Errorf("generated %q: InspectStatus = %+v, want %s", c.generated, r, want)
+	today := time.Date(2026, 7, 4, 0, 0, 0, 0, time.Local)
+	write := func(generated string) func() {
+		return func() {
+			if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: generated}, testRoots); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
+	raw := func(dayStart string) func() {
+		return func() {
+			b, _ := json.Marshal(map[string]any{
+				"schema_version": schema.Version, "generated_at": now.Format(time.RFC3339), "day_start": dayStart,
+				"roots": map[string]string{schema.ToolClaudeCode: snapRoot, schema.ToolCodex: "/profiles/codex"},
+			})
+			if err := os.WriteFile(filepath.Join(dir, "status.json"), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		write func()
+		hit   bool
+	}{
+		{"generated 23:59:50 the day before", write(now.Add(-15 * time.Second).Format(time.RFC3339)), false},
+		{"generated 00:00:00 today", write(today.Format(time.RFC3339)), true},
+		{"generated_at not a time", write("not a time"), false},
+		{"no generated_at", write(""), false},
+		{"today's start written in UTC", raw(today.UTC().Format(time.RFC3339)), true},
+		{"a day that began an hour later", raw(today.Add(time.Hour).Format(time.RFC3339)), false},
+	} {
+		c.write()
+		stampStatus(t, dir, now)
+		if _, ok := ReadStatus(StatusTTL, now, testRoots); ok != c.hit {
+			t.Errorf("%s: hit = %v, want %v", c.name, ok, c.hit)
+		}
+		if r := InspectStatus(StatusTTL, now, testRoots); c.hit != (r.State == StatusFileFresh) || !c.hit && r.State != StatusFileOtherDay {
+			t.Errorf("%s: InspectStatus = %+v", c.name, r)
+		}
+	}
+}
+
+// The day start is the writer's: across a change of offset within one zone's
+// day (America/New_York, 2026-03-08, summer time beginning at 02:00) the
+// document stays today's, and a document written in another zone whose day
+// began at another hour (America/Puerto_Rico, at -04:00 all year) isn't
+// served, though its date and offset read the same as New York's (#552).
+func TestReadStatusDayStartIsTheWriters(t *testing.T) {
+	newYork := loadLocation(t, "America/New_York")
+	puertoRico := loadLocation(t, "America/Puerto_Rico")
+	dir := setCacheDir(t)
+	write := func(at time.Time) {
+		t.Helper()
+		if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: at.Format(time.RFC3339)}, testRoots); err != nil {
+			t.Fatal(err)
+		}
+		stampStatus(t, dir, at)
+	}
+
+	setLocal(t, newYork)
+	before := time.Date(2026, 3, 8, 1, 59, 55, 0, newYork) // -05:00
+	write(before)
+	if _, ok := ReadStatus(StatusTTL, before.Add(10*time.Second), testRoots); !ok { // 03:00:05 -04:00
+		t.Error("New York across the switch to summer time: miss, want the same day's document served")
+	}
+
+	setLocal(t, puertoRico)
+	at := time.Date(2026, 3, 8, 7, 0, 5, 0, time.UTC) // 03:00:05 in both zones
+	write(at)
+	setLocal(t, newYork)
+	if _, ok := ReadStatus(StatusTTL, at.Add(10*time.Second), testRoots); ok {
+		t.Error("a Puerto Rico document read in New York: hit, want a miss (its day began an hour earlier)")
+	}
+}
+
+// setLocal switches the local time zone for the rest of the test.
+func setLocal(t *testing.T, loc *time.Location) {
+	t.Helper()
+	prev := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = prev })
+}
+
+// loadLocation loads a zone from the tz database, skipping the test where
+// there is none.
+func loadLocation(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skipf("no tz database entry for %s here: %v", name, err)
+	}
+	return loc
 }
 
 // A status.json modified in the future — the clock set back since it was

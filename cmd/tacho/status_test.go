@@ -14,23 +14,14 @@ import (
 	"github.com/kosako/tachograph/internal/schema"
 )
 
-// clearOfMidnight waits out the last seconds before local midnight, if the
-// test starts in them: the status cache it writes is served only on the day
-// it was generated (#552), and the command reads the real clock.
-func clearOfMidnight(t *testing.T) {
-	t.Helper()
-	now := time.Now()
-	y, m, d := now.Date()
-	if wait := time.Date(y, m, d+1, 0, 0, 0, 0, time.Local).Sub(now); wait < 5*time.Second {
-		time.Sleep(wait + time.Second)
-	}
-}
-
 // tacho status --json is the way out of the public JSON contract
 // (docs/schema.md): one JSON document alone on stdout, from the TTL cache
 // unless --no-cache, and exit 2 without --json (#445).
 func TestRunStatusJSON(t *testing.T) {
-	clearOfMidnight(t)
+	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local) // a fixed noon: the cache stays the day's (#552)
+	orig := statusClock
+	statusClock = func() time.Time { return now }
+	t.Cleanup(func() { statusClock = orig })
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -38,12 +29,12 @@ func TestRunStatusJSON(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	if err := cache.WriteStatus(&schema.Status{
 		SchemaVersion: schema.Version,
-		GeneratedAt:   time.Now().Format(time.RFC3339),
+		GeneratedAt:   now.Format(time.RFC3339),
 		Tools:         []schema.Tool{{Tool: schema.ToolCodex, Available: true}}, // a fresh document has both tools
 	}, core.Roots(core.Options{})); err != nil {
 		t.Fatal(err)
 	}
-	stampStatusCache(t, time.Now()) // fresh: the cache answers unless bypassed
+	stampStatusCache(t, now) // fresh: the cache answers unless bypassed
 
 	status := func(args ...string) (int, schema.Status) {
 		t.Helper()

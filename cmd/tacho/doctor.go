@@ -19,6 +19,7 @@ import (
 	"github.com/kosako/tachograph/internal/collector/codex"
 	"github.com/kosako/tachograph/internal/config"
 	"github.com/kosako/tachograph/internal/core"
+	"github.com/kosako/tachograph/internal/daily"
 	"github.com/kosako/tachograph/internal/pricing"
 	"github.com/kosako/tachograph/internal/render"
 	"github.com/kosako/tachograph/internal/schema"
@@ -241,10 +242,9 @@ func reportStatusCache(now time.Time) {
 		fmt.Printf("  %-16s present (modified %s) but not used — %s, this tacho reads %s; %s\n",
 			key, doctorAge(r.ModTime, now), written, schema.Version, rewrite)
 	case cache.StatusFileOtherDay:
-		why := "it records no generation time that can be placed on a day"
-		if gen, err := time.Parse(time.RFC3339, r.GeneratedAt); err == nil {
-			const day = "2006-01-02 (UTC-07:00)"
-			why = "its daily totals are for " + gen.Format(day) + ", not today, " + now.Local().Format(day)
+		why := "it records no day its daily totals are for"
+		if start, err := time.Parse(time.RFC3339, r.DayStart); err == nil {
+			why = "its daily totals are for the day that began " + start.Format(time.RFC3339) + ", not today, which began " + daily.DayStart(now).Format(time.RFC3339)
 		}
 		fmt.Printf("  %-16s present (modified %s) but not used — %s; %s\n", key, doctorAge(r.ModTime, now), why, rewrite)
 	case cache.StatusFileOtherRoot:
