@@ -99,12 +99,7 @@ type Event struct {
 // the one the record last took in: evaluations can run out of the order their
 // readings were observed in (overlapping plugin passes, a late status.json
 // write), and an older reading would re-arm a threshold the newer one had
-// announced, or restart a cycle the newer one had moved to (#438). A record
-// observed after now beyond the clock slack (cache.AfterClockSlack) was
-// written before the clock was set back: its time can't order the readings,
-// and trusted it would set every reading aside until the clock caught up, so
-// the time is dropped, while the record's cycle and announced thresholds
-// stand (#553). Records are kept per config root (Key),
+// announced, or restart a cycle the newer one had moved to (#438). Records are kept per config root (Key),
 // roots giving each tool's; a tool whose root doesn't normalize is skipped,
 // since its record couldn't be told from another profile's — as the caches
 // neither store nor match such a root (#321). thresholds must already be
@@ -140,11 +135,7 @@ func Evaluate(s schema.Status, thresholds []int, st State, roots map[string]stri
 			}
 			w := next[key]
 			observed, hasObserved := observedTime(l.ObservedAt)
-			last, hasLast := observedTime(&w.ObservedAt)
-			if hasLast && cache.AfterClockSlack(last, now) {
-				w.ObservedAt, hasLast = "", false // from before the clock was set back (#553)
-			}
-			if hasLast && hasObserved && observed.Before(last) {
+			if last, ok := observedTime(&w.ObservedAt); ok && hasObserved && observed.Before(last) {
 				continue
 			}
 			if !sameCycle(w.ResetsAt, resetsAt) {
@@ -250,7 +241,8 @@ func Run(s schema.Status, thresholds []int, st State, roots map[string]string, p
 // announcements (#364). When the lock isn't had — another plugin's pass still
 // holds it after the wait — the tick neither sends nor saves, and the next
 // one evaluates again. A system without a file lock goes on unlocked, or it
-// would never notify.
+// would never notify. The record is read with the clock at hand once the lock
+// is had (disregardFutureObservations).
 func Notify(s schema.Status, thresholds []int, roots map[string]string, plugin string, now time.Time, lock func() (func(), error), send func(string) error) {
 	unlock, err := lock()
 	if err == nil {
@@ -259,7 +251,28 @@ func Notify(s schema.Status, thresholds []int, roots map[string]string, plugin s
 		return
 	}
 	// The notifications were already sent; a lost record only risks a repeat.
-	_ = SaveState(Run(s, thresholds, LoadState(), roots, plugin, now, send))
+	st := disregardFutureObservations(LoadState(), time.Now())
+	_ = SaveState(Run(s, thresholds, st, roots, plugin, now, send))
+}
+
+// disregardFutureObservations drops the observation time of each window in
+// st observed after clock beyond the clock slack (cache.AfterClockSlack).
+// Such a record was written before the clock was set back: its time can't
+// order the readings, and trusted it would set every reading aside, so no
+// threshold would be announced until the clock caught up with it (#553).
+// The window's cycle and announced thresholds stand, so its cycle doesn't
+// announce them again. clock is the time the record is read at, under the
+// lock, not the now a pass read its status at: a pass that ran while this
+// one assembled its status may have saved a reading observed after that
+// now, and such a record is newer, not from the future (#438).
+func disregardFutureObservations(st State, clock time.Time) State {
+	for k, w := range st {
+		if last, ok := observedTime(&w.ObservedAt); ok && cache.AfterClockSlack(last, clock) {
+			w.ObservedAt = ""
+			st[k] = w
+		}
+	}
+	return st
 }
 
 // stateFile is the announcement record in the cache dir.
