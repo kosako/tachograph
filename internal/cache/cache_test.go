@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,33 +118,42 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	}
 
 	// A reader racing the writers must only ever observe a complete file:
-	// rename is all-or-nothing, so ReadFile gets either an error or whole JSON.
-	// The reader stops only once it has completed a read, so the test can't
-	// pass with the reader never having read the file (#559). The writers
-	// aren't held back for it: racing one another, and the reader's first
-	// reads, on the one path is what they are here for.
+	// rename is all-or-nothing, so ReadFile gets either an error or whole JSON,
+	// and whole means the seed's or one writer's document. The test can't pass
+	// with the reader never having read such a file (#559): if none of its
+	// reads during the race completed, it reads once more after the writers
+	// are done, when nothing can be mid-rename. The writers aren't held back
+	// for it: racing one another, and the reader, on the one path is what they
+	// are here for.
+	whole := func(b []byte) bool {
+		var s schema.Status
+		return json.Unmarshal(b, &s) == nil && s.SchemaVersion == schema.Version &&
+			(s.GeneratedAt == "seed" || want[s.GeneratedAt])
+	}
 	stop := make(chan struct{})
 	readerDone := make(chan struct{})
-	var complete atomic.Int64
 	go func() {
 		defer close(readerDone)
 		path := filepath.Join(dir, "status.json")
+		complete := 0
 		for {
-			if complete.Load() > 0 {
-				select {
-				case <-stop:
-					return
-				default:
+			select {
+			case <-stop:
+				if complete == 0 {
+					if b, err := os.ReadFile(path); err != nil || !whole(b) {
+						t.Errorf("reader never completed a read of status.json (last: %v)", err)
+					}
 				}
+				return
+			default:
 			}
 			// An error is fine: a read caught mid-rename.
 			if b, err := os.ReadFile(path); err == nil {
-				var s schema.Status
-				if json.Unmarshal(b, &s) != nil {
+				if !whole(b) {
 					t.Error("reader observed a partial/corrupt status.json")
 					return
 				}
-				complete.Add(1)
+				complete++
 			}
 			// A short pause between reads. A reader that has the file open
 			// nearly all the time, as no tacho reader does, keeps a Windows
@@ -169,9 +177,6 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	wg.Wait()
 	close(stop)
 	<-readerDone
-	if complete.Load() == 0 && !t.Failed() {
-		t.Error("reader never completed a read of status.json")
-	}
 
 	// Now, not when the test began: on a busy machine the writes can take
 	// longer than statusClockSlack, and ReadStatus refuses a file modified
