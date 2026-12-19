@@ -335,7 +335,8 @@ plugin (`tacho.*.sh`), it is replaced under the same name. If the folder has
 multiple tacho plugins, `--write` stops without writing; leave only one and
 run it again. When the replaced file isn't empty and differs from the new
 plugin, it is first saved as `swiftbar-plugin.bak` in the config directory
-(the one the CLI settings below use; `tacho config path` prints it). On later
+(the one the CLI settings below use: the directory of the `config.json` that
+`tacho config path` prints). On later
 runs, no
 new backup is made if the replaced plugin matches that backup. Otherwise it
 is saved in the same folder as `swiftbar-plugin.<UTC YYYYmmddTHHMMSSZ>.bak`.
@@ -503,8 +504,8 @@ Only the fields you set override the built-in defaults (e.g. set just `input`
 and the other rates stay at their defaults — partial overrides merge). A **new
 model id** not in the table has no defaults, so any rate you leave out is `0` —
 even when the key extends a built-in one (`claude-fable-5-3` does not inherit
-`claude-fable`'s rates). A day whose estimated cost comes to 0 shows its daily
-cost as `--`. Keys match model ids by prefix (`claude-fable` matches
+`claude-fable`'s rates). A day with usage whose estimated cost comes to 0
+shows its daily cost as `--`. Keys match model ids by prefix (`claude-fable` matches
 `claude-fable-5`), except that a key ending in a digit doesn't match where the
 id goes on with another digit (`claude-fable-5-2` doesn't match
 `claude-fable-5-20260801`, which prices as `claude-fable`), and the **longest
@@ -534,8 +535,8 @@ standard speed is priced at the standard rate even with `/fast` on, and a
 `fast` speed on any other model keeps the standard rate rather than a guessed
 premium. Models not in the price table still count toward the
 token total, but are excluded from the cost calculation and the cost total (if
-the day's estimated cost comes to 0, because no priced model ran or every
-rate it used is 0, cost shows as unknown, `--`). If `pricing.json`
+a day with usage has an estimated cost of 0, because no priced model ran or
+every rate it used is 0, its cost shows as unknown, `--`). If `pricing.json`
 can't be parsed (bad JSON, a value of the wrong type, or a negative rate), the
 whole file is ignored and the built-in prices stand; `tacho doctor` flags syntax
 errors, wrongly typed values, and negative rates.
