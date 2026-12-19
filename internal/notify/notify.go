@@ -241,7 +241,8 @@ func Run(s schema.Status, thresholds []int, st State, roots map[string]string, p
 // announcements (#364). When the lock isn't had — another plugin's pass still
 // holds it after the wait — the tick neither sends nor saves, and the next
 // one evaluates again. A system without a file lock goes on unlocked, or it
-// would never notify.
+// would never notify. The record is read with the clock at hand once the lock
+// is had (disregardFutureObservations).
 func Notify(s schema.Status, thresholds []int, roots map[string]string, plugin string, now time.Time, lock func() (func(), error), send func(string) error) {
 	unlock, err := lock()
 	if err == nil {
@@ -250,7 +251,28 @@ func Notify(s schema.Status, thresholds []int, roots map[string]string, plugin s
 		return
 	}
 	// The notifications were already sent; a lost record only risks a repeat.
-	_ = SaveState(Run(s, thresholds, LoadState(), roots, plugin, now, send))
+	st := disregardFutureObservations(LoadState(), time.Now())
+	_ = SaveState(Run(s, thresholds, st, roots, plugin, now, send))
+}
+
+// disregardFutureObservations drops the observation time of each window in
+// st observed after clock beyond the clock slack (cache.AfterClockSlack).
+// Such a record was written before the clock was set back: its time can't
+// order the readings, and trusted it would set every reading aside, so no
+// threshold would be announced until the clock caught up with it (#553).
+// The window's cycle and announced thresholds stand, so its cycle doesn't
+// announce them again. clock is the time the record is read at, under the
+// lock, not the now a pass read its status at: a pass that ran while this
+// one assembled its status may have saved a reading observed after that
+// now, and such a record is newer, not from the future (#438).
+func disregardFutureObservations(st State, clock time.Time) State {
+	for k, w := range st {
+		if last, ok := observedTime(&w.ObservedAt); ok && cache.AfterClockSlack(last, clock) {
+			w.ObservedAt = ""
+			st[k] = w
+		}
+	}
+	return st
 }
 
 // stateFile is the announcement record in the cache dir.

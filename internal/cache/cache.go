@@ -271,7 +271,7 @@ func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, root stri
 	r.CollectedAt = ts
 	age := now.Sub(ts)
 	switch {
-	case afterClockSlack(ts, now):
+	case AfterClockSlack(ts, now):
 		// Observed after now: the clock was set back since the write, so the
 		// snapshot's age can't be told and it would pass as fresh until the
 		// clock caught up (#438, as #415 for status.json).
@@ -325,7 +325,7 @@ func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, root s
 		return nil, "", time.Time{}, false
 	}
 	if snap.CollectedAt != nil {
-		if collected, err := time.Parse(time.RFC3339, *snap.CollectedAt); err == nil && afterClockSlack(collected, now) {
+		if collected, err := time.Parse(time.RFC3339, *snap.CollectedAt); err == nil && AfterClockSlack(collected, now) {
 			return nil, "", time.Time{}, false
 		}
 	}
@@ -340,9 +340,11 @@ func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, root s
 	return limits, snap.Backend, observed, true
 }
 
-// afterClockSlack reports whether a timestamp is too far after now to trust
-// after the clock may have been set back (#438).
-func afterClockSlack(at, now time.Time) bool {
+// AfterClockSlack reports whether a timestamp is too far after now to trust
+// after the clock may have been set back (#438): beyond the slack a file
+// just written by another run may carry. The notification record uses it
+// too (#553).
+func AfterClockSlack(at, now time.Time) bool {
 	return now.Sub(at) < -statusClockSlack
 }
 
@@ -362,7 +364,7 @@ func dropFutureLimits(limits []schema.Limit, now time.Time) []schema.Limit {
 	var out []schema.Limit
 	for _, l := range limits {
 		if l.ObservedAt != nil {
-			if ts, err := time.Parse(time.RFC3339Nano, *l.ObservedAt); err == nil && afterClockSlack(ts, now) {
+			if ts, err := time.Parse(time.RFC3339Nano, *l.ObservedAt); err == nil && AfterClockSlack(ts, now) {
 				continue
 			}
 		}

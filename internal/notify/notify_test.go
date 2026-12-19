@@ -119,6 +119,100 @@ func TestEvaluateIgnoresReadingsOlderThanTheRecord(t *testing.T) {
 	}
 }
 
+// A record observed after the clock beyond the clock slack was written before
+// the clock was set back (#553). Its time is dropped, so it no longer sets a
+// reading aside: a new cycle's low reading announces, and the record takes the
+// reading's time. Its cycle and announced thresholds still stand, so within
+// its cycle nothing fires again. A record within the slack (cache's 2 s)
+// keeps its time and still sets an older reading aside, as #438 has it; one a
+// fraction of a second past it doesn't.
+func TestDisregardFutureObservations(t *testing.T) {
+	th := []int{50}
+	r1 := "2026-09-20T03:00:00+09:00"
+	r2 := "2026-09-20T08:00:00+09:00"
+	key := keyOf(schema.ToolClaudeCode, schema.WindowFiveHour)
+	reading := func(resets string) schema.Status { // 40% left, observed a minute ago
+		return status(observedAgo(limitsTool(schema.ToolClaudeCode, false, 60, 10, resets), time.Minute))
+	}
+	record := func(ahead time.Duration) State {
+		st := State{key: {ResetsAt: r1, ObservedAt: testNow.Add(ahead).Format(time.RFC3339Nano), Notified: []int{50}}}
+		return disregardFutureObservations(st, testNow)
+	}
+
+	if w := record(2 * time.Hour)[key]; w.ObservedAt != "" || w.ResetsAt != r1 || len(w.Notified) != 1 {
+		t.Errorf("record 2 h ahead = %+v, want its time dropped and its cycle and 50 kept", w)
+	}
+	ev, st := Evaluate(reading(r2), th, record(2*time.Hour), testRoots, testNow)
+	if len(ev) != 1 || ev[0].Threshold != 50 {
+		t.Errorf("new cycle under a record 2 h ahead: events = %+v, want 50", ev)
+	}
+	if w := st[key]; w.ResetsAt != r2 || w.ObservedAt != testNow.Add(-time.Minute).Format(time.RFC3339) {
+		t.Errorf("record = %+v, want the new cycle at the reading's time", w)
+	}
+	if ev, _ := Evaluate(reading(r1), th, record(2*time.Hour), testRoots, testNow); len(ev) != 0 {
+		t.Errorf("same cycle under a record 2 h ahead: events = %+v, want none (50 stays announced)", ev)
+	}
+
+	for _, c := range []struct {
+		ahead time.Duration
+		fires bool
+	}{
+		{0, false},               // a record at the clock: the older reading is set aside
+		{2 * time.Second, false}, // within the slack: likewise
+		{2*time.Second + 500*time.Millisecond, true}, // past it: the record's time is dropped
+	} {
+		if ev, _ := Evaluate(reading(r2), th, record(c.ahead), testRoots, testNow); (len(ev) == 1) != c.fires {
+			t.Errorf("record %v ahead: events = %+v, want fired = %v", c.ahead, ev, c.fires)
+		}
+	}
+}
+
+// Notify judges the record by the clock once it has the lock, not by the now
+// its status was read at (#553). A pass that spent more than the clock slack
+// assembling its status finds the record another pass saved meanwhile, from a
+// reading observed after its now: that record is newer, not from the future,
+// so this pass's older reading neither re-arms 50 nor announces it again
+// (#438). A record observed hours after the clock is from before the clock
+// was set back, and this pass's new cycle announces.
+func TestNotifyJudgesTheRecordByTheClockUnderTheLock(t *testing.T) {
+	th := []int{50}
+	key := keyOf(schema.ToolClaudeCode, schema.WindowFiveHour)
+	clock := time.Now().Truncate(time.Second)
+	resets := clock.Add(3 * time.Hour).Format(time.RFC3339)
+	pass := func(used5 float64, now time.Time) (sent []string) {
+		tool := limitsTool(schema.ToolClaudeCode, false, used5, 10, resets)
+		observed := now.Add(-time.Second).Format(time.RFC3339)
+		for i := range tool.Limits {
+			tool.Limits[i].ObservedAt = &observed
+		}
+		lock := func() (func(), error) { return func() {}, nil }
+		Notify(status(tool), th, testRoots, "tacho.30s.sh", now, lock, func(body string) error { sent = append(sent, body); return nil })
+		return sent
+	}
+
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	if err := SaveState(State{key: {ResetsAt: resets, ObservedAt: clock.Format(time.RFC3339), Notified: []int{50}}}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := pass(45, clock.Add(-3*time.Second)); len(sent) != 0 { // 55% left, read 3 s before the record
+		t.Errorf("an overlapping pass's older reading: sent %q, want nothing", sent)
+	}
+	if w := LoadState()[key]; w.ObservedAt != clock.Format(time.RFC3339) || len(w.Notified) != 1 {
+		t.Errorf("record = %+v, want the newer record kept, 50 announced", w)
+	}
+	if sent := pass(60, clock.Add(2*time.Second)); len(sent) != 0 { // 40% left, read after the record
+		t.Errorf("the next reading below 50%%: sent %q, want nothing (50 stays announced)", sent)
+	}
+
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	if err := SaveState(State{key: {ResetsAt: clock.Add(-time.Hour).Format(time.RFC3339), ObservedAt: clock.Add(2 * time.Hour).Format(time.RFC3339), Notified: []int{50}}}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := pass(60, clock); len(sent) != 1 {
+		t.Errorf("a new cycle under a record from before the clock was set back: sent %q, want 50", sent)
+	}
+}
+
 // Codex writes the same cycle's reset time a few seconds apart from one
 // token_count to the next (up to 10 s in the rollouts seen, #412). A reset
 // time within cycleJitter of the recorded one — the same instant written
