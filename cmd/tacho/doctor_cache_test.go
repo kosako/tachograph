@@ -15,8 +15,9 @@ import (
 // doctor reports status.json as the reader judges it, by the same checks
 // (#446): a file just modified but not valid, written for another schema
 // version, or assembled for other config dirs is present but not used, and
-// one modified in the future past the slack isn't used either (#415). Each
-// line says fresh exactly when ReadStatus serves the file.
+// one modified in the future past the slack isn't used either (#415), nor
+// one generated on another day or at no readable time (#552). Each line says
+// fresh exactly when ReadStatus serves the file.
 func TestReportStatusCache(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	dir := t.TempDir()
@@ -29,11 +30,15 @@ func TestReportStatusCache(t *testing.T) {
 	if out := report(); !strings.Contains(out, "status.json:     missing — run `tacho` or `tacho status --json` once") {
 		t.Errorf("missing file:\n%s", out)
 	}
-	valid := func(t *testing.T) {
-		if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version}, roots); err != nil {
-			t.Fatal(err)
+	generated := func(at string) func(t *testing.T) {
+		return func(t *testing.T) {
+			if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: at}, roots); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
+	valid := generated(now.Format(time.RFC3339))
+	yesterday := now.AddDate(0, 0, -1)
 	raw := func(body string) func(t *testing.T) {
 		return func(t *testing.T) {
 			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -62,6 +67,8 @@ func TestReportStatusCache(t *testing.T) {
 		{"another schema", raw(`{"schema_version":"0.1"}`), 10 * time.Second, "present (modified 10s ago) but not used — written for schema \"0.1\", this tacho reads " + schema.Version},
 		{"other config dirs", otherRoots, 10 * time.Second, "present (modified 10s ago) but not used — assembled for other Claude Code / Codex config dirs"},
 		{"no config dirs recorded", raw(`{"schema_version":"` + schema.Version + `"}`), 10 * time.Second, "present (modified 10s ago) but not used — it records no config dirs"},
+		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — generated on " + yesterday.Format("2006-01-02") + ", not today"},
+		{"no generation time", generated(""), 10 * time.Second, "present (modified 10s ago) but not used — it records no generation time that can be placed on a day"},
 	} {
 		c.write(t)
 		if err := os.Chtimes(path, now.Add(-c.age), now.Add(-c.age)); err != nil {

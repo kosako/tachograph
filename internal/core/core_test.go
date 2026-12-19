@@ -74,6 +74,25 @@ func TestStatusServesFromCache(t *testing.T) {
 	}
 }
 
+// A document generated just before local midnight carries that day's daily
+// totals: within the TTL but after midnight it isn't served, so today's
+// column doesn't show yesterday's totals and the history doesn't count them
+// twice (#552). Before midnight it still is.
+func TestStatusNotServedFromYesterdaysCache(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	now := time.Date(2026, 7, 3, 23, 59, 50, 0, time.Local)
+	first := Status(Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now})
+	stampStatusCache(t, now)
+
+	if got := Status(Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now.Add(5 * time.Second)}); got.GeneratedAt != first.GeneratedAt {
+		t.Errorf("before midnight: generated_at %q, want the cached %q", got.GeneratedAt, first.GeneratedAt)
+	}
+	after := now.Add(15 * time.Second) // 00:00:05, within the TTL
+	if got := Status(Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: after}); got.GeneratedAt != after.Local().Format(time.RFC3339) {
+		t.Errorf("after midnight: generated_at %q, want a document generated at %s", got.GeneratedAt, after.Local().Format(time.RFC3339))
+	}
+}
+
 func TestStatusPrefersClaudeSnapshot(t *testing.T) {
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T12:05:00Z")

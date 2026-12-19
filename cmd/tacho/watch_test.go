@@ -23,15 +23,15 @@ func TestWatchStatusBypassesTTLCache(t *testing.T) {
 	now := time.Date(2026, 7, 2, 12, 0, 0, 0, time.UTC)
 	if err := cache.WriteStatus(&schema.Status{
 		SchemaVersion: schema.Version,
-		GeneratedAt:   "cached-status",
-		Tools:         []schema.Tool{{Tool: schema.ToolCodex, Available: true}},
+		GeneratedAt:   now.Format(time.RFC3339),
+		Tools:         []schema.Tool{{Tool: schema.ToolCodex, Available: true}}, // a fresh document has both tools
 	}, core.Roots(core.Options{})); err != nil {
 		t.Fatal(err)
 	}
 	stampStatusCache(t, now) // fresh at now: only bypassing the cache keeps it out
 
 	got, _ := watchStatus(now)
-	if got.GeneratedAt == "cached-status" {
+	if len(got.Tools) == 1 {
 		t.Fatal("watchStatus used the TTL cache")
 	}
 }

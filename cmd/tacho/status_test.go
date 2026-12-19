@@ -25,8 +25,8 @@ func TestRunStatusJSON(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	if err := cache.WriteStatus(&schema.Status{
 		SchemaVersion: schema.Version,
-		GeneratedAt:   "cached-status",
-		Tools:         []schema.Tool{{Tool: schema.ToolCodex, Available: true}},
+		GeneratedAt:   time.Now().Format(time.RFC3339),
+		Tools:         []schema.Tool{{Tool: schema.ToolCodex, Available: true}}, // a fresh document has both tools
 	}, core.Roots(core.Options{})); err != nil {
 		t.Fatal(err)
 	}
@@ -48,13 +48,13 @@ func TestRunStatusJSON(t *testing.T) {
 		return code, s
 	}
 
-	if code, s := status("--json"); code != 0 || s.GeneratedAt != "cached-status" {
-		t.Errorf("status --json = %d, generated_at %q; want 0 and the cached document", code, s.GeneratedAt)
+	if code, s := status("--json"); code != 0 || len(s.Tools) != 1 {
+		t.Errorf("status --json = %d, %d tools; want 0 and the cached document", code, len(s.Tools))
 	}
 	code, s := status("--json", "--no-cache")
-	if code != 0 || s.GeneratedAt == "cached-status" || s.SchemaVersion != schema.Version {
-		t.Errorf("status --json --no-cache = %d, generated_at %q, schema %q; want 0 and a fresh document of schema %s",
-			code, s.GeneratedAt, s.SchemaVersion, schema.Version)
+	if code != 0 || len(s.Tools) == 1 || s.SchemaVersion != schema.Version {
+		t.Errorf("status --json --no-cache = %d, %d tools, schema %q; want 0 and a fresh document of schema %s",
+			code, len(s.Tools), s.SchemaVersion, schema.Version)
 	}
 
 	var stdout string

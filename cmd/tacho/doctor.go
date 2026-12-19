@@ -215,7 +215,8 @@ func reportCache(now time.Time) {
 // for another schema version, or assembled for another profile's config
 // dirs is there but never used, which its modification time can't tell
 // (#446). A file modified in the future (the clock was set back since) isn't
-// used however recent it looks (#415).
+// used however recent it looks (#415), nor is one generated on another day:
+// its daily totals are that day's (#552).
 func reportStatusCache(now time.Time) {
 	const key = "status.json:"
 	const rewrite = "the next `tacho` run rewrites it"
@@ -239,6 +240,12 @@ func reportStatusCache(now time.Time) {
 		}
 		fmt.Printf("  %-16s present (modified %s) but not used — %s, this tacho reads %s; %s\n",
 			key, doctorAge(r.ModTime, now), written, schema.Version, rewrite)
+	case cache.StatusFileOtherDay:
+		why := "it records no generation time that can be placed on a day"
+		if gen, err := time.Parse(time.RFC3339, r.GeneratedAt); err == nil {
+			why = "generated on " + gen.Local().Format("2006-01-02") + ", not today, and its daily totals are that day's"
+		}
+		fmt.Printf("  %-16s present (modified %s) but not used — %s; %s\n", key, doctorAge(r.ModTime, now), why, rewrite)
 	case cache.StatusFileOtherRoot:
 		// A roots mismatch covers three cases, told apart as for the
 		// snapshot: a set with no roots matches nothing, so a run that

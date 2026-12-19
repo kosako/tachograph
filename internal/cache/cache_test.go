@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -66,13 +65,42 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 	}
 }
 
+// A document generated on another local day than now isn't served, however
+// fresh its file: its daily totals are that day's (#552). Neither is one
+// whose generated_at can't be placed on a day. InspectStatus says why.
+func TestReadStatusGeneratedOnAnotherDay(t *testing.T) {
+	dir := setCacheDir(t)
+	now := time.Date(2026, 7, 4, 0, 0, 5, 0, time.Local)
+	for _, c := range []struct {
+		generated string
+		hit       bool
+	}{
+		{now.Add(-15 * time.Second).Format(time.RFC3339), false}, // 23:59:50 the day before
+		{now.Add(-5 * time.Second).Format(time.RFC3339), true},   // 00:00:00, today
+		{"not a time", false},
+		{"", false},
+	} {
+		if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: c.generated}, testRoots); err != nil {
+			t.Fatal(err)
+		}
+		stampStatus(t, dir, now)
+		if _, ok := ReadStatus(StatusTTL, now, testRoots); ok != c.hit {
+			t.Errorf("generated %q: hit = %v, want %v", c.generated, ok, c.hit)
+		}
+		r := InspectStatus(StatusTTL, now, testRoots)
+		if want := map[bool]StatusState{true: StatusFileFresh, false: StatusFileOtherDay}[c.hit]; r.State != want || (!c.hit && r.GeneratedAt != c.generated) {
+			t.Errorf("generated %q: InspectStatus = %+v, want %s", c.generated, r, want)
+		}
+	}
+}
+
 // A status.json modified in the future — the clock set back since it was
 // written — isn't served, however old its document is; one a moment ahead of
 // now, as another run may have just written it, still is (#415).
 func TestReadStatusModifiedInFuture(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Now()
-	s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Add(-time.Hour).Format(time.RFC3339)}
+	s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Format(time.RFC3339)}
 	if err := WriteStatus(s, testRoots); err != nil {
 		t.Fatal(err)
 	}
@@ -106,14 +134,19 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	dir := setCacheDir(t)
 
 	const writers = 20
+	// Each payload is told apart by its generated_at, a time of today, so the
+	// survivor is served (#552).
+	base := time.Now()
+	payload := func(i int) string { return base.Add(time.Duration(i) * time.Microsecond).Format(time.RFC3339Nano) }
+	seed := payload(-1)
 	want := make(map[string]bool, writers)
 	for i := 0; i < writers; i++ {
-		want[strconv.Itoa(i)] = true
+		want[payload(i)] = true
 	}
 
 	// The file exists before the race, so every read can succeed: an error is
 	// then only a read caught mid-rename, never a file not written yet.
-	if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: "seed"}, testRoots); err != nil {
+	if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: seed}, testRoots); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +161,7 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	whole := func(b []byte) bool {
 		var s schema.Status
 		return json.Unmarshal(b, &s) == nil && s.SchemaVersion == schema.Version &&
-			(s.GeneratedAt == "seed" || want[s.GeneratedAt])
+			(s.GeneratedAt == seed || want[s.GeneratedAt])
 	}
 	stop := make(chan struct{})
 	readerDone := make(chan struct{})
@@ -171,7 +204,7 @@ func TestWriteStatusConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: strconv.Itoa(i)}
+			s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: payload(i)}
 			if err := WriteStatus(s, testRoots); err != nil {
 				t.Errorf("WriteStatus: %v", err)
 			}

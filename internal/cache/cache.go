@@ -97,6 +97,7 @@ const (
 	StatusFileInvalid    StatusState = "invalid"    // not valid JSON
 	StatusFileOldSchema  StatusState = "old_schema" // written under another schema version
 	StatusFileOtherRoot  StatusState = "other_root" // assembled from other config roots (#321)
+	StatusFileOtherDay   StatusState = "other_day"  // generated on another local day (#552)
 	StatusFileFresh      StatusState = "fresh"      // served
 )
 
@@ -113,6 +114,9 @@ type StatusReport struct {
 	// Roots are the config roots (by tool) the file was assembled from, as
 	// stored (empty when it records none), set from StatusFileOtherRoot on.
 	Roots map[string]string
+	// GeneratedAt is the document's generated_at as stored, set from
+	// StatusFileOtherDay on.
+	GeneratedAt string
 }
 
 // InspectStatus reports what ReadStatus makes of status.json for ttl, now,
@@ -168,8 +172,24 @@ func inspectStatus(ttl time.Duration, now time.Time, roots map[string]string) (*
 		r.State = StatusFileOtherRoot
 		return nil, r
 	}
+	// The document's daily totals are the day it was generated on: served
+	// on the next day, within the TTL after midnight, it would show
+	// yesterday's totals as today's, and the history would count them on
+	// both days (#552). A generated_at that doesn't parse can't be placed
+	// on a day, so it isn't served either.
+	r.GeneratedAt = f.GeneratedAt
+	if gen, err := time.Parse(time.RFC3339, f.GeneratedAt); err != nil || localDay(gen) != localDay(now) {
+		r.State = StatusFileOtherDay
+		return nil, r
+	}
 	r.State = StatusFileFresh
 	return &f, r
+}
+
+// localDay names t's local calendar day, as the daily totals and their
+// history key a day (daily.DayKey).
+func localDay(t time.Time) string {
+	return t.Local().Format("2006-01-02")
 }
 
 // ReadStatus returns the cached status if its file is fresh for ttl (see
