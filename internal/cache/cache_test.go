@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,17 @@ func setCacheDir(t *testing.T) string {
 	return dir
 }
 
+// stampStatus sets the status.json in dir as modified at at. A test that
+// reads at a now it took before writing needs it: on a busy machine the write
+// can land more than statusClockSlack after that now, and ReadStatus refuses
+// such a file as one from the future (#415, #539, #559).
+func stampStatus(t *testing.T, dir string, at time.Time) {
+	t.Helper()
+	if err := os.Chtimes(filepath.Join(dir, "status.json"), at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStatusRoundTripAndTTL(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Now()
@@ -38,6 +50,7 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 	if err := WriteStatus(s, testRoots); err != nil {
 		t.Fatal(err)
 	}
+	stampStatus(t, dir, now)
 	got, ok := ReadStatus(StatusTTL, now, testRoots)
 	if !ok || got.GeneratedAt != s.GeneratedAt {
 		t.Fatalf("ReadStatus = %+v, %v", got, ok)
@@ -99,27 +112,40 @@ func TestWriteStatusConcurrent(t *testing.T) {
 		want[strconv.Itoa(i)] = true
 	}
 
+	// The file exists before the race, so every read can succeed: an error is
+	// then only a read caught mid-rename, never a file not written yet.
+	if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: "seed"}, testRoots); err != nil {
+		t.Fatal(err)
+	}
+
 	// A reader racing the writers must only ever observe a complete file:
 	// rename is all-or-nothing, so ReadFile gets either an error or whole JSON.
+	// The reader stops only once it has completed a read, so the test can't
+	// pass with the reader never having read the file (#559). The writers
+	// aren't held back for it: racing one another, and the reader's first
+	// reads, on the one path is what they are here for.
 	stop := make(chan struct{})
-	var readerWG sync.WaitGroup
-	readerWG.Add(1)
+	readerDone := make(chan struct{})
+	var complete atomic.Int64
 	go func() {
-		defer readerWG.Done()
+		defer close(readerDone)
 		path := filepath.Join(dir, "status.json")
 		for {
-			select {
-			case <-stop:
-				return
-			default:
+			if complete.Load() > 0 {
+				select {
+				case <-stop:
+					return
+				default:
+				}
 			}
-			// An error is fine: not written yet, or mid-rename.
+			// An error is fine: a read caught mid-rename.
 			if b, err := os.ReadFile(path); err == nil {
 				var s schema.Status
 				if json.Unmarshal(b, &s) != nil {
 					t.Error("reader observed a partial/corrupt status.json")
 					return
 				}
+				complete.Add(1)
 			}
 			// A short pause between reads. A reader that has the file open
 			// nearly all the time, as no tacho reader does, keeps a Windows
@@ -142,7 +168,10 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 	close(stop)
-	readerWG.Wait()
+	<-readerDone
+	if complete.Load() == 0 && !t.Failed() {
+		t.Error("reader never completed a read of status.json")
+	}
 
 	// Now, not when the test began: on a busy machine the writes can take
 	// longer than statusClockSlack, and ReadStatus refuses a file modified
@@ -556,12 +585,13 @@ func TestSnapshotWithoutRootNeverMatches(t *testing.T) {
 // The TTL cache is keyed by the roots the document was assembled from: a run
 // against other roots (another profile) misses and assembles its own (#321).
 func TestStatusCacheNotSharedAcrossRoots(t *testing.T) {
-	setCacheDir(t)
+	dir := setCacheDir(t)
 	now := time.Now()
 	s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Format(time.RFC3339)}
 	if err := WriteStatus(s, testRoots); err != nil {
 		t.Fatal(err)
 	}
+	stampStatus(t, dir, now)
 	same := map[string]string{schema.ToolClaudeCode: snapRoot + "/", schema.ToolCodex: "/profiles/codex"}
 	if _, ok := ReadStatus(StatusTTL, now, same); !ok {
 		t.Error("ReadStatus missed for the same roots")
@@ -582,7 +612,7 @@ func TestStatusCacheNotSharedAcrossRoots(t *testing.T) {
 // from the writer's directory, miss from another, and the writer's absolute
 // roots hit from anywhere (#321).
 func TestStatusCacheRootsStoredAbsolute(t *testing.T) {
-	setCacheDir(t)
+	dir := setCacheDir(t)
 	now := time.Now()
 	s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Format(time.RFC3339)}
 	rel := map[string]string{schema.ToolClaudeCode: "profiles/claude", schema.ToolCodex: "profiles/codex"}
@@ -592,6 +622,7 @@ func TestStatusCacheRootsStoredAbsolute(t *testing.T) {
 	if err := WriteStatus(s, rel); err != nil {
 		t.Fatal(err)
 	}
+	stampStatus(t, dir, now)
 	cwd, _ := os.Getwd()
 	abs := map[string]string{
 		schema.ToolClaudeCode: filepath.Join(cwd, "profiles", "claude"),
