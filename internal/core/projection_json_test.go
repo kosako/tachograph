@@ -24,8 +24,9 @@ var projectionKeys = []string{
 // TestProjectionJSON checks the emitted JSON of a projection, not its Go
 // fields: every key is present, the figures are numbers, a missing figure is
 // an explicit null, and the reason is null exactly when the figures are
-// there. One limit can be projected, the other lacks its use, so the elapsed
-// share stays and the other three figures are null with a reason.
+// there. One limit can be projected; one lacks its use, so the elapsed share
+// stays and the other three figures are null with a reason; one lacks its
+// reset time, so all four figures are null.
 func TestProjectionJSON(t *testing.T) {
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T12:05:00Z")
 	observed := now.Add(-time.Minute)
@@ -35,6 +36,7 @@ func TestProjectionJSON(t *testing.T) {
 			ResetsAt: rfc(observed.Add(240 * time.Minute)), ObservedAt: rfc(observed)},
 		{Window: schema.WindowFiveHour, WindowMinutes: &mins,
 			ResetsAt: rfc(observed.Add(240 * time.Minute)), ObservedAt: rfc(observed)},
+		{Window: schema.WindowFiveHour, WindowMinutes: &mins, UsedPct: fptr(20), ObservedAt: rfc(observed)},
 	}}
 	AddProjections(&tool, now)
 	b, err := json.Marshal(tool)
@@ -49,13 +51,15 @@ func TestProjectionJSON(t *testing.T) {
 	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Limits) != 2 {
-		t.Fatalf("limits = %s, want 2", b)
+	if len(doc.Limits) != 3 {
+		t.Fatalf("limits = %s, want 3", b)
 	}
 	want := []map[string]any{
 		{"method": "window_average", "elapsed_pct_at_observation": 20.0, "pace_pct_per_hour": 20.0,
 			"used_pct_at_reset": 100.0, "headroom_pct_at_reset": 0.0, "unavailable_reason": nil},
 		{"method": "window_average", "elapsed_pct_at_observation": 20.0, "pace_pct_per_hour": nil,
+			"used_pct_at_reset": nil, "headroom_pct_at_reset": nil, "unavailable_reason": "missing_input"},
+		{"method": "window_average", "elapsed_pct_at_observation": nil, "pace_pct_per_hour": nil,
 			"used_pct_at_reset": nil, "headroom_pct_at_reset": nil, "unavailable_reason": "missing_input"},
 	}
 	for i, l := range doc.Limits {
