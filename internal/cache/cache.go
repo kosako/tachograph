@@ -103,7 +103,7 @@ const (
 	StatusFileInvalid    StatusState = "invalid"    // not valid JSON
 	StatusFileOldSchema  StatusState = "old_schema" // written under another schema version
 	StatusFileOtherRoot  StatusState = "other_root" // assembled from other config roots (#321)
-	StatusFileOtherDay   StatusState = "other_day"  // its local day began at another instant than now's (#552)
+	StatusFileOtherDay   StatusState = "other_day"  // its local day isn't now's: another start or date, or none recorded (#552)
 	StatusFileFresh      StatusState = "fresh"      // served
 )
 
