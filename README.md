@@ -114,6 +114,8 @@ tacho setup claude --write   # ~/.claude/settings.json にマージ(statusLine �
 tacho setup claude           # 貼り付け用スニペットを表示するだけ(自動編集しない)
 ```
 
+空でない既存の `settings.json` を書き換えるとき、`--write` の退避先 `settings.json.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、指す先に関わらず `settings.json` を書き換えずに止まります。退避のつもりのリンクが `settings.json` 自身を指していると、元の内容が残らないためです。退避先を別の場所へ動かしてから実行し直してください。
+
 PATH 上の `tacho` が実行中のバイナリ自身であれば `tacho statusline`、そうでなければ(PATH 未通、または別のインストールが PATH にある場合)解決済みの絶対パスを自動で埋めます。npm で入れた場合も、statusLine の更新のたびに Node を起動しないよう、Node の版ごとのディレクトリにある実体の絶対パスを埋めます。Node の版を切り替えたり入れ直したりしたら `tacho setup claude --write` をやり直してください(statusLine が別の tacho を指したままだと `tacho doctor` が警告します)。手で書く場合は `~/.claude/settings.json`(`CLAUDE_CONFIG_DIR` を設定している場合はその下の `settings.json`。`--write` の書き込み先も同じ)に追加:
 
 ```json
@@ -199,7 +201,7 @@ brew install swiftbar          # 未導入なら(起動してプラグインフ�
 tacho setup swiftbar --write   # プラグインフォルダに tacho.30s.sh を置く
 ```
 
-`tacho setup swiftbar` は、この tacho を絶対パスで実行するプラグインを作ります(SwiftBar から起動されるプラグインにはシェルの PATH が効かないため)。`--write` を付けると SwiftBar の設定からプラグインフォルダを読んで書き込み、付けなければ標準出力に出すだけです。フォルダに tacho のプラグイン(`tacho.*.sh`)が既にあれば、名前を保ったまま置き換えます。tacho のプラグインが複数ある場合、`--write` は書き込まずに止まるので、1 つだけ残して実行し直してください。元のファイルは最初に設定ディレクトリ(既定は `~/.config/tachograph/`、`XDG_CONFIG_HOME` を設定していれば `$XDG_CONFIG_HOME/tachograph/`)の `swiftbar-plugin.bak` に退避します。再実行時にその退避と内容が同じなら新しい退避は作りません。違う場合は、同じフォルダに `swiftbar-plugin.<UTC の YYYYmmddTHHMMSSZ>.bak` として残します。既存の退避は上書きしません。tacho を移したり入れ直したりしたら(npm で入れた場合は Node のバージョンを切り替えたときも)、もう一度実行してください。プラグインの `exec` の行が実行する tacho が無い・実行できない・この tacho と別のインストールのときは、`tacho doctor` が警告します。確かめるのは tacho が書く形のプラグインだけです。PATH で探す `exec tacho swiftbar`、`export` の行のほかにコマンドを足したもの、`export` で `PATH`・`TACHO_` で始まる変数・`CLAUDE_CONFIG_DIR`・`CODEX_HOME` 以外を設定するものは確かめず、その旨の note を出します。手で置くなら `contrib/tacho.30s.sh` をプラグインフォルダにコピーして `chmod +x` します。ただしこのファイルが PATH に足すのは `/opt/homebrew/bin` と `~/go/bin` だけなので、それ以外の場所(`GOBIN`、nvm / mise 管理下の npm グローバルなど)に入れた tacho は見つかりません。
+`tacho setup swiftbar` は、この tacho を絶対パスで実行するプラグインを作ります(SwiftBar から起動されるプラグインにはシェルの PATH が効かないため)。`--write` を付けると SwiftBar の設定からプラグインフォルダを読んで書き込み、付けなければ標準出力に出すだけです。フォルダに tacho のプラグイン(`tacho.*.sh`)が既にあれば、名前を保ったまま置き換えます。tacho のプラグインが複数ある場合、`--write` は書き込まずに止まるので、1 つだけ残して実行し直してください。元のファイルは最初に設定ディレクトリ(既定は `~/.config/tachograph/`、`XDG_CONFIG_HOME` を設定していれば `$XDG_CONFIG_HOME/tachograph/`)の `swiftbar-plugin.bak` に退避します。再実行時にその退避と内容が同じなら新しい退避は作りません。違う場合は、同じフォルダに `swiftbar-plugin.<UTC の YYYYmmddTHHMMSSZ>.bak` として残します。既存の退避は上書きしません。退避が要るとき(既存のプラグインが空でなく、書く内容と違うとき)に `swiftbar-plugin.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、内容を比べる前に、プラグインを書き換えずに止まるので、別の場所へ動かしてから実行し直してください。tacho を移したり入れ直したりしたら(npm で入れた場合は Node のバージョンを切り替えたときも)、もう一度実行してください。プラグインの `exec` の行が実行する tacho が無い・実行できない・この tacho と別のインストールのときは、`tacho doctor` が警告します。確かめるのは tacho が書く形のプラグインだけです。PATH で探す `exec tacho swiftbar`、`export` の行のほかにコマンドを足したもの、`export` で `PATH`・`TACHO_` で始まる変数・`CLAUDE_CONFIG_DIR`・`CODEX_HOME` 以外を設定するものは確かめず、その旨の note を出します。手で置くなら `contrib/tacho.30s.sh` をプラグインフォルダにコピーして `chmod +x` します。ただしこのファイルが PATH に足すのは `/opt/homebrew/bin` と `~/go/bin` だけなので、それ以外の場所(`GOBIN`、nvm / mise 管理下の npm グローバルなど)に入れた tacho は見つかりません。
 
 ファイル名の `30s` が更新間隔です(リネームで変更可)。実体は `tacho swiftbar` を呼ぶだけなので、出力を変えたければ tacho 側のレンダラを直します。SwiftBar から起動されるプラグインにはシェルの設定(`~/.zshrc` など)が効かないことがあるため、`TACHO_APPEARANCE` / `TACHO_SWIFTBAR_TEXT` はこのファイルの `exec` の行の前に書きます(例: `export TACHO_APPEARANCE=light`。`tacho setup swiftbar --write` で置き直すと消えるので、退避したファイルから書き戻します)。
 
