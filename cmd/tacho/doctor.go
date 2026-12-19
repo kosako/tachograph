@@ -320,7 +320,13 @@ func reportIntegrations(exe string) {
 // moved or removed (an npm install's path after switching Node) fails on
 // every run while its file is still found.
 func reportSwiftBarPlugin(exe string) {
-	plugins := findSwiftBarPlugins()
+	plugins, unresolved := findSwiftBarPlugins()
+	if unresolved != "" {
+		// setup stops on it until it's fixed or removed, so pointing to setup
+		// would send the user round in a circle (#556).
+		fmt.Println("  SwiftBar:   warning: " + unresolved + " is a symlink whose target can't be resolved; fix or remove it (`tacho setup swiftbar --write` stops until then)")
+		return
+	}
 	if len(plugins) == 0 {
 		fmt.Println("  SwiftBar:   plugin not found in the SwiftBar / xbar plugin folders — run `tacho setup swiftbar --write` (ignore this if you don't use SwiftBar)")
 		return
@@ -609,52 +615,75 @@ func isInertShellByte(c byte) bool {
 		strings.IndexByte("_./:,@%+=-~", c) >= 0
 }
 
-// findSwiftBarPlugin returns the tacho plugin file in the first plugin folder
-// that has one, or "" (#265). A plugin is any tacho.*.sh: the README invites
+// findSwiftBarPlugins returns the tacho plugin files in the first plugin
+// folder that has any (#265). A plugin is any tacho.*.sh: the README invites
 // renaming the interval (tacho.1m.sh). SWIFTBAR_PLUGIN_PATH is the running
-// plugin file itself, set only when doctor runs from inside a plugin.
-func findSwiftBarPlugin() string {
-	plugins := findSwiftBarPlugins()
-	if len(plugins) > 0 {
-		return plugins[0]
-	}
-	return ""
-}
-
-func findSwiftBarPlugins() []string {
+// plugin file itself, set only when doctor runs from inside a plugin. When
+// the folder setup writes to (SwiftBar's PluginDirectory setting) has no
+// tacho plugin but a link whose target can't be resolved, it returns that
+// link as unresolved: setup stops on such a link, so doctor reports it rather
+// than send the user to setup (#556). Such a link in another folder is passed
+// over, as setup doesn't look there.
+func findSwiftBarPlugins() (plugins []string, unresolved string) {
 	if p := os.Getenv("SWIFTBAR_PLUGIN_PATH"); p != "" && isTachoPluginName(filepath.Base(p)) && isRegularFile(p) {
-		return []string{p}
+		return []string{p}, ""
 	}
-	for _, dir := range swiftBarPluginDirs() {
+	setupDir := swiftBarPluginDirectory()
+	for _, dir := range swiftBarPluginDirs(setupDir) {
 		// A missing or unreadable folder just has no plugin to report.
-		if plugins, _ := tachoPluginsIn(dir); len(plugins) > 0 {
-			return plugins
+		found, err := scanPluginDir(dir)
+		if err != nil {
+			continue
+		}
+		if len(found.plugins) > 0 {
+			return found.plugins, ""
+		}
+		if len(found.unresolved) > 0 && dir == setupDir {
+			return nil, found.unresolved[0]
 		}
 	}
-	return nil
+	return nil, ""
 }
 
-// tachoPluginsIn returns the regular tacho plugin files (tacho.*.sh) in dir,
-// or the error listing dir.
-func tachoPluginsIn(dir string) ([]string, error) {
+// pluginDir is what one listing of a plugin folder holds of tacho's plugins
+// (tacho.*.sh): the regular files, links to one included, and the links whose
+// target can't be resolved (they lead nowhere or round in a loop). setup and
+// doctor both read a folder through scanPluginDir, so they agree on what is
+// installed (#556).
+type pluginDir struct {
+	plugins    []string
+	unresolved []string
+}
+
+// scanPluginDir lists dir once and sorts its tacho plugins, or returns the
+// error listing dir.
+func scanPluginDir(dir string) (pluginDir, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return pluginDir{}, err
 	}
-	var plugins []string
+	var found pluginDir
 	for _, e := range entries {
-		if p := filepath.Join(dir, e.Name()); isTachoPluginName(e.Name()) && isRegularFile(p) {
-			plugins = append(plugins, p)
+		if !isTachoPluginName(e.Name()) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		info, err := os.Stat(p)
+		switch {
+		case err == nil && info.Mode().IsRegular():
+			found.plugins = append(found.plugins, p)
+		case err != nil && e.Type()&os.ModeSymlink != 0:
+			found.unresolved = append(found.unresolved, p)
 		}
 	}
-	return plugins, nil
+	return found, nil
 }
 
 // swiftBarPluginDirs lists the plugin folders to search: SwiftBar's
 // SWIFTBAR_PLUGINS_PATH (set for plugins), its user-chosen PluginDirectory
-// setting, then the SwiftBar and xbar defaults. xbar passes plugins no
-// folder variable of its own.
-func swiftBarPluginDirs() []string {
+// setting (configured, as swiftBarPluginDirectory read it), then the SwiftBar
+// and xbar defaults. xbar passes plugins no folder variable of its own.
+func swiftBarPluginDirs(configured string) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(dir string) {
@@ -665,7 +694,7 @@ func swiftBarPluginDirs() []string {
 		out = append(out, dir)
 	}
 	add(os.Getenv("SWIFTBAR_PLUGINS_PATH"))
-	add(swiftBarPluginDirectory())
+	add(configured)
 	if home, err := os.UserHomeDir(); err == nil {
 		add(filepath.Join(home, "Library", "Application Support", "SwiftBar", "Plugins"))
 		add(filepath.Join(home, "Library", "Application Support", "xbar", "plugins"))

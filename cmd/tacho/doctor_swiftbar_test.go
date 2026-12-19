@@ -253,3 +253,69 @@ func TestReportSwiftBarMultiplePlugins(t *testing.T) {
 		t.Errorf("SWIFTBAR_PLUGIN_PATH did not select only the running plugin: %q", out)
 	}
 }
+
+// When the plugin folder's only tacho plugin is a link whose target can't be
+// resolved, setup stops on it, so doctor reports that link rather than "plugin
+// not found" and a pointer to setup (#556). Both name the same link.
+func TestDoctorAndSetupAgreeOnAnUnresolvedPluginLink(t *testing.T) {
+	_, setting := isolateSwiftBar(t)
+	orig := resolveExe
+	resolveExe = func() string { return "/opt/tools/tacho" }
+	t.Cleanup(func() { resolveExe = orig })
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	*setting = t.TempDir()
+	link := filepath.Join(*setting, "tacho.30s.sh")
+	symlinkOrSkip(t, filepath.Join(t.TempDir(), "gone.sh"), link)
+
+	out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
+	if !strings.Contains(out, link+" is a symlink whose target can't be resolved") || strings.Contains(out, "plugin not found") {
+		t.Errorf("doctor output %q, want the unresolved link reported, not plugin not found", out)
+	}
+
+	var code int
+	stderr := capture(t, &os.Stderr, func() {
+		capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+	})
+	if code != 1 || !strings.Contains(stderr, link+" is a symlink whose target can't be resolved") {
+		t.Errorf("setup swiftbar --write = %d, stderr %q; want 1 naming the same link", code, stderr)
+	}
+}
+
+// A link whose target can't be resolved in a folder setup doesn't write to is
+// passed over: setup writes to SwiftBar's PluginDirectory and succeeds there,
+// so doctor goes on and reports the plugin it finds in a later folder (#556).
+func TestDoctorPassesOverAnUnresolvedLinkOutsideTheSetupFolder(t *testing.T) {
+	home, setting := isolateSwiftBar(t)
+	orig := resolveExe
+	resolveExe = func() string { return "/opt/tools/tacho" }
+	t.Cleanup(func() { resolveExe = orig })
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	*setting = t.TempDir() // the folder setup writes to, empty
+	swiftBarDefault := filepath.Join(home, "Library", "Application Support", "SwiftBar", "Plugins")
+	xbarDefault := filepath.Join(home, "Library", "Application Support", "xbar", "plugins")
+	for _, dir := range []string{swiftBarDefault, xbarDefault} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(swiftBarDefault, "tacho.1m.sh")
+	symlinkOrSkip(t, filepath.Join(t.TempDir(), "gone.sh"), link)
+	plugin := filepath.Join(xbarDefault, "tacho.5m.sh")
+	if err := os.WriteFile(plugin, []byte("#!/bin/bash\nexec tacho swiftbar\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
+	if !strings.Contains(out, "plugin found ("+plugin+")") || strings.Contains(out, "can't be resolved") {
+		t.Errorf("doctor output %q, want the later folder's plugin and no unresolved link", out)
+	}
+
+	var code int
+	capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+	if code != 0 {
+		t.Errorf("setup swiftbar --write = %d, want 0 (it writes to its own folder)", code)
+	}
+	if _, err := os.Stat(filepath.Join(*setting, "tacho.30s.sh")); err != nil {
+		t.Errorf("setup didn't write tacho.30s.sh to its folder: %v", err)
+	}
+}
