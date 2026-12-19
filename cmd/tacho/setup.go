@@ -96,11 +96,13 @@ func runSetup(args []string) int {
 	// lose the user's pre-tacho statusLine. Keep the first .bak. The settings
 	// and the backup are written atomically, so an interrupted write can't
 	// leave a truncated settings.json behind (#194 L-02), and get 0600. A
-	// .bak that can't be checked, or isn't a regular file (a directory, a
-	// link round in a loop), is no backup to keep: stop rather than write
-	// settings.json with the original statusLine kept nowhere (#440).
+	// .bak that can't be checked, or isn't a regular file itself (a directory,
+	// or a link of any kind, checked without following it), is no backup to
+	// keep: stop rather than write settings.json with the original statusLine
+	// kept nowhere (#440). A link that leads to settings.json would otherwise
+	// pass for the backup and be rewritten along with it (#551).
 	if bak := path + ".bak"; len(existing) > 0 {
-		switch info, err := os.Stat(bak); {
+		switch info, err := os.Lstat(bak); {
 		case os.IsNotExist(err):
 			if err := writeBackup(bak, existing, 0o600); err != nil {
 				fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
@@ -214,12 +216,10 @@ func runSetupSwiftBar(args []string) int {
 			fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
 			return 1
 		}
-		if _, err := os.Lstat(bak); err == nil {
-			info, err := os.Stat(bak)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "tacho: cannot check the backup:", err)
-				return 1
-			}
+		// The backup must be a regular file itself, checked without following
+		// a link: a link that leads to the plugin would pass for a backup
+		// with the same content and be rewritten along with it (#551).
+		if info, err := os.Lstat(bak); err == nil {
 			if !info.Mode().IsRegular() {
 				fmt.Fprintln(os.Stderr, "tacho: the backup "+bak+" is not a regular file; move it aside and re-run")
 				return 1

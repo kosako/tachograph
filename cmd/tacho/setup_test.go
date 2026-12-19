@@ -892,7 +892,7 @@ func TestSetupSwiftBarWriteRefusesNonRegularBackup(t *testing.T) {
 	orig := resolveExe
 	resolveExe = func() string { return "/opt/tools/tacho" }
 	t.Cleanup(func() { resolveExe = orig })
-	for _, kind := range []string{"directory", "dangling link"} {
+	for _, kind := range []string{"directory", "dangling link", "link to the plugin", "link to another file"} {
 		t.Run(kind, func(t *testing.T) {
 			cfgDir := t.TempDir()
 			t.Setenv("TACHO_CONFIG_DIR", cfgDir)
@@ -903,12 +903,21 @@ func TestSetupSwiftBarWriteRefusesNonRegularBackup(t *testing.T) {
 				t.Fatal(err)
 			}
 			bak := filepath.Join(cfgDir, "swiftbar-plugin.bak")
-			if kind == "directory" {
+			switch kind {
+			case "directory":
 				if err := os.Mkdir(bak, 0o755); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			case "dangling link":
 				symlinkOrSkip(t, filepath.Join(cfgDir, "missing"), bak)
+			case "link to the plugin": // would pass for a backup of the same content (#551)
+				symlinkOrSkip(t, plugin, bak)
+			case "link to another file":
+				other := filepath.Join(t.TempDir(), "elsewhere.sh")
+				if err := os.WriteFile(other, old, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				symlinkOrSkip(t, other, bak)
 			}
 			var code int
 			capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
@@ -1093,10 +1102,11 @@ func TestSetupClaudeWriteStopsWhenTheBackupFails(t *testing.T) {
 	}
 }
 
-// A settings.json.bak that can't be checked (a link round in a loop) or isn't
-// a regular file (a directory) is no backup of the original statusLine:
-// --write stops with exit 1 and leaves settings.json as it was, instead of
-// replacing it with the original kept nowhere (#440).
+// A settings.json.bak that isn't a regular file itself (a directory, or a
+// link of any kind) is no backup of the original statusLine: --write stops
+// with exit 1 and leaves settings.json as it was, instead of replacing it
+// with the original kept nowhere (#440). A link that leads to settings.json
+// would be rewritten along with it (#551).
 func TestSetupClaudeWriteStopsOnAnUnusableBackup(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -1115,7 +1125,27 @@ func TestSetupClaudeWriteStopsOnAnUnusableBackup(t *testing.T) {
 			if err := os.Symlink(bak, bak); err != nil {
 				t.Fatal(err)
 			}
-		}, "cannot check the backup"},
+		}, "is not a regular file"},
+		{"a link to settings.json", func(t *testing.T, bak string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("symlink creation needs privileges on windows")
+			}
+			if err := os.Symlink(strings.TrimSuffix(bak, ".bak"), bak); err != nil {
+				t.Fatal(err)
+			}
+		}, "is not a regular file"},
+		{"a link to another file", func(t *testing.T, bak string) {
+			if runtime.GOOS == "windows" {
+				t.Skip("symlink creation needs privileges on windows")
+			}
+			other := filepath.Join(t.TempDir(), "elsewhere.json")
+			if err := os.WriteFile(other, []byte(`{}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, bak); err != nil {
+				t.Fatal(err)
+			}
+		}, "is not a regular file"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
