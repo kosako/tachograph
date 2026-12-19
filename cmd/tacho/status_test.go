@@ -18,6 +18,10 @@ import (
 // (docs/schema.md): one JSON document alone on stdout, from the TTL cache
 // unless --no-cache, and exit 2 without --json (#445).
 func TestRunStatusJSON(t *testing.T) {
+	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local) // a fixed noon: the cache stays the day's (#552)
+	orig := statusClock
+	statusClock = func() time.Time { return now }
+	t.Cleanup(func() { statusClock = orig })
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -25,12 +29,12 @@ func TestRunStatusJSON(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	if err := cache.WriteStatus(&schema.Status{
 		SchemaVersion: schema.Version,
-		GeneratedAt:   "cached-status",
-		Tools:         []schema.Tool{{Tool: schema.ToolCodex, Available: true}},
+		GeneratedAt:   now.Format(time.RFC3339),
+		Tools:         []schema.Tool{{Tool: schema.ToolCodex, Available: true}}, // a fresh document has both tools
 	}, core.Roots(core.Options{})); err != nil {
 		t.Fatal(err)
 	}
-	stampStatusCache(t, time.Now()) // fresh: the cache answers unless bypassed
+	stampStatusCache(t, now) // fresh: the cache answers unless bypassed
 
 	status := func(args ...string) (int, schema.Status) {
 		t.Helper()
@@ -48,13 +52,13 @@ func TestRunStatusJSON(t *testing.T) {
 		return code, s
 	}
 
-	if code, s := status("--json"); code != 0 || s.GeneratedAt != "cached-status" {
-		t.Errorf("status --json = %d, generated_at %q; want 0 and the cached document", code, s.GeneratedAt)
+	if code, s := status("--json"); code != 0 || len(s.Tools) != 1 {
+		t.Errorf("status --json = %d, %d tools; want 0 and the cached document", code, len(s.Tools))
 	}
 	code, s := status("--json", "--no-cache")
-	if code != 0 || s.GeneratedAt == "cached-status" || s.SchemaVersion != schema.Version {
-		t.Errorf("status --json --no-cache = %d, generated_at %q, schema %q; want 0 and a fresh document of schema %s",
-			code, s.GeneratedAt, s.SchemaVersion, schema.Version)
+	if code != 0 || len(s.Tools) == 1 || s.SchemaVersion != schema.Version {
+		t.Errorf("status --json --no-cache = %d, %d tools, schema %q; want 0 and a fresh document of schema %s",
+			code, len(s.Tools), s.SchemaVersion, schema.Version)
 	}
 
 	var stdout string

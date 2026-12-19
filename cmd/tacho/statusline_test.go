@@ -24,7 +24,7 @@ func TestRunStatuslineUsesLiveInputAndPreservesDaily(t *testing.T) {
 	dailyCost := 1.2
 	cached := &schema.Status{
 		SchemaVersion: schema.Version,
-		GeneratedAt:   now.Format(time.RFC3339),
+		GeneratedAt:   now.Local().Format(time.RFC3339), // as core writes it, in the local zone (#552)
 		Tools: []schema.Tool{
 			{
 				Tool:      schema.ToolClaudeCode,

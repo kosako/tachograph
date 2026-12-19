@@ -698,6 +698,10 @@ func loadTemplate() string {
 	return render.DefaultTemplate
 }
 
+// statusClock is the time `tacho status` reads its status at; tests fix it,
+// so the status cache they write is the day's when it is read (#552).
+var statusClock = time.Now
+
 func runStatus(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	jsonOut := fs.Bool("json", false, "emit the unified schema JSON")
@@ -713,7 +717,7 @@ func runStatus(args []string) int {
 		fmt.Fprintln(os.Stderr, "tacho status: use --json (or run bare `tacho` for the compact view)")
 		return 2
 	}
-	s := core.Status(core.Options{NoCache: *noCache})
+	s := core.Status(core.Options{Now: statusClock(), NoCache: *noCache})
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(s); err != nil {

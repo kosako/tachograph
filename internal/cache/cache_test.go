@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -66,13 +65,136 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 	}
 }
 
+// A document whose local day began at another instant than now's isn't
+// served, however fresh its file: its daily totals are that day's (#552).
+// WriteStatus records the day start from generated_at by the writer's zone;
+// a document without one (generated_at missing or not a time) isn't served
+// either, and InspectStatus says why. The day starts are compared as
+// instants, so the same start written at another offset still serves.
+func TestReadStatusOnAnotherDay(t *testing.T) {
+	dir := setCacheDir(t)
+	now := time.Date(2026, 7, 4, 0, 0, 5, 0, time.Local)
+	today := time.Date(2026, 7, 4, 0, 0, 0, 0, time.Local)
+	write := func(generated string) func() {
+		return func() {
+			if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: generated}, testRoots); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	raw := func(dayStart string) func() {
+		return func() {
+			b, _ := json.Marshal(map[string]any{
+				"schema_version": schema.Version, "generated_at": now.Format(time.RFC3339), "day_start": dayStart, "day": "2026-07-04",
+				"roots": map[string]string{schema.ToolClaudeCode: snapRoot, schema.ToolCodex: "/profiles/codex"},
+			})
+			if err := os.WriteFile(filepath.Join(dir, "status.json"), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		write func()
+		hit   bool
+	}{
+		{"generated 23:59:50 the day before", write(now.Add(-15 * time.Second).Format(time.RFC3339)), false},
+		{"generated 00:00:00 today", write(today.Format(time.RFC3339)), true},
+		{"generated_at not a time", write("not a time"), false},
+		{"no generated_at", write(""), false},
+		{"today's start written in UTC", raw(today.UTC().Format(time.RFC3339)), true},
+		{"a day that began an hour later", raw(today.Add(time.Hour).Format(time.RFC3339)), false},
+		{"today's start with another date", func() {
+			raw(today.Format(time.RFC3339))()
+			b, _ := os.ReadFile(filepath.Join(dir, "status.json"))
+			if err := os.WriteFile(filepath.Join(dir, "status.json"), []byte(strings.Replace(string(b), `"day":"2026-07-04"`, `"day":"2026-07-03"`, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		c.write()
+		stampStatus(t, dir, now)
+		if _, ok := ReadStatus(StatusTTL, now, testRoots); ok != c.hit {
+			t.Errorf("%s: hit = %v, want %v", c.name, ok, c.hit)
+		}
+		if r := InspectStatus(StatusTTL, now, testRoots); c.hit != (r.State == StatusFileFresh) || !c.hit && r.State != StatusFileOtherDay {
+			t.Errorf("%s: InspectStatus = %+v", c.name, r)
+		}
+	}
+}
+
+// The day start is the writer's: across a change of offset within one zone's
+// day (America/New_York, 2026-03-08, summer time beginning at 02:00) the
+// document stays today's, and a document written in another zone whose day
+// began at another hour (America/Puerto_Rico, at -04:00 all year) isn't
+// served, though its date and offset read the same as New York's. Neither is
+// one written across the date line, whose day began at the same instant as
+// today but under another date (Pacific/Honolulu's 3rd, Pacific/Kiritimati's
+// 4th, #552).
+func TestReadStatusDayStartIsTheWriters(t *testing.T) {
+	newYork := loadLocation(t, "America/New_York")
+	puertoRico := loadLocation(t, "America/Puerto_Rico")
+	dir := setCacheDir(t)
+	write := func(at time.Time) {
+		t.Helper()
+		if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: at.Format(time.RFC3339)}, testRoots); err != nil {
+			t.Fatal(err)
+		}
+		stampStatus(t, dir, at)
+	}
+
+	setLocal(t, newYork)
+	before := time.Date(2026, 3, 8, 1, 59, 55, 0, newYork) // -05:00
+	write(before)
+	if _, ok := ReadStatus(StatusTTL, before.Add(10*time.Second), testRoots); !ok { // 03:00:05 -04:00
+		t.Error("New York across the switch to summer time: miss, want the same day's document served")
+	}
+
+	setLocal(t, puertoRico)
+	at := time.Date(2026, 3, 8, 7, 0, 5, 0, time.UTC) // 03:00:05 in both zones
+	write(at)
+	setLocal(t, newYork)
+	if _, ok := ReadStatus(StatusTTL, at.Add(10*time.Second), testRoots); ok {
+		t.Error("a Puerto Rico document read in New York: hit, want a miss (its day began an hour earlier)")
+	}
+
+	honolulu := loadLocation(t, "Pacific/Honolulu")
+	kiritimati := loadLocation(t, "Pacific/Kiritimati")
+	setLocal(t, honolulu)
+	noon := time.Date(2026, 7, 3, 12, 0, 0, 0, honolulu) // the 3rd began at 10:00 UTC, as Kiritimati's 4th
+	write(noon)
+	setLocal(t, kiritimati)
+	if _, ok := ReadStatus(StatusTTL, noon.Add(10*time.Second), testRoots); ok {
+		t.Error("a Honolulu document read in Kiritimati: hit, want a miss (another date)")
+	}
+}
+
+// setLocal switches the local time zone for the rest of the test.
+func setLocal(t *testing.T, loc *time.Location) {
+	t.Helper()
+	prev := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = prev })
+}
+
+// loadLocation loads a zone from the tz database, skipping the test where
+// there is none.
+func loadLocation(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skipf("no tz database entry for %s here: %v", name, err)
+	}
+	return loc
+}
+
 // A status.json modified in the future — the clock set back since it was
 // written — isn't served, however old its document is; one a moment ahead of
 // now, as another run may have just written it, still is (#415).
 func TestReadStatusModifiedInFuture(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Now()
-	s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Add(-time.Hour).Format(time.RFC3339)}
+	s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Format(time.RFC3339)}
 	if err := WriteStatus(s, testRoots); err != nil {
 		t.Fatal(err)
 	}
@@ -106,14 +228,19 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	dir := setCacheDir(t)
 
 	const writers = 20
+	// Each payload is told apart by its generated_at, a time of today, so the
+	// survivor is served (#552).
+	base := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local) // a fixed noon: midnight can't fall between the writes and the read
+	payload := func(i int) string { return base.Add(time.Duration(i) * time.Microsecond).Format(time.RFC3339Nano) }
+	seed := payload(-1)
 	want := make(map[string]bool, writers)
 	for i := 0; i < writers; i++ {
-		want[strconv.Itoa(i)] = true
+		want[payload(i)] = true
 	}
 
 	// The file exists before the race, so every read can succeed: an error is
 	// then only a read caught mid-rename, never a file not written yet.
-	if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: "seed"}, testRoots); err != nil {
+	if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: seed}, testRoots); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +255,7 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	whole := func(b []byte) bool {
 		var s schema.Status
 		return json.Unmarshal(b, &s) == nil && s.SchemaVersion == schema.Version &&
-			(s.GeneratedAt == "seed" || want[s.GeneratedAt])
+			(s.GeneratedAt == seed || want[s.GeneratedAt])
 	}
 	stop := make(chan struct{})
 	readerDone := make(chan struct{})
@@ -171,7 +298,7 @@ func TestWriteStatusConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: strconv.Itoa(i)}
+			s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: payload(i)}
 			if err := WriteStatus(s, testRoots); err != nil {
 				t.Errorf("WriteStatus: %v", err)
 			}
@@ -181,10 +308,11 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	close(stop)
 	<-readerDone
 
-	// Now, not when the test began: on a busy machine the writes can take
-	// longer than statusClockSlack, and ReadStatus refuses a file modified
-	// that far after the now it is given (#539).
-	got, ok := ReadStatus(StatusTTL, time.Now(), testRoots)
+	// Read at the payloads' noon, with the file stamped then: on a busy
+	// machine the writes can take longer than statusClockSlack, and ReadStatus
+	// refuses a file modified that far after the now it is given (#539).
+	stampStatus(t, dir, base)
+	got, ok := ReadStatus(StatusTTL, base, testRoots)
 	if !ok {
 		t.Fatal("ReadStatus miss after concurrent writes")
 	}
@@ -199,12 +327,16 @@ func TestWriteStatusConcurrent(t *testing.T) {
 
 func TestStatusRejectsOtherSchemaVersion(t *testing.T) {
 	dir := setCacheDir(t)
-	if err := os.WriteFile(filepath.Join(dir, "status.json"),
-		[]byte(`{"schema_version":"9.9","roots":{"claude-code":"`+snapRoot+`","codex":"/profiles/codex"},"generated_at":"x","tools":[]}`), 0o644); err != nil {
+	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local) // a document of now's day: only its schema is wrong
+	if err := WriteStatus(&schema.Status{SchemaVersion: "9.9", GeneratedAt: now.Format(time.RFC3339)}, testRoots); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ReadStatus(StatusTTL, time.Now(), testRoots); ok {
+	stampStatus(t, dir, now)
+	if _, ok := ReadStatus(StatusTTL, now, testRoots); ok {
 		t.Error("ReadStatus accepted a different schema_version")
+	}
+	if r := InspectStatus(StatusTTL, now, testRoots); r.State != StatusFileOldSchema {
+		t.Errorf("InspectStatus = %+v, want %s", r, StatusFileOldSchema)
 	}
 }
 

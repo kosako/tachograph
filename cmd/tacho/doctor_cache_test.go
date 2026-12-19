@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,14 +10,16 @@ import (
 
 	"github.com/kosako/tachograph/internal/cache"
 	"github.com/kosako/tachograph/internal/core"
+	"github.com/kosako/tachograph/internal/daily"
 	"github.com/kosako/tachograph/internal/schema"
 )
 
 // doctor reports status.json as the reader judges it, by the same checks
 // (#446): a file just modified but not valid, written for another schema
 // version, or assembled for other config dirs is present but not used, and
-// one modified in the future past the slack isn't used either (#415). Each
-// line says fresh exactly when ReadStatus serves the file.
+// one modified in the future past the slack isn't used either (#415), nor
+// one whose day began at another instant than today, or that records no day
+// (#552). Each line says fresh exactly when ReadStatus serves the file.
 func TestReportStatusCache(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	dir := t.TempDir()
@@ -29,8 +32,49 @@ func TestReportStatusCache(t *testing.T) {
 	if out := report(); !strings.Contains(out, "status.json:     missing — run `tacho` or `tacho status --json` once") {
 		t.Errorf("missing file:\n%s", out)
 	}
-	valid := func(t *testing.T) {
-		if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version}, roots); err != nil {
+	generated := func(at string) func(t *testing.T) {
+		return func(t *testing.T) {
+			if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: at}, roots); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	valid := generated(now.Format(time.RFC3339))
+	yesterday := now.AddDate(0, 0, -1)
+	today := daily.DayStart(now)
+	laterStart := func(t *testing.T) { // a document whose day began an hour after today's: another zone's day
+		valid(t)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["day_start"] = today.Add(time.Hour).Format(time.RFC3339)
+		if b, err = json.Marshal(doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	damagedDay := func(t *testing.T) { // a document whose recorded date is damaged
+		valid(t)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["day"] = "2026\n\x1b[31m"
+		if b, err = json.Marshal(doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,6 +106,10 @@ func TestReportStatusCache(t *testing.T) {
 		{"another schema", raw(`{"schema_version":"0.1"}`), 10 * time.Second, "present (modified 10s ago) but not used — written for schema \"0.1\", this tacho reads " + schema.Version},
 		{"other config dirs", otherRoots, 10 * time.Second, "present (modified 10s ago) but not used — assembled for other Claude Code / Codex config dirs"},
 		{"no config dirs recorded", raw(`{"schema_version":"` + schema.Version + `"}`), 10 * time.Second, "present (modified 10s ago) but not used — it records no config dirs"},
+		{"generated yesterday", generated(yesterday.Format(time.RFC3339)), 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + daily.DayKey(yesterday) + ", which began " + daily.DayStart(yesterday).Format(time.RFC3339) + ", not today, " + daily.DayKey(now) + ", which began " + today.Format(time.RFC3339)},
+		{"a day that began at another hour", laterStart, 10 * time.Second, "present (modified 10s ago) but not used — its daily totals are for " + daily.DayKey(now) + ", which began " + today.Add(time.Hour).Format(time.RFC3339) + ", not today"},
+		{"a damaged date", damagedDay, 10 * time.Second, "present (modified 10s ago) but not used — it records no day its daily totals are for"},
+		{"no generation time", generated(""), 10 * time.Second, "present (modified 10s ago) but not used — it records no day its daily totals are for"},
 	} {
 		c.write(t)
 		if err := os.Chtimes(path, now.Add(-c.age), now.Add(-c.age)); err != nil {

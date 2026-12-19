@@ -278,6 +278,77 @@ func TestRecentHistoryGraceWindow(t *testing.T) {
 	}
 }
 
+// Just after midnight, within the status cache's TTL, the history counts
+// yesterday's use once (#552). The use is all yesterday's: the status
+// assembled at 23:59:50 holds it as that day's total, and the status at
+// 00:00:05 must not serve that document as today's, or today's column would
+// repeat it and the window's total would count it twice.
+func TestRecentHistoryJustAfterMidnightCountsYesterdayOnce(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	today := time.Date(2026, 7, 4, 0, 0, 0, 0, time.Local)
+	root := claudeRootWithDays(t, map[time.Time]int64{today.AddDate(0, 0, -1): 200})
+	opts := Options{ClaudeRoot: root, CodexRoot: t.TempDir()}
+
+	opts.Now = today.Add(-10 * time.Second)
+	if s := Status(opts); s.Tools[0].Daily == nil || s.Tools[0].Daily.Tokens != 200 {
+		t.Fatalf("status at 23:59:50: claude daily = %+v, want 200", s.Tools[0].Daily)
+	}
+	stampStatusCache(t, opts.Now)
+
+	opts.Now = today.Add(5 * time.Second)
+	h := RecentHistory(opts, Status(opts), 3, "v1")
+	if y, d := claudeTokens(h, 1), claudeTokens(h, 2); y != 200 || d != 0 {
+		t.Errorf("claude yesterday / today = %d / %d, want 200 / 0", y, d)
+	}
+	var total int64
+	for i := range h.Days {
+		if n := claudeTokens(h, i); n > 0 {
+			total += n
+		}
+	}
+	if total != 200 {
+		t.Errorf("claude tokens over the window = %d, want 200 (yesterday's once)", total)
+	}
+}
+
+// A status assembled in a zone whose day began at another hour isn't served
+// as today's, though its date and offset read the same (#552). On 2026-03-08,
+// once New York has gone to summer time, Puerto Rico and New York are both at
+// -04:00, but Puerto Rico's day began at 04:00 UTC and New York's at 05:00 UTC.
+// The use at 04:30 UTC is Puerto Rico's today and New York's yesterday: read
+// in New York 10 s after Puerto Rico wrote the cache, the history counts it on
+// yesterday, once, and today is 0.
+func TestRecentHistoryInAZoneWhoseDayBeganAtAnotherHour(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	puertoRico, err := time.LoadLocation("America/Puerto_Rico")
+	if err != nil {
+		t.Skipf("no tz database entry for America/Puerto_Rico here: %v", err)
+	}
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("no tz database entry for America/New_York here: %v", err)
+	}
+	root := t.TempDir()
+	writeClaudeMessage(t, root, time.Date(2026, 3, 8, 4, 30, 0, 0, time.UTC), 200)
+	opts := Options{ClaudeRoot: root, CodexRoot: t.TempDir()}
+
+	setLocal(t, puertoRico)
+	opts.Now = time.Date(2026, 3, 8, 7, 0, 5, 0, time.UTC)
+	if s := Status(opts); s.Tools[0].Daily == nil || s.Tools[0].Daily.Tokens != 200 {
+		t.Fatalf("status in Puerto Rico: claude daily = %+v, want 200", s.Tools[0].Daily)
+	}
+	stampStatusCache(t, opts.Now)
+
+	setLocal(t, newYork)
+	opts.Now = opts.Now.Add(10 * time.Second)
+	h := RecentHistory(opts, Status(opts), 3, "v1")
+	if y, d := claudeTokens(h, 1), claudeTokens(h, 2); y != 200 || d != 0 {
+		t.Errorf("claude yesterday / today in New York = %d / %d, want 200 / 0", y, d)
+	}
+}
+
 // Across a skipped midnight (America/Santiago, 2026-09-06) both History and
 // RecentHistory list each date once, today's row is today's, and the evening
 // before the skip keeps its last hour (#346).
