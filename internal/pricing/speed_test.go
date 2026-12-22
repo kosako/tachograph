@@ -22,6 +22,7 @@ func TestForSpeed(t *testing.T) {
 		// The published fast-mode prices, cache multipliers on top.
 		{"claude-fable-5-2", SpeedFast, Rate{In: 16, Out: 80, CacheRead: 0.4, CacheWrite: 20}},
 		{"claude-mythos-5-2", SpeedFast, Rate{In: 16, Out: 80, CacheRead: 0.4, CacheWrite: 20}},
+		{"claude-opus-5-6", SpeedFast, Rate{In: 8, Out: 40, CacheRead: 0.4, CacheWrite: 10}},
 		{"claude-opus-5-5", SpeedFast, Rate{In: 8, Out: 40, CacheRead: 0.4, CacheWrite: 10}},
 		{"claude-opus-5", SpeedFast, Rate{In: 10, Out: 50, CacheRead: 1, CacheWrite: 12.5}},
 		{"claude-opus-4-8", SpeedFast, Rate{In: 10, Out: 50, CacheRead: 1, CacheWrite: 12.5}},
@@ -30,6 +31,8 @@ func TestForSpeed(t *testing.T) {
 		{"claude-opus-5-5-20260923", SpeedFast, double(tab["claude-opus-5-5"])},
 		{"claude-opus-5-5[1m]", SpeedFast, double(tab["claude-opus-5-5"])},
 		{"claude-opus-5-5-20260923[1m]", SpeedFast, double(tab["claude-opus-5-5"])},
+		{"claude-opus-5-6[1m]", SpeedFast, double(tab["claude-opus-5-6"])},
+		{"anthropic.claude-opus-5-6-20261221", SpeedFast, double(tab["claude-opus-5-6"])},
 		{"claude-opus-5[1m]", SpeedFast, double(tab["claude-opus"])},
 		{"claude-opus-5-20260501", SpeedFast, double(tab["claude-opus"])},
 		{"claude-opus-4-8-20260527", SpeedFast, double(tab["claude-opus"])},
@@ -40,6 +43,7 @@ func TestForSpeed(t *testing.T) {
 		{"claude-opus-5-5", "standard", tab["claude-opus-5-5"]},
 		{"claude-opus-5-5", "", tab["claude-opus-5-5"]},
 		{"claude-opus-5-5[1m]", "standard", tab["claude-opus-5-5"]},
+		{"claude-opus-5-6", "standard", tab["claude-opus-5-6"]},
 		{"claude-opus-4-8", "standard", tab["claude-opus"]},
 		// No known premium: the standard rate, not a guessed one.
 		{"claude-opus-4-7", SpeedFast, tab["claude-opus"]},
@@ -47,6 +51,7 @@ func TestForSpeed(t *testing.T) {
 		{"claude-opus-5-5-preview", SpeedFast, tab["claude-opus-5-5"]},
 		{"claude-opus-5-5-2026", SpeedFast, tab["claude-opus-5-5"]}, // not an 8-digit date
 		{"claude-sonnet-5-5", SpeedFast, tab["claude-sonnet-5-5"]},
+		{"claude-sonnet-5-6", SpeedFast, tab["claude-sonnet-5-6"]}, // Sonnet has no fast mode (#573)
 		// The earlier Fable / Mythos have no fast mode (#484).
 		{"claude-fable-5-1", SpeedFast, tab["claude-fable-5-1"]},
 		{"claude-mythos-5-1", SpeedFast, tab["claude-mythos-5-1"]},

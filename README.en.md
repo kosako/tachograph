@@ -511,8 +511,9 @@ id goes on with another digit (`claude-fable-5-2` doesn't match
 `claude-fable-5-20260801`, which prices as `claude-fable`), and the **longest
 matching key wins**: to override a tier
 that has its own built-in entry (`claude-fable-5-2`, `claude-mythos-5-2`,
-`claude-fable-5-1`, `claude-mythos-5-1`, `claude-opus-5-5`,
-`claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, …), use that exact
+`claude-fable-5-1`, `claude-mythos-5-1`, `claude-opus-5-6`, `claude-opus-5-5`,
+`claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`,
+…), use that exact
 key — an override on `claude-fable` does not reach `claude-fable-5-1` or
 `claude-fable-5-2`, and one on `gpt-5` does not reach `gpt-5-mini`,
 `gpt-5-nano`, `gpt-5-pro`, `gpt-5.2`, or the other OpenAI tiers with their
@@ -527,8 +528,8 @@ transcript records 1-hour cache writes, they are priced at 2x the input rate
 premiums are not modeled: Claude Haiku 5.5, for example, bills every category
 at 5x for prompts over 100K tokens, but tacho counts them at the standard rate,
 so those come out low. A response served in Claude's fast mode (Fable 5.2 /
-Mythos 5.2 / Opus 5.5 / Opus 5 / Opus 4.8; the transcript's usage reports
-`speed` as `fast`) is priced
+Mythos 5.2 / Opus 5.6 / Opus 5.5 / Opus 5 / Opus 4.8; the transcript's usage
+reports `speed` as `fast`) is priced
 at twice that model's rate — its `pricing.json` override, if any — in all four
 categories, matching the published fast-mode prices. A response that ran at
 standard speed is priced at the standard rate even with `/fast` on, and a

@@ -24,9 +24,9 @@ type Rate struct {
 // defaults are approximate first-party API prices (USD per million tokens),
 // matched by model-id prefix. Cache rates follow each provider's convention:
 // Anthropic cache read = 0.1x input (0.025x on Fable 5.1 / 5.2 and Mythos
-// 5.1 / 5.2, 0.05x on Opus 5.5 / Sonnet 5.5, the documented exceptions),
-// write (5-min ephemeral) = 1.25x input; OpenAI uses its published
-// cached-input price for reads. For
+// 5.1 / 5.2, 0.05x on Opus 5.5 / 5.6 and Sonnet 5.5 / 5.6, the documented
+// exceptions), write (5-min ephemeral) = 1.25x input; OpenAI uses its
+// published cached-input price for reads. For
 // cache writes, gpt-5.5 and earlier are modeled at the input rate (OpenAI
 // didn't bill writes separately), while gpt-5.6 and later publish a 1.25x-input
 // write price. Long-prompt premiums (the GPT-5.4/5.5/5.6 and GPT-6 >272K rates,
@@ -43,6 +43,9 @@ var defaults = map[string]Rate{
 	// 0.05x input ($0.20); without this key it would resolve to claude-opus
 	// and be over-billed (#252).
 	"claude-opus-5-5": {In: 4, Out: 20, CacheRead: 0.2, CacheWrite: 5},
+	// Opus 5.6 keeps Opus 5.5's $4/$20 and 0.05x cache hits; without this key
+	// it would resolve to claude-opus and be over-billed like 5.5 was (#573).
+	"claude-opus-5-6": {In: 4, Out: 20, CacheRead: 0.2, CacheWrite: 5},
 	"claude-sonnet":   {In: 3, Out: 15, CacheRead: 0.3, CacheWrite: 3.75}, // Sonnet 4.6 and earlier
 	// Sonnet 5's launch price. Announced as introductory through 2026-08-31,
 	// but Anthropic made it permanent — the scheduled increase to $3/$15 on
@@ -53,6 +56,9 @@ var defaults = map[string]Rate{
 	// 0.05x input ($0.10), like Opus 5.5; without this key it would resolve to
 	// claude-sonnet-5 and bill cache reads at 2x (#359).
 	"claude-sonnet-5-5": {In: 2, Out: 10, CacheRead: 0.1, CacheWrite: 2.5},
+	// Sonnet 5.6 keeps Sonnet 5.5's prices; without this key it would resolve
+	// to claude-sonnet-5 and bill cache reads at 2x (#573).
+	"claude-sonnet-5-6": {In: 2, Out: 10, CacheRead: 0.1, CacheWrite: 2.5},
 	"claude-haiku":      {In: 1, Out: 5, CacheRead: 0.1, CacheWrite: 1.25}, // Haiku 4.5
 	// Haiku 5.5 (2026-10-07) at its rate for prompts up to 100K tokens. Prompts
 	// over that bill every category at 5x ($0.50/$2.50), which this flat table
@@ -317,13 +323,16 @@ const SpeedFast = "fast"
 // fastModeMultipliers are Anthropic's fast-mode premiums, by bare model id
 // (see fastModelID): a fast response bills every category at the standard
 // rate times this
-// (Fable 5.2 and Mythos 5.2 $16/$80 against $8/$40, Opus 5.5 $8/$40 against
-// $4/$20, Opus 5 and Opus 4.8 $10/$50 against $5/$25), prompt-caching
-// multipliers applying on top so cache reads and writes scale too. Fast mode
-// exists only for these models (#407, #484).
+// (Fable 5.2 and Mythos 5.2 $16/$80 against $8/$40, Opus 5.6 and Opus 5.5
+// $8/$40 against $4/$20, Opus 5 and Opus 4.8 $10/$50 against $5/$25),
+// prompt-caching multipliers applying on top so cache reads and writes scale
+// too. Fast mode exists only for these models (#407, #484, #573). The pricing
+// page no longer lists Opus 4.8 in its fast-mode table; its entry stays so
+// the days it ran fast keep the price they were billed at.
 var fastModeMultipliers = map[string]float64{
 	"claude-fable-5-2":  2,
 	"claude-mythos-5-2": 2,
+	"claude-opus-5-6":   2,
 	"claude-opus-5-5":   2,
 	"claude-opus-5":     2,
 	"claude-opus-4-8":   2,
