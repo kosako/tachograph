@@ -82,6 +82,11 @@ func TestDefaultPricesCurrent(t *testing.T) {
 		{"anthropic.claude-opus-5-5", Rate{4, 20, 0.2, 5}}, // Bedrock form of the same
 		{"claude-opus-5-5-20260923", Rate{4, 20, 0.2, 5}},  // dated id → 5.5 key
 		{"claude-opus-5-5[1m]", Rate{4, 20, 0.2, 5}},       // 1M-context suffix → 5.5 key
+		// 5.6 keeps 5.5's prices, so it needs its own key too (#573).
+		{"claude-opus-5-6", Rate{4, 20, 0.2, 5}},
+		{"anthropic.claude-opus-5-6", Rate{4, 20, 0.2, 5}}, // Bedrock form of the same
+		{"claude-opus-5-6-20261221", Rate{4, 20, 0.2, 5}},  // dated id → 5.6 key
+		{"claude-opus-5-6[1m]", Rate{4, 20, 0.2, 5}},       // 1M-context suffix → 5.6 key
 		// Neighbouring Opus 5 ids must not be captured by the 5.5 key.
 		{"claude-opus-5[1m]", Rate{5, 25, 0.5, 6.25}},
 		{"claude-opus-5-20260501", Rate{5, 25, 0.5, 6.25}},
@@ -93,6 +98,12 @@ func TestDefaultPricesCurrent(t *testing.T) {
 		{"claude-sonnet-5-5", Rate{2, 10, 0.1, 2.5}},
 		{"anthropic.claude-sonnet-5-5", Rate{2, 10, 0.1, 2.5}}, // Bedrock form of the same
 		{"claude-sonnet-5-5[1m]", Rate{2, 10, 0.1, 2.5}},       // 1M-context suffix → 5.5 key
+		// Sonnet 5.6 keeps Sonnet 5.5's prices and needs its own key (#573).
+		{"claude-sonnet-5-6", Rate{2, 10, 0.1, 2.5}},
+		{"anthropic.claude-sonnet-5-6", Rate{2, 10, 0.1, 2.5}}, // Bedrock form of the same
+		{"claude-sonnet-5-6-20261221", Rate{2, 10, 0.1, 2.5}},  // dated id → 5.6 key
+		{"claude-sonnet-5-6[1m]", Rate{2, 10, 0.1, 2.5}},       // 1M-context suffix → 5.6 key
+		{"claude-sonnet-5-20261221", Rate{2, 10, 0.2, 2.5}},    // a dated Sonnet 5 id is not captured by the 5.6 key
 		{"claude-haiku-4-5", Rate{1, 5, 0.1, 1.25}},
 		{"claude-haiku-4-5-20251001", Rate{1, 5, 0.1, 1.25}}, // dated 4.5 id stays on claude-haiku
 		// Haiku 5.5 (2026-10-07) at its rate for prompts up to 100K tokens;
