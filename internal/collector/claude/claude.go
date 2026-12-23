@@ -182,11 +182,9 @@ func fromStatusline(opts Options) schema.Tool {
 	// the transcripts. Here the transcript only dates the rate limits.
 	var lastResponse time.Time // the session's latest API response on record
 	if in.TranscriptPath != "" {
-		if b, err := os.ReadFile(in.TranscriptPath); err == nil {
-			if last, ok := lastUsageLine(b); ok {
-				if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
-					lastResponse = ts
-				}
+		if last, ok, err := lastUsageLineOf(in.TranscriptPath); err == nil && ok {
+			if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
+				lastResponse = ts
 			}
 		}
 	}
@@ -303,12 +301,11 @@ func fromTranscripts(opts Options) schema.Tool {
 				continue
 			}
 		}
-		b, err := os.ReadFile(p)
+		l, ok, err := lastUsageLineOf(p)
 		if err != nil {
 			readErr = err
 			continue
 		}
-		l, ok := lastUsageLine(b)
 		if !ok {
 			continue
 		}

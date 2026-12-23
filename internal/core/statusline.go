@@ -11,20 +11,32 @@ import (
 	"github.com/kosako/tachograph/internal/schema"
 )
 
+// StatuslineNeeds says which of the values that are costly to compute the
+// statusline's template shows. Statusline leaves the others null.
+type StatuslineNeeds struct {
+	// SessionTree is the figures counted from the session's transcripts:
+	// session.tokens, fallback.session_tokens and session_today
+	// (AddSessionTree). Every transcript of the session is read for them, and
+	// neither the default template nor most presets show one (#581).
+	SessionTree bool
+}
+
 // Statusline returns the document a statusline render shows: the Claude row
 // built from the session JSON Claude Code pipes in (input), the rest as
 // Status serves it. The payload is snapshotted so the other renderers can
 // reuse its rate limits (the piggyback design from issue #4). The live
 // payload only knows the current session, so the Claude row keeps today's
-// all-session aggregate that Status attached. The statusline is the only
+// all-session aggregate that Status attached. needs leaves out what the
+// template doesn't show; the snapshot then lacks it too, and Status counts it
+// again for the renderers that show it. The statusline is the only
 // caller; the assembly lives here, next to Status's, so a derived value added
 // to one route reaches the other (#295, #446).
-func Statusline(opts Options, input []byte) schema.Status {
-	return statusline(opts, input, cache.LockSnapshot)
+func Statusline(opts Options, input []byte, needs StatuslineNeeds) schema.Status {
+	return statusline(opts, input, needs, cache.LockSnapshot)
 }
 
 // statusline is Statusline with the snapshot's lock passed in, for tests.
-func statusline(opts Options, input []byte, lock func(tool string) (func(), error)) schema.Status {
+func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(tool string) (func(), error)) schema.Status {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
@@ -32,7 +44,9 @@ func statusline(opts Options, input []byte, lock func(tool string) (func(), erro
 	// The live payload carries no cumulative tokens; count them over the
 	// session's main and subagent / workflow transcripts, and total today's
 	// portion so {claude.*.session.today} works (#262, #375).
-	AddSessionTree(&claudeT, opts.Now, pricing.Load())
+	if needs.SessionTree {
+		AddSessionTree(&claudeT, opts.Now, pricing.Load())
+	}
 	if shouldWriteStatuslineSnapshot(input, claudeT) {
 		// The snapshot belongs to the config root this payload was observed
 		// from (#321); the payload names none, so resolve it as Status does.

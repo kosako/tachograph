@@ -142,7 +142,7 @@ func TestStatuslineSavesUnderGivenLock(t *testing.T) {
 	input := []byte(`{"session_id":"s1","model":{"id":"claude-opus-5-5"}}`)
 
 	var locked []string
-	statusline(Options{Now: now}, input, func(tool string) (func(), error) {
+	statusline(Options{Now: now}, input, StatuslineNeeds{}, func(tool string) (func(), error) {
 		locked = append(locked, tool)
 		return func() {}, nil
 	})

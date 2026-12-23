@@ -1,7 +1,11 @@
 package claude
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -125,5 +129,70 @@ func eachCallCases() []eachCallCase {
 		{name: "not a list", iterations: `{"type":"message"}`},
 		{name: "another type in an unknown shape", iterations: `[{"type":"next","input_tokens":{"text":7}}]`},
 		{name: "an advisor call beside an unknown shape", iterations: `[7,{"type":"next","input_tokens":"many"},` + advisor + `]`, want: []string{counted}},
+	}
+}
+
+// lastUsageLineOf finds in a file, read from its end, the line lastUsageLine
+// finds in the whole of it — wherever the parts it reads cut the transcript
+// (#581).
+func TestLastUsageLineOf(t *testing.T) {
+	type file struct{ name, in, want string }
+	var files []file
+	for _, c := range lastUsageLineCases() {
+		files = append(files, file{c.name, c.in, c.want})
+	}
+
+	response := func(ts string) string {
+		return `{"timestamp":"` + ts + `","message":{"id":"msg_` + ts + `","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n"
+	}
+	// turn is a line without usage of n bytes, its newline included.
+	turn := func(n int) string {
+		const head, tail = `{"type":"user","content":"`, `"}` + "\n"
+		return head + strings.Repeat("x", n-len(head)-len(tail)) + tail
+	}
+	const part = transcriptTailBytes
+	line := response("t2")
+	// The first part read starts at each of these places in t2's line.
+	for _, cut := range []int{-1, 0, 1, len(line) / 2, len(line) - 1, len(line), len(line) + 1} {
+		files = append(files, file{
+			fmt.Sprintf("the first part starts %d bytes into the line", cut),
+			response("t1") + turn(100) + line + turn(part-len(line)+cut), "t2",
+		})
+	}
+	files = append(files,
+		file{"a later line in the first part", response("t1") + turn(part) + response("t2") + turn(100), "t2"},
+		file{"the line itself longer than the first part", response("t1") +
+			`{"timestamp":"t2","message":{"content":"` + strings.Repeat("x", 2*part) + `","usage":{"input_tokens":1}}}` + "\n", "t2"},
+		file{"a turn longer than the first part after it", response("t1") + turn(2*part), "t1"},
+		file{"many turns after it", response("t1") + strings.Repeat(turn(part/2), 12), "t1"},
+		file{"no usage in several parts", strings.Repeat(turn(part/2), 12), ""},
+	)
+	for _, c := range files {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "s.jsonl")
+			if err := os.WriteFile(path, []byte(c.in), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, ok, err := lastUsageLineOf(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != (c.want != "") || got.Timestamp != c.want {
+				t.Errorf("lastUsageLineOf = %q, %v, want %q", got.Timestamp, ok, c.want)
+			}
+			whole, wholeOK := lastUsageLine([]byte(c.in))
+			if ok != wholeOK || got.Timestamp != whole.Timestamp {
+				t.Errorf("lastUsageLineOf = %q, %v, but lastUsageLine over the whole file = %q, %v", got.Timestamp, ok, whole.Timestamp, wholeOK)
+			}
+		})
+	}
+
+	if _, _, err := lastUsageLineOf(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("lastUsageLineOf(missing) error = %v, want not exist", err)
+	}
+	// A directory's size reads as 0 on some systems (Windows): still a
+	// failure to read, not a transcript without usage.
+	if _, ok, err := lastUsageLineOf(t.TempDir()); err == nil {
+		t.Errorf("lastUsageLineOf(directory) = %v, nil, want an error", ok)
 	}
 }

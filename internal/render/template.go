@@ -252,6 +252,32 @@ func resolveCost(t *schema.Tool, scope []string) string {
 	return Missing
 }
 
+// ShowsSessionTree reports whether tmpl shows a value counted from the Claude
+// session's transcripts: {claude.tokens}, {claude.tokens.session.today} or
+// {claude.cost.session.today}. {claude.cost} is Claude Code's own figure, and
+// Codex's session values come with its row.
+func ShowsSessionTree(tmpl string) bool {
+	return showsUsage(tmpl, func(tool, field, scope string) bool {
+		return tool == "claude" && (scope == "session.today" || scope == "session" && field == "tokens")
+	})
+}
+
+// showsUsage reports whether match holds for one of tmpl's tokens / cost
+// placeholders, given its tool name, its field, and its scope as resolveTokens
+// and resolveCost read it ("" when they don't know it).
+func showsUsage(tmpl string, match func(tool, field, scope string) bool) bool {
+	for _, sub := range placeholderRe.FindAllStringSubmatch(tmpl, -1) {
+		parts := strings.Split(sub[1], ".")
+		if len(parts) < 2 || parts[1] != "tokens" && parts[1] != "cost" {
+			continue
+		}
+		if match(parts[0], parts[1], scopeName(parts[2:])) {
+			return true
+		}
+	}
+	return false
+}
+
 // formatCredits renders a credit balance compactly, trimming trailing
 // zeros: 23.50 → "23.5", 1234.00 → "1234".
 func formatCredits(v float64) string {
