@@ -106,6 +106,15 @@ func TestListAllRolloutsArchiveAlone(t *testing.T) {
 	if files, err := ListAllRollouts(root, true); len(files) != 1 || err != nil {
 		t.Errorf("only the archive: %v, %v, want 1 rollout", files, err)
 	}
+	// With nothing but something else in the archive's place, Codex isn't taken
+	// for absent.
+	other := t.TempDir()
+	if err := os.WriteFile(ArchivedDir(other), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Collect(Options{Root: other}); got.Error == nil || got.Error.Code != "read_error" {
+		t.Errorf("a file in the archive's place: %+v, want read_error", got)
+	}
 	denyArchive(t)
 	if _, err := ListAllRollouts(root, true); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("an archive that can't be listed: err = %v, want the permission error", err)

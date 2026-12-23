@@ -515,9 +515,6 @@ func TestCodexDaysErrorWhenDayCannotBeListedAgain(t *testing.T) {
 // The archive directory is listed like the day directories: missing it is no
 // archived rollouts, and being unable to list it makes the totals unknown.
 func TestCodexTotalsErrorWhenArchiveUnlistable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a plain file where the directory goes reads as missing on Windows, so it can't stand in for an unreadable directory there")
-	}
 	root := t.TempDir()
 	now, today := daysClock()
 	r := storedRollout{0, 0, "019e5933-2289-7e72-88fd-cccccccccccc", codexSessionAt([2]any{today.Add(time.Hour).Format(time.RFC3339), 100})}
@@ -525,8 +522,18 @@ func TestCodexTotalsErrorWhenArchiveUnlistable(t *testing.T) {
 	if got := mustCodexTotals(t, root, now, noPrices).Tokens; got != 100 {
 		t.Errorf("without an archive: %d, want 100", got)
 	}
-	writeFile(t, filepath.Join(root, "archived_sessions"), "not a directory", now)
+	archive := filepath.Join(root, "archived_sessions")
+	writeFile(t, archive, "not a directory", now)
 	if got, err := CodexTotals(root, now, noPrices); err == nil {
 		t.Errorf("with a file in its place: %+v, want an error", got)
+	}
+	if err := os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "gone"), archive); err != nil {
+		t.Skip("no symlinks:", err)
+	}
+	if got, err := CodexTotals(root, now, noPrices); err == nil {
+		t.Errorf("with a dangling link in its place: %+v, want an error", got)
 	}
 }

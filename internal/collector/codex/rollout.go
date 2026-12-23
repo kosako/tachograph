@@ -235,10 +235,9 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 		files = append(files, f)
 	}
 	sessions := SessionsDir(root)
-	archived := ArchivedDir(root)
 	listArchived := func() []fs.DirEntry {
-		entries, err := readDir(archived)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		entries, err := ListArchive(root)
+		if err != nil {
 			failed.add(err)
 		}
 		return entries
@@ -253,10 +252,26 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 	})
 	for _, e := range append(listArchived(), before...) {
 		if day := archivedFrom(sessions, e.Name()); day != "" {
-			add(archived, e, day)
+			add(ArchivedDir(root), e, day)
 		}
 	}
 	return files, failed.err
+}
+
+// ListArchive lists the archive directory (ArchivedDir). Its not being there is
+// no archived rollouts, not a failure; its being there without being a
+// directory that can be listed is one, also where os.ReadDir takes that for its
+// absence: a dangling link does, and on Windows a file.
+func ListArchive(root string) ([]fs.DirEntry, error) {
+	dir := ArchivedDir(root)
+	entries, err := readDir(dir)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return entries, err
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return nil, &fs.PathError{Op: "list", Path: dir, Err: errors.New("there, but not a directory")}
 }
 
 // firstError keeps the first failure of a listing: the first one other than a
