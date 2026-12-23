@@ -45,11 +45,14 @@ The easiest way is **npm** (no Go required; it downloads the prebuilt binary
 for your platform and puts `tacho` on your PATH automatically):
 
 ```sh
-npm install -g tachograph
+npm install -g --allow-scripts=tachograph tachograph
 ```
 
 It fetches the matching binary (macOS / Linux / Windows on x64 or arm64) from
-the GitHub release in its postinstall step.
+the GitHub release in its postinstall step. `--allow-scripts=tachograph` allows
+that step to run: since npm 12, a postinstall that isn't allowed is skipped, so
+without the option npm reports success but installs no binary, and `tacho`
+doesn't run.
 If no prebuilt binary fits your platform, or you prefer Go, use `go install`:
 
 ```sh
@@ -97,7 +100,7 @@ re-run `tacho setup claude --write`, and `tacho setup swiftbar --write` too if
 you installed the SwiftBar plugin with it):
 
 ```sh
-npm install -g tachograph@latest
+npm install -g --allow-scripts=tachograph tachograph@latest
 tacho version    # check the current version (also shown at the top of tacho doctor)
 ```
 

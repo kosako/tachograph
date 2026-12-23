@@ -33,10 +33,10 @@
 一番簡単なのは **npm** です(Go不要。各OS向けの事前ビルドバイナリを取得し、`tacho` は自動でPATHに通ります):
 
 ```sh
-npm install -g tachograph
+npm install -g --allow-scripts=tachograph tachograph
 ```
 
-postinstall でGitHubリリースから該当プラットフォームのバイナリ(macOS / Linux / Windows の x64・arm64)を取得します。対応バイナリが無い環境や、Goユーザは `go install` でもどうぞ:
+postinstall でGitHubリリースから該当プラットフォームのバイナリ(macOS / Linux / Windows の x64・arm64)を取得します。`--allow-scripts=tachograph` は、この postinstall の実行を許可する指定です。npm 12 からは許可の無い postinstall が実行されないので、付けずに入れると、npm は成功で終わるのにバイナリが入らず、`tacho` は動きません。対応バイナリが無い環境や、Goユーザは `go install` でもどうぞ:
 
 ```sh
 go install github.com/kosako/tachograph/cmd/tacho@latest
@@ -70,7 +70,7 @@ PATHを通したくない場合は、`tacho` を絶対パス(例 `~/go/bin/tacho
 npm で入れた場合は、再インストールで最新版に入れ替わります(同じ場所を上書きするので、statusLineやSwiftBarの設定はそのままでOK。ただし Node の版を切り替えた後は入る場所が変わるので、`tacho setup claude --write` をやり直してください。SwiftBar のプラグインを `tacho setup swiftbar --write` で置いている場合は、それもやり直します):
 
 ```sh
-npm install -g tachograph@latest
+npm install -g --allow-scripts=tachograph tachograph@latest
 tacho version    # 現在の版を確認(tacho doctor でも先頭に表示)
 ```
 

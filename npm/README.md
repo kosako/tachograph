@@ -5,7 +5,7 @@ model, rate-limit headroom (what's left of the 5-hour / weekly windows), and
 context window, at a glance.
 
 ```sh
-npm install -g tachograph
+npm install -g --allow-scripts=tachograph tachograph
 tacho                 # one-shot compact status
 tacho setup claude    # print the Claude Code statusLine config (--write installs it)
 ```
@@ -14,8 +14,9 @@ tacho setup claude    # print the Claude Code statusLine config (--write install
 matching [GitHub release](https://github.com/kosako/tachograph/releases)
 (macOS / Linux / Windows, x64 or arm64) and verifies it against the release's
 `checksums.txt`. The download runs in the package's postinstall script
-(Node.js 22+), so installing with `--ignore-scripts` leaves no binary. If no
-prebuilt binary fits your platform, install from source instead:
+(Node.js 22+), so installing with `--ignore-scripts`, or with npm 12 or later
+without `--allow-scripts=tachograph`, leaves no binary. If no prebuilt binary
+fits your platform, install from source instead:
 
 ```sh
 go install github.com/kosako/tachograph/cmd/tacho@latest
