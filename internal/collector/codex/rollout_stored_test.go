@@ -38,23 +38,26 @@ func TestListAllRollouts(t *testing.T) {
 	}
 	from := func(day string, f RolloutFile) RolloutFile { f.Day = day; return f }
 
-	plain := add(d23, "rollout-2026-05-23T10-00-00-a.jsonl", 1)
-	compressed := add(d23, "rollout-2026-05-23T10-00-00-b.jsonl.zst", 2)
-	both := add(d24, "rollout-2026-05-24T10-00-00-c.jsonl", 3)
-	add(d24, "rollout-2026-05-24T10-00-00-c.jsonl.zst", 4)
-	put := from(d23, add(archived, "rollout-2026-05-23T10-00-00-d.jsonl", 5))
-	putCompressed := from(d24, add(archived, "rollout-2026-05-24T10-00-00-e.jsonl.zst", 6))
+	plain := add(d23, "rollout-2026-05-23T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", 1)
+	compressed := add(d23, "rollout-2026-05-23T10-00-00-019e5933-2289-7e72-88fd-bbbbbbbbbbbb.jsonl.zst", 2)
+	both := add(d24, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-cccccccccccc.jsonl", 3)
+	add(d24, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-cccccccccccc.jsonl.zst", 4)
+	put := from(d23, add(archived, "rollout-2026-05-23T10-00-00-019e5933-2289-7e72-88fd-dddddddddddd.jsonl", 5))
+	putCompressed := from(d24, add(archived, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-eeeeeeeeeeee.jsonl.zst", 6))
 	// One in both directories: the one of the day directory, or the plain one.
-	stays := add(d24, "rollout-2026-05-24T10-00-00-f.jsonl", 8)
-	add(archived, "rollout-2026-05-24T10-00-00-f.jsonl", 9)
-	add(d24, "rollout-2026-05-24T10-00-00-g.jsonl.zst", 10)
-	plainOne := from(d24, add(archived, "rollout-2026-05-24T10-00-00-g.jsonl", 11))
+	stays := add(d24, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-ffffffffffff.jsonl", 8)
+	add(archived, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-ffffffffffff.jsonl", 9)
+	add(d24, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-999999999999.jsonl.zst", 10)
+	plainOne := from(d24, add(archived, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-999999999999.jsonl", 11))
+	twoIDs := from(d23, add(archived, "rollout-2026-05-23T10-00-00-"+storedID+"_"+storedID+".jsonl", 12))
 	// What Codex leaves while it works on one, and what isn't a rollout.
 	add(d24, "rollout-compress-locked-1.tmp", 12)
 	add(d24, ".rollout-materialize-1", 12)
 	add(d24, "notes.zst", 12)
 	add(archived, "notes.txt", 12)
-	add(archived, "other.jsonl", 12)
+	for _, name := range notRollouts {
+		add(archived, name, 12)
+	}
 
 	for _, statCompressed := range []bool{true, false} {
 		files, err := ListAllRollouts(root, statCompressed)
@@ -65,7 +68,7 @@ func TestListAllRollouts(t *testing.T) {
 		for _, f := range files {
 			got[f.Path] = f
 		}
-		want := []RolloutFile{plain, compressed, both, put, putCompressed, stays, plainOne}
+		want := []RolloutFile{plain, compressed, both, put, putCompressed, stays, plainOne, twoIDs}
 		if len(files) != len(want) {
 			t.Errorf("statCompressed %v: %d rollouts, want %d: %v", statCompressed, len(files), len(want), files)
 		}
@@ -96,7 +99,7 @@ func TestListAllRolloutsArchiveAlone(t *testing.T) {
 		t.Errorf("nothing there: %v, %v, want no rollouts", files, err)
 	}
 	mkdirs(t, ArchivedDir(root))
-	writeRollout(t, ArchivedDir(root), "rollout-2026-05-23T10-00-00-a.jsonl", "{}", time.Now())
+	writeRollout(t, ArchivedDir(root), "rollout-2026-05-23T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "{}", time.Now())
 	if files, err := ListAllRollouts(root, true); len(files) != 1 || err != nil {
 		t.Errorf("only the archive: %v, %v, want 1 rollout", files, err)
 	}
@@ -222,13 +225,30 @@ func TestRolloutFileFoundWhereItMoved(t *testing.T) {
 	}
 }
 
+// notRollouts are names Codex doesn't take for a rollout's, and so doesn't
+// archive: it wants a start time and the thread's id, with or without the
+// rollout's own after it.
+var notRollouts = []string{
+	"other.jsonl",
+	"rollout-2026-05-23Tbackup.jsonl",
+	"rollout-2026-05-23T10-00-00.jsonl",
+	"rollout-2026-05-23T10-00-00-.jsonl",
+	"rollout-2026-05-23T10-00-00-a.jsonl",
+	"rollout-2026-05-23T10-00-00_" + storedID + ".jsonl",
+	"rollout-2026-05-23T10-00-00-copy-" + storedID + ".jsonl",
+	"rollout-2026-05-23T10-00-00-" + storedID + "_a.jsonl",
+	"rollout-2026-05-23T25-00-00-" + storedID + ".jsonl",
+	"rollout-2026-13-23T10-00-00-" + storedID + ".jsonl",
+	"2026-05-23T10-00-00-" + storedID + ".jsonl",
+	"copy-rollout-2026-05-23T10-00-00-" + storedID + ".jsonl",
+}
+
 // A file whose name doesn't tell its day directory isn't one Codex archives:
 // one of that name in the archive is another file.
 func TestRolloutFileNotArchived(t *testing.T) {
-	for _, name := range []string{
-		"other.jsonl",
+	for _, name := range append([]string{
 		"rollout-2026-05-22T10-00-00-" + storedID + ".jsonl", // of another day
-	} {
+	}, notRollouts...) {
 		root := t.TempDir()
 		day := filepath.Join(SessionsDir(root), "2026", "05", "23")
 		mkdirs(t, day, ArchivedDir(root))
@@ -240,6 +260,30 @@ func TestRolloutFileNotArchived(t *testing.T) {
 		if info, err := f.Stat(); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s: %v, %v, want not found", name, info, err)
 		}
+	}
+}
+
+// The last plain rollout archived between being listed and read leaves Codex
+// as it is with every rollout archived: there, with no session to show. A
+// rollout that was never readable is a failure all the same.
+func TestCollectWhenTheLastRolloutIsArchivedMeanwhile(t *testing.T) {
+	root := t.TempDir()
+	day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+	mkdirs(t, day, ArchivedDir(root))
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	writeRollout(t, day, name, "{}", time.Now())
+	t.Cleanup(func() { readDir = os.ReadDir })
+	readDir = func(dir string) ([]os.DirEntry, error) {
+		entries, err := os.ReadDir(dir)
+		if dir == day && len(entries) > 0 {
+			if err := os.Rename(filepath.Join(day, name), filepath.Join(ArchivedDir(root), name)); err != nil {
+				t.Error(err)
+			}
+		}
+		return entries, err
+	}
+	if got := Collect(Options{Root: root}); !got.Available || got.Error != nil || got.Session != nil {
+		t.Errorf("available %v, error %v, session %v, want available without either", got.Available, got.Error, got.Session)
 	}
 }
 
@@ -255,7 +299,7 @@ func TestListAllRolloutsAsksNoCompressedMtime(t *testing.T) {
 		if i%2 == 0 {
 			dir = ArchivedDir(root)
 		}
-		writeRollout(t, dir, fmt.Sprintf("rollout-2026-05-23T10-00-00-%d.jsonl.zst", i), "", time.Now())
+		writeRollout(t, dir, fmt.Sprintf("rollout-2026-05-23T10-00-00-019e5933-2289-7e72-88fd-%012d.jsonl.zst", i), "", time.Now())
 	}
 	writeRollout(t, day, "rollout-2026-05-23T10-00-00-plain.jsonl", "{}", time.Now())
 	asked := 0

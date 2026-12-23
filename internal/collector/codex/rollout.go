@@ -14,7 +14,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -87,14 +86,22 @@ func (f RolloutFile) places() []string {
 }
 
 // archivedFrom is the day directory under sessions that held the archived
-// rollout name, which its name tells. It is "" for another name: Codex
+// rollout name, which its name tells: rollout-<start time>-<thread id>.jsonl,
+// or with _<rollout id> after the thread's. It is "" for another name: Codex
 // archives no such file.
 func archivedFrom(sessions, name string) string {
-	m := startDateRe.FindStringSubmatch(name)
-	if m == nil {
+	const layout = "2006-01-02T15-04-05"
+	name = strings.TrimSuffix(strings.TrimSuffix(name, compressedExt), ".jsonl")
+	name, ok := strings.CutPrefix(name, "rollout-")
+	if !ok || len(name) <= len(layout) || name[len(layout)] != '-' {
 		return ""
 	}
-	return filepath.Join(sessions, m[1], m[2], m[3])
+	start, err := time.Parse(layout, name[:len(layout)])
+	thread, rollout, two := strings.Cut(name[len(layout)+1:], "_")
+	if err != nil || !isUUID(thread) || two && !isUUID(rollout) {
+		return ""
+	}
+	return DayDir(sessions, start)
 }
 
 // Stat is os.Stat of the rollout, wherever it is by now.
@@ -468,33 +475,34 @@ type TurnContext struct {
 	Model string `json:"model"`
 }
 
-// startDateRe extracts the date a session started from a rollout filename:
-// the one its day directory is named after.
-var startDateRe = regexp.MustCompile(`^rollout-(\d{4})-(\d{2})-(\d{2})T`)
-
 // SessionID extracts the session UUID from a rollout path or filename; ok is
 // false when the name carries none. Callers dedup resumed sessions with it: a
 // session that resumed into a second rollout keeps the same UUID.
 func SessionID(path string) (id string, ok bool) {
-	// By hand and not with a regexp: a short window's totals ask for the id of
-	// every compressed rollout there is.
 	name, ok := strings.CutSuffix(strings.TrimSuffix(path, compressedExt), ".jsonl")
-	if !ok || len(name) < uuidLen {
+	if !ok || len(name) < uuidLen || !isUUID(name[len(name)-uuidLen:]) {
 		return "", false
 	}
-	id = name[len(name)-uuidLen:]
-	for i, c := range []byte(id) {
-		switch i {
-		case 8, 13, 18, 23:
+	return name[len(name)-uuidLen:], true
+}
+
+// isUUID reports whether s is a UUID as Codex writes it. By hand and not with
+// a regexp: a short window's totals ask for the id of every compressed rollout
+// there is.
+func isUUID(s string) bool {
+	if len(s) != uuidLen {
+		return false
+	}
+	for i, c := range []byte(s) {
+		ok := '0' <= c && c <= '9' || 'a' <= c && c <= 'f'
+		if i == 8 || i == 13 || i == 18 || i == 23 {
 			ok = c == '-'
-		default:
-			ok = '0' <= c && c <= '9' || 'a' <= c && c <= 'f'
 		}
 		if !ok {
-			return "", false
+			return false
 		}
 	}
-	return id, true
+	return true
 }
 
 const uuidLen = 36 // 8-4-4-4-12

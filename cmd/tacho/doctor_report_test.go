@@ -76,9 +76,9 @@ func TestReportDataSourcesCodexHint(t *testing.T) {
 	const once = "run Codex once, or set CODEX_HOME"
 	for _, c := range []struct{ name, file, want string }{
 		{"none", "", once},
-		{"compressed", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-a.jsonl.zst", "compressed or archived rollouts (1) count only in the daily totals"},
-		{"archived", "archived_sessions/rollout-2026-05-10T10-00-00-a.jsonl", "compressed or archived rollouts (1) count only in the daily totals"},
-		{"plain", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-a.jsonl", "present (1 .jsonl"},
+		{"compressed", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl.zst", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"archived", "archived_sessions/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"plain", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "present (1 .jsonl"},
 	} {
 		root := t.TempDir()
 		t.Setenv("CODEX_HOME", root)
@@ -105,7 +105,7 @@ func TestReportDataSourcesUnlistableArchive(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory that permission bits make unreadable")
 	}
-	for _, name := range []string{"", "rollout-2026-05-10T10-00-00-a.jsonl", "rollout-2026-05-10T10-00-00-a.jsonl.zst"} {
+	for _, name := range []string{"", "rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl.zst"} {
 		root := t.TempDir()
 		t.Setenv("CODEX_HOME", root)
 		archive := filepath.Join(root, "archived_sessions")

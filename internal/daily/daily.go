@@ -616,10 +616,10 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 		}
 		mergeCodexRollout(bySession, key, ro)
 	}
-	var old, bases []codex.RolloutFile
+	var old, bases, compressed []codex.RolloutFile
 	for _, f := range files {
 		if _, inWindow := dayDirs[f.Day]; f.Compressed() && !statCompressed && !inWindow {
-			bases = append(bases, f)
+			compressed = append(compressed, f)
 			continue
 		}
 		if f.Mod.Before(from) {
@@ -631,6 +631,26 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 			return nil, err // unknown totals; callers keep daily null, not 0
 		}
 		addRollout(f, ro)
+	}
+	// Codex puts a compressed rollout back to write to it again. The ones not
+	// asked for their mtime are looked for among the plain ones instead: one
+	// that is there by now is looked at again like the other old ones.
+	if len(compressed) > 0 {
+		plain, err := codex.ListRollouts(sessions)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		byName := make(map[string]codex.RolloutFile, len(plain))
+		for _, f := range plain {
+			byName[f.Path] = f
+		}
+		for _, f := range compressed {
+			if back, ok := byName[f.Name()]; ok {
+				old = append(old, back)
+			} else {
+				bases = append(bases, f)
+			}
+		}
 	}
 	// The classification mtime is from enumeration and these are live
 	// sessions: re-stat each old file and count those appended since the

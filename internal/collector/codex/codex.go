@@ -36,6 +36,11 @@ func Collect(opts Options) schema.Tool {
 	}
 
 	res := pickSession(SessionsDir(root))
+	if res.tc == nil && errors.Is(res.readErr, fs.ErrNotExist) {
+		// One archived between being listed and read isn't listed any more; a
+		// dangling link still is, and fails again.
+		res = pickSession(SessionsDir(root))
+	}
 	if res.tc == nil {
 		if res.readErr != nil {
 			return errTool("read_error", res.readErr.Error())

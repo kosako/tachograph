@@ -115,6 +115,7 @@ func TestCodexDaysSameHoweverRolloutsAreStored(t *testing.T) {
 	prices := pricing.Table{"gpt-5.5": {In: 2, Out: 8, CacheRead: 0.5}, "gpt-b": {In: 20, Out: 80, CacheRead: 5}}
 
 	cold := func(r storedRollout) bool { return r.written > 7 }
+	named := func(r storedRollout) bool { return r.id != "no-id" } // Codex archives no other
 	for name, store := range map[string]func(root, path string, r storedRollout){
 		"plain": func(string, string, storedRollout) {},
 		"compressed": func(root, path string, r storedRollout) {
@@ -129,7 +130,11 @@ func TestCodexDaysSameHoweverRolloutsAreStored(t *testing.T) {
 				writeFile(t, path+".zst", "damaged", r.mod(now))
 			}
 		},
-		"archived": func(root, path string, r storedRollout) { archive(t, root, path) },
+		"archived": func(root, path string, r storedRollout) {
+			if named(r) {
+				archive(t, root, path)
+			}
+		},
 		"the later ones archived": func(root, path string, r storedRollout) {
 			if r.started <= 8 {
 				archive(t, root, path)
@@ -140,7 +145,9 @@ func TestCodexDaysSameHoweverRolloutsAreStored(t *testing.T) {
 				compress(t, path)
 				path += ".zst"
 			}
-			archive(t, root, path)
+			if named(r) {
+				archive(t, root, path)
+			}
 		},
 	} {
 		root := t.TempDir()
@@ -394,7 +401,8 @@ func TestCodexDaysOldRolloutDeletedWhileReading(t *testing.T) {
 
 // Codex compresses, puts back and archives rollouts whenever it likes. One
 // that is no longer where it was listed is read where it is now, and one that
-// was put back to go on writing counts what was written.
+// was put back to go on writing counts what was written: whichever way it was
+// kept and is kept now, and however long the window.
 func TestCodexDaysFollowsRolloutsMovedWhileReading(t *testing.T) {
 	now, today := daysClock()
 	pinTimeNow(t, now)
@@ -402,43 +410,98 @@ func TestCodexDaysFollowsRolloutsMovedWhileReading(t *testing.T) {
 	id := func(c string) string { return "019e5933-2289-7e72-88fd-" + strings.Repeat(c, 12) }
 	first := storedRollout{0, 0, id("a"), codexSessionAt([2]any{at(0), 1})}
 	live := storedRollout{0, 0, id("b"), codexSessionAt([2]any{at(0), 20})}
-	compressed := storedRollout{10, 10, id("c"), codexSessionAt([2]any{at(10), 300})}
+	// A thread of 10 days ago, resumed today in its rollout or in another one.
+	cold := storedRollout{10, 10, id("c"), codexSessionAt([2]any{at(10), 300})}
 	resumed := storedRollout{10, 0, id("c"), codexSessionAt([2]any{at(10), 300}, [2]any{at(0), 4300})}
+	another := storedRollout{0, 0, id("c"), codexSessionAt([2]any{at(0), 4300})}
 
-	prev := openRollout
-	t.Cleanup(func() { openRollout = prev })
-	for _, c := range []struct {
-		days int
-		old  int64 // 10 days ago
-	}{
-		{15, 300},
-		{8, 0}, // the compressed one was last written before the window
-	} {
-		root := t.TempDir()
-		for _, r := range []storedRollout{first, live, compressed} {
-			writeFile(t, r.path(root, now), r.text, r.mod(now))
+	put := func(root string, r storedRollout, archived, compressed bool) {
+		path := r.path(root, now)
+		if archived {
+			path = filepath.Join(root, "archived_sessions", r.name(now))
 		}
-		compress(t, compressed.path(root, now))
-		moved := false
-		openRollout = func(f codex.RolloutFile) (io.ReadCloser, error) {
-			if !moved { // everything is listed, nothing read yet
-				moved = true
-				archive(t, root, live.path(root, now))
-				writeFile(t, resumed.path(root, now), resumed.text, resumed.mod(now))
-				if err := os.Remove(compressed.path(root, now) + ".zst"); err != nil {
+		writeFile(t, path, r.text, r.mod(now))
+		if compressed {
+			compress(t, path)
+		}
+	}
+	remove := func(root string) {
+		for _, dir := range []string{filepath.Dir(cold.path(root, now)), filepath.Join(root, "archived_sessions")} {
+			for _, ext := range []string{"", ".zst"} {
+				if err := os.Remove(filepath.Join(dir, cold.name(now)+ext)); err != nil && !os.IsNotExist(err) {
 					t.Error(err)
 				}
 			}
-			return prev(f)
 		}
-		days, err := CodexDays(root, DayStartFrom(today, -(c.days-1)), DayStartFrom(today, 1), noPrices)
-		if err != nil {
-			t.Errorf("%d days: %v", c.days, err)
-			continue
+	}
+	prev := openRollout
+	t.Cleanup(func() { openRollout = prev })
+	kept := []string{"plain", "compressed", "archived", "archived and compressed"}
+	for from, was := range kept {
+		for to, is := range append(kept, "put back and written to") {
+			for _, days := range []int{1, 7, 8, 15} {
+				root := t.TempDir()
+				put(root, first, false, false)
+				put(root, live, false, false)
+				put(root, cold, from >= 2, from%2 == 1)
+				inPlace := to == len(kept)
+				if !inPlace {
+					put(root, another, false, false)
+				}
+				moved := false
+				openRollout = func(f codex.RolloutFile) (io.ReadCloser, error) {
+					if !moved { // everything is listed, nothing read yet
+						moved = true
+						archive(t, root, live.path(root, now))
+						remove(root)
+						if inPlace {
+							put(root, resumed, false, false)
+						} else {
+							put(root, cold, to >= 2, to%2 == 1)
+						}
+					}
+					return prev(f)
+				}
+				var old int64
+				if days > 10 {
+					old = 300
+				}
+				got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), noPrices)
+				if now, then := got[DayKey(now)].Tokens, got[dayKeyBack(today, 10)].Tokens; err != nil || now != 1+20+4000 || then != old {
+					t.Errorf("%s, then %s, %d days: today = %d, 10 days ago = %d, %v, want %d and %d", was, is, days, now, then, err, 1+20+4000, old)
+				}
+			}
 		}
-		if got, old := days[DayKey(now)].Tokens, days[dayKeyBack(today, 10)].Tokens; got != 1+20+4000 || old != c.old {
-			t.Errorf("%d days: today = %d, 10 days ago = %d, want %d and %d", c.days, got, old, 1+20+4000, c.old)
+	}
+}
+
+// Not being able to tell whether a compressed rollout was put back leaves the
+// figures unknown.
+func TestCodexDaysErrorWhenDayCannotBeListedAgain(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that permission bits make unreadable")
+	}
+	now, today := daysClock()
+	pinTimeNow(t, now)
+	at := func(back int) string { return today.AddDate(0, 0, -back).Add(time.Hour).Format(time.RFC3339) }
+	root := t.TempDir()
+	live := storedRollout{0, 0, "019e5933-2289-7e72-88fd-cccccccccccc", codexSessionAt([2]any{at(0), 100})}
+	cold := storedRollout{10, 10, "019e5933-2289-7e72-88fd-dddddddddddd", codexSessionAt([2]any{at(10), 300})}
+	for _, r := range []storedRollout{live, cold} {
+		writeFile(t, r.path(root, now), r.text, r.mod(now))
+	}
+	compress(t, cold.path(root, now))
+	day := filepath.Dir(cold.path(root, now))
+	prev := openRollout
+	t.Cleanup(func() { openRollout = prev; os.Chmod(day, 0o755) })
+	openRollout = func(f codex.RolloutFile) (io.ReadCloser, error) {
+		if err := os.Chmod(day, 0); err != nil {
+			t.Error(err)
 		}
+		return prev(f)
+	}
+	if got, err := CodexTotals(root, now, noPrices); err == nil {
+		t.Errorf("%+v, want an error", got)
 	}
 }
 
