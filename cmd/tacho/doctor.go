@@ -132,7 +132,9 @@ func reportDataSources(now time.Time) {
 		hint := "run Codex once, or set CODEX_HOME"
 		// The hint is for a tree without plain rollouts: any there are
 		// compressed or archived.
-		if stored, _ := codex.ListAllRollouts(root, false); len(stored) > 0 {
+		if stored, err := codex.ListAllRollouts(root, false); len(stored) == 0 && err != nil && !os.IsNotExist(err) {
+			hint = fmt.Sprintf("the archived ones can't be listed: %v", err)
+		} else if len(stored) > 0 {
 			hint = fmt.Sprintf("compressed or archived rollouts (%d) count only in the daily totals; run Codex to see its session and limits", len(stored))
 		}
 		reportJSONLTree("Codex sessions", codex.SessionsDir(root), now, hint)

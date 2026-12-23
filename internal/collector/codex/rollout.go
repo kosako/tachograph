@@ -220,18 +220,23 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 		files = append(files, f)
 	}
 	sessions := SessionsDir(root)
+	archived := ArchivedDir(root)
+	listArchived := func() []fs.DirEntry {
+		entries, err := readDir(archived)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed.add(err)
+		}
+		return entries
+	}
+	// Before the sessions and after: a rollout taken out of the archive while
+	// they are listed is found the first time, and one archived the second.
+	before := listArchived()
 	walkDays(sessions, failed.add, func(day string, entries []fs.DirEntry) {
 		for _, e := range entries {
 			add(day, e, day)
 		}
 	})
-	// After the sessions: a rollout archived in between is then found here.
-	archived := ArchivedDir(root)
-	entries, err := readDir(archived)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		failed.add(err)
-	}
-	for _, e := range entries {
+	for _, e := range append(listArchived(), before...) {
 		day := ""
 		if m := startDateRe.FindStringSubmatch(e.Name()); m != nil {
 			day = filepath.Join(sessions, m[1], m[2], m[3])
@@ -457,10 +462,6 @@ type TurnContext struct {
 	Model string `json:"model"`
 }
 
-// sessionIDRe extracts the session UUID from a rollout filename
-// (rollout-<ISO-ts>-<uuid>.jsonl, with .zst after it once compressed).
-var sessionIDRe = regexp.MustCompile(`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$`)
-
 // startDateRe extracts the date a session started from a rollout filename:
 // the one its day directory is named after.
 var startDateRe = regexp.MustCompile(`^rollout-(\d{4})-(\d{2})-(\d{2})T`)
@@ -469,9 +470,25 @@ var startDateRe = regexp.MustCompile(`^rollout-(\d{4})-(\d{2})-(\d{2})T`)
 // false when the name carries none. Callers dedup resumed sessions with it: a
 // session that resumed into a second rollout keeps the same UUID.
 func SessionID(path string) (id string, ok bool) {
-	m := sessionIDRe.FindStringSubmatch(path)
-	if m == nil {
+	// By hand and not with a regexp: a short window's totals ask for the id of
+	// every compressed rollout there is.
+	name, ok := strings.CutSuffix(strings.TrimSuffix(path, compressedExt), ".jsonl")
+	if !ok || len(name) < uuidLen {
 		return "", false
 	}
-	return m[1], true
+	id = name[len(name)-uuidLen:]
+	for i, c := range []byte(id) {
+		switch i {
+		case 8, 13, 18, 23:
+			ok = c == '-'
+		default:
+			ok = '0' <= c && c <= '9' || 'a' <= c && c <= 'f'
+		}
+		if !ok {
+			return "", false
+		}
+	}
+	return id, true
 }
+
+const uuidLen = 36 // 8-4-4-4-12

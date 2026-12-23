@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,12 +99,62 @@ func TestListAllRolloutsArchiveAlone(t *testing.T) {
 	if files, err := ListAllRollouts(root, true); len(files) != 1 || err != nil {
 		t.Errorf("only the archive: %v, %v, want 1 rollout", files, err)
 	}
-	root = t.TempDir()
-	if err := os.WriteFile(ArchivedDir(root), nil, 0o644); err != nil {
-		t.Fatal(err)
+	denyArchive(t)
+	if _, err := ListAllRollouts(root, true); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("an archive that can't be listed: err = %v, want the permission error", err)
 	}
-	if _, err := ListAllRollouts(root, true); err == nil {
-		t.Error("a file in the archive's place: no error")
+}
+
+// A rollout that goes into the archive or comes out of it while the
+// directories are listed is in one of the lists all the same.
+func TestListAllRolloutsWhileArchiving(t *testing.T) {
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	for _, into := range []bool{true, false} {
+		root := t.TempDir()
+		day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+		mkdirs(t, day, ArchivedDir(root))
+		from, to := ArchivedDir(root), day
+		if into {
+			from, to = to, from
+		}
+		writeRollout(t, from, name, "{}", time.Now())
+		move := func() {
+			if err := os.Rename(filepath.Join(from, name), filepath.Join(to, name)); err != nil {
+				t.Error(err)
+			}
+		}
+		t.Cleanup(func() { readDir = os.ReadDir })
+		readDir = func(dir string) ([]os.DirEntry, error) {
+			if dir == day && into {
+				move() // gone from the day before it is listed
+			}
+			entries, err := os.ReadDir(dir)
+			if dir == day && !into {
+				move() // back in the day after it was listed
+			}
+			return entries, err
+		}
+		files, err := ListAllRollouts(root, true)
+		if err != nil || len(files) != 1 || files[0].Day != day || files[0].Mod.IsZero() {
+			t.Fatalf("into the archive %v: %v, %v, want the rollout once, of %s", into, files, err, day)
+		}
+		f, err := files[0].Open()
+		if err != nil {
+			t.Fatalf("into the archive %v: %v", into, err)
+		}
+		f.Close()
+	}
+}
+
+// denyArchive makes listing archived_sessions fail for the test's time.
+func denyArchive(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() { readDir = os.ReadDir })
+	readDir = func(dir string) ([]os.DirEntry, error) {
+		if filepath.Base(dir) == "archived_sessions" {
+			return nil, &fs.PathError{Op: "open", Path: dir, Err: fs.ErrPermission}
+		}
+		return os.ReadDir(dir)
 	}
 }
 
@@ -162,10 +213,12 @@ func TestRolloutFileFoundWhereItMoved(t *testing.T) {
 
 func TestSessionIDOfCompressedRollout(t *testing.T) {
 	for name, want := range map[string]bool{
-		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl":     true,
-		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl.zst": true,
-		"rollout-2026-05-23T10-00-00-" + storedID + ".zst":       false,
-		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl.tmp": false,
+		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl":                               true,
+		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl.zst":                           true,
+		"rollout-2026-05-23T10-00-00-" + storedID + ".zst":                                 false,
+		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl.tmp":                           false,
+		"rollout-2026-05-23T10-00-00-" + strings.ToUpper(storedID) + ".jsonl":              false,
+		"rollout-2026-05-23T10-00-00-" + strings.ReplaceAll(storedID, "-", "0") + ".jsonl": false,
 	} {
 		if id, ok := SessionID(name); ok != want || ok && id != storedID {
 			t.Errorf("SessionID(%s) = %q, %v, want %v", name, id, ok, want)
@@ -196,9 +249,7 @@ func TestCollectWithoutPlainRollouts(t *testing.T) {
 		}
 	}
 	root := t.TempDir()
-	if err := os.WriteFile(ArchivedDir(root), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	denyArchive(t)
 	if got := Collect(Options{Root: root, Now: now}); got.Error == nil || got.Error.Code != "read_error" {
 		t.Errorf("an archive that can't be listed: %+v, want a read_error", got)
 	}

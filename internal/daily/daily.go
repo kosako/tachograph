@@ -631,6 +631,9 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// session's own delta base isn't skipped by ordering.
 	for _, f := range old {
 		info, err := f.Stat()
+		if err != nil && f.Mod.IsZero() {
+			return nil, err // its first look: not known to be old
+		}
 		if err != nil {
 			// Can't confirm an append: keep the enumeration-time "old"
 			// classification instead of erroring, so long-dead junk (e.g. a

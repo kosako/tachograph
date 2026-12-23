@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +223,53 @@ func TestCodexDaysDamagedCompressedRolloutIsUnknown(t *testing.T) {
 	}
 }
 
+// A compressed rollout of a day in the window whose mtime can't be read isn't
+// taken for an old one: the figures are unknown, however short the window.
+func TestCodexDaysErrorWhenCompressedCannotBeRead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	now, today := daysClock()
+	pinTimeNow(t, now)
+	for _, days := range []int{1, 7, 15} {
+		root := t.TempDir()
+		r := storedRollout{started: 0, id: "019e5933-2289-7e72-88fd-cccccccccccc"}
+		if err := os.MkdirAll(filepath.Dir(r.path(root, now)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "gone"), r.path(root, now)+".zst"); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), noPrices); err == nil {
+			t.Errorf("%d days: %v, want an error", days, got)
+		}
+	}
+}
+
+// A rollout last written before the window that is gone by the time it is
+// looked at again leaves the figures known: it held nothing of the window.
+func TestCodexDaysOldRolloutDeletedWhileReading(t *testing.T) {
+	now, today := daysClock()
+	root := t.TempDir()
+	at := func(back int) string { return today.AddDate(0, 0, -back).Add(time.Hour).Format(time.RFC3339) }
+	live := storedRollout{0, 0, "019e5933-2289-7e72-88fd-cccccccccccc", codexSessionAt([2]any{at(0), 100})}
+	old := storedRollout{10, 10, "019e5933-2289-7e72-88fd-dddddddddddd", codexSessionAt([2]any{at(10), 300})}
+	for _, r := range []storedRollout{live, old} {
+		writeFile(t, r.path(root, now), r.text, r.mod(now))
+	}
+	prev := openRollout
+	t.Cleanup(func() { openRollout = prev })
+	openRollout = func(f codex.RolloutFile) (io.ReadCloser, error) {
+		if err := os.Remove(old.path(root, now)); err != nil {
+			t.Error(err)
+		}
+		return prev(f)
+	}
+	if got := mustCodexTotals(t, root, now, noPrices).Tokens; got != 100 {
+		t.Errorf("today = %d, want 100", got)
+	}
+}
+
 // Codex compresses, puts back and archives rollouts whenever it likes. One
 // that is no longer where it was listed is read where it is now, and one that
 // was put back to go on writing counts what was written.
@@ -275,6 +323,9 @@ func TestCodexDaysFollowsRolloutsMovedWhileReading(t *testing.T) {
 // The archive directory is listed like the day directories: missing it is no
 // archived rollouts, and being unable to list it makes the totals unknown.
 func TestCodexTotalsErrorWhenArchiveUnlistable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a plain file where the directory goes reads as missing on Windows, so it can't stand in for an unreadable directory there")
+	}
 	root := t.TempDir()
 	now, today := daysClock()
 	r := storedRollout{0, 0, "019e5933-2289-7e72-88fd-cccccccccccc", codexSessionAt([2]any{today.Add(time.Hour).Format(time.RFC3339), 100})}

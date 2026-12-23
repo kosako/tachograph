@@ -99,6 +99,26 @@ func TestReportDataSourcesCodexHint(t *testing.T) {
 	}
 }
 
+// An archive that can't be listed may hold rollouts: doctor says so rather
+// than ask to run Codex once.
+func TestReportDataSourcesUnlistableArchive(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that permission bits make unreadable")
+	}
+	root := t.TempDir()
+	t.Setenv("CODEX_HOME", root)
+	archive := filepath.Join(root, "archived_sessions")
+	if err := os.Mkdir(archive, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(archive, 0o755) })
+	out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
+	_, line, _ := strings.Cut(out, "Codex sessions:")
+	if !strings.Contains(line, "the archived ones can't be listed: ") || strings.Contains(line, "run Codex once") {
+		t.Errorf("Codex sessions:%s want the archive's failure", line)
+	}
+}
+
 // doctor's current-status lines tell a tool that isn't found, one that
 // errors, one that is ok, and one whose reading is stale apart (#445).
 func TestReportToolStatus(t *testing.T) {
