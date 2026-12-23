@@ -35,6 +35,42 @@ type Usage struct {
 	// otherwise; transcripts from before the field was recorded leave it
 	// empty. It sets which rate the response bills at (#407).
 	Speed string `json:"speed"`
+	// Iterations are the model calls the response took. The figures above sum
+	// the answering model's; an advisor's are only in here (#577). Kept raw for
+	// EachCall, so an iteration in a shape tacho doesn't know can't fail the
+	// line and take the response's own figures with it.
+	Iterations json.RawMessage `json:"iterations"`
+}
+
+// iteration is one entry of Usage.Iterations. An advisor's names the model it
+// ran on; the answering model's don't.
+type iteration struct {
+	Type  string `json:"type"`
+	Model string `json:"model"`
+	Usage
+}
+
+// iterationAdvisor is the type of a call to the advisor.
+const iterationAdvisor = "advisor_message"
+
+// EachCall calls fn with each usage tacho counts for the response and the
+// model it bills at: the answering model's (the top-level figures), then every
+// advisor call's. The advisor's are picked out by name, because the answering
+// model's iterations are already in the top-level figures and so can be a
+// fallback's; what other types bill on top of those figures isn't counted.
+func (m *TranscriptMessage) EachCall(fn func(model string, u *Usage)) {
+	fn(m.Model, m.Usage)
+	// The error is dropped on purpose: a response from before iterations was
+	// recorded has none to decode, and where one entry doesn't fit, Unmarshal
+	// still decodes the others.
+	var its []iteration
+	_ = json.Unmarshal(m.Usage.Iterations, &its)
+	for i := range its {
+		if its[i].Type == iterationAdvisor {
+			its[i].Speed = "" // billed at the advisor model's standard rate
+			fn(its[i].Model, &its[i].Usage)
+		}
+	}
 }
 
 type CacheCreation struct {

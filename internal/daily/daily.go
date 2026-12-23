@@ -312,8 +312,9 @@ func readFileUsage(path string) (fileUsage, error) {
 	return u, nil
 }
 
-// fileUsageFormat versions the cached encoding; a mismatch reads as a miss.
-const fileUsageFormat = 1
+// fileUsageFormat versions the cached encoding and what its totals count; a
+// mismatch reads as a miss. 2 counts the advisor's calls (#577).
+const fileUsageFormat = 2
 
 // encode packs a fileUsage as varints: format, unkeyed totals, record count,
 // then each record's key and totals.
@@ -455,9 +456,19 @@ func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen 
 	return nil
 }
 
-// claudeLineTotals is one transcript usage line's tokens and estimated cost.
+// claudeLineTotals is one transcript usage line's tokens and estimated cost,
+// its advisor calls included, each at its own model's rate (#577).
 func claudeLineTotals(line claude.TranscriptLine, prices pricing.Table) Totals {
-	u := line.Message.Usage
+	var t Totals
+	line.Message.EachCall(func(model string, u *claude.Usage) {
+		t.add(claudeCallTotals(model, u, prices))
+	})
+	return t
+}
+
+// claudeCallTotals is the tokens and estimated cost of the usage u billed to
+// model.
+func claudeCallTotals(model string, u *claude.Usage, prices pricing.Table) Totals {
 	cacheWrite5m, cacheWrite1h, cacheWriteUnknown, cacheWriteTotal := u.CacheWrites()
 	// Same convention as session.tokens: input is everything sent,
 	// cache reads included, so tokens and cost share a denominator.
@@ -468,7 +479,7 @@ func claudeLineTotals(line claude.TranscriptLine, prices pricing.Table) Totals {
 		Output:      u.OutputTokens,
 		Tokens:      in + u.OutputTokens,
 	}
-	if r, ok := prices.ForSpeed(line.Message.Model, u.Speed); ok {
+	if r, ok := prices.ForSpeed(model, u.Speed); ok {
 		t.Cost = r.CostByTTL(u.InputTokens, cacheWrite5m, cacheWrite1h, cacheWriteUnknown, u.CacheReadInputTokens, u.OutputTokens)
 	}
 	return t

@@ -489,9 +489,11 @@ In the menu bar and dropdown, `cost` and `tokens` (`cost.all` / `tokens.all` in
 the status line) are **today's totals across all sessions** (`tokens` counts
 billable tokens, cache reads included — the same denominator as `cost`). For
 Claude Code, this includes regular sessions plus subagents / workflows
-transcripts under those sessions. Cost is estimated from a per-model price
-table (tokens × rate). Prices are rough, not exact, so override or extend them
-in `~/.config/tachograph/pricing.json` (USD per million tokens):
+transcripts under those sessions, and the advisor calls a response makes (the
+advisor tool consults another model), priced at the advisor model's standard
+rate. Cost is estimated from a per-model price table (tokens × rate). Prices are
+rough, not exact, so override or extend them in
+`~/.config/tachograph/pricing.json` (USD per million tokens):
 
 ```json
 {

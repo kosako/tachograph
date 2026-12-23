@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -66,5 +68,62 @@ func lastUsageLineCases() []lastUsageLineCase {
 			want: "t1",
 		},
 		{name: "the newest block of one response", in: block("t1") + "\n" + block("t2") + "\n" + block("t3") + "\n", want: "t3"},
+	}
+}
+
+// EachCall reports the response's own figures and each advisor call's, under
+// the advisor's model, and nothing else in iterations: the answering model's
+// entries are already in the top-level figures, and a fallback's can be too
+// (#577).
+func TestEachCall(t *testing.T) {
+	for _, c := range eachCallCases() {
+		t.Run(c.name, func(t *testing.T) {
+			var got []string
+			EachUsageLine([]byte(c.line()), func(l TranscriptLine) {
+				l.Message.EachCall(func(model string, u *Usage) {
+					_, oneHour, _, writes := u.CacheWrites()
+					got = append(got, fmt.Sprintf("%s in=%d write=%d(1h %d) read=%d out=%d", model, u.InputTokens, writes, oneHour, u.CacheReadInputTokens, u.OutputTokens))
+				})
+			})
+			want := append([]string{"claude-sonnet-5-6 in=100 write=0(1h 0) read=0 out=10"}, c.want...)
+			if !slices.Equal(got, want) {
+				t.Errorf("calls = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+type eachCallCase struct {
+	name       string
+	iterations string   // the usage's iterations value; "" leaves the key out
+	want       []string // the calls after the response's own
+}
+
+func (c eachCallCase) line() string {
+	it := ""
+	if c.iterations != "" {
+		it = `,"iterations":` + c.iterations
+	}
+	return `{"timestamp":"t1","requestId":"req_a","message":{"id":"msg_a","model":"claude-sonnet-5-6","usage":{"input_tokens":100,"output_tokens":10` + it + `}}}`
+}
+
+// eachCallCases are TestEachCall's usages, which seed FuzzUsageLines too.
+func eachCallCases() []eachCallCase {
+	const (
+		own     = `{"type":"message","input_tokens":60,"output_tokens":4}`
+		advisor = `{"type":"advisor_message","model":"claude-fable-5-2","input_tokens":1000,"cache_creation_input_tokens":300,"cache_read_input_tokens":50,"output_tokens":200,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200}}`
+		counted = "claude-fable-5-2 in=1000 write=300(1h 200) read=50 out=200"
+	)
+	return []eachCallCase{
+		{name: "no iterations key"},
+		{name: "null", iterations: `null`},
+		{name: "empty", iterations: `[]`},
+		{name: "the answering model only", iterations: `[` + own + `]`},
+		{name: "an advisor call", iterations: `[` + own + `,` + advisor + `,` + own + `]`, want: []string{counted}},
+		{name: "two advisor calls", iterations: `[` + advisor + `,` + advisor + `]`, want: []string{counted, counted}},
+		{name: "other types", iterations: `[` + own + `,{"type":"fallback_message","model":"claude-opus-5-6","input_tokens":7,"output_tokens":7},{"type":"compaction","input_tokens":7,"output_tokens":7},{"input_tokens":7}]`},
+		{name: "not a list", iterations: `{"type":"message"}`},
+		{name: "another type in an unknown shape", iterations: `[{"type":"next","input_tokens":{"text":7}}]`},
+		{name: "an advisor call beside an unknown shape", iterations: `[7,{"type":"next","input_tokens":"many"},` + advisor + `]`, want: []string{counted}},
 	}
 }

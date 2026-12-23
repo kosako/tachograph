@@ -327,6 +327,8 @@ func TestClaudeSessionTreeRereadsUndecodableCache(t *testing.T) {
 		"cut short":       other[:len(other)-1],
 		"another format":  withFormat(other, fileUsageFormat+1),
 		"bytes left over": append(append([]byte(nil), other...), 0),
+		// Written before the advisor's calls counted (#577).
+		"format 1": withFormat(other, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
