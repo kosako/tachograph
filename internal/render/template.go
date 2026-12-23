@@ -262,6 +262,14 @@ func ShowsSessionTree(tmpl string) bool {
 	})
 }
 
+// ShowsDailyTotals reports whether tmpl shows either tool's total over today's
+// sessions: {tool.tokens.all} or {tool.cost.all}.
+func ShowsDailyTotals(tmpl string) bool {
+	return showsUsage(tmpl, func(tool, _, scope string) bool {
+		return (tool == "claude" || tool == "codex") && scope == "all"
+	})
+}
+
 // showsUsage reports whether match holds for one of tmpl's tokens / cost
 // placeholders, given its tool name, its field, and its scope as resolveTokens
 // and resolveCost read it ("" when they don't know it).

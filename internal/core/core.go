@@ -28,17 +28,27 @@ func Status(opts Options) schema.Status {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
-	roots := Roots(opts)
-	if !opts.NoCache {
-		if s, ok := cache.ReadStatus(cache.StatusTTL, opts.Now, roots); ok {
-			return *s
-		}
+	if s, ok := cachedStatus(opts); ok {
+		return s
 	}
 	s := assemble(opts)
 	if !opts.NoCache {
-		_ = cache.WriteStatus(&s, roots) // serving the live result matters more than caching it
+		_ = cache.WriteStatus(&s, Roots(opts)) // serving the live result matters more than caching it
 	}
 	return s
+}
+
+// cachedStatus is the TTL cache's document, when opts lets it be read and it
+// may be served at opts.Now for opts' config roots.
+func cachedStatus(opts Options) (schema.Status, bool) {
+	if opts.NoCache {
+		return schema.Status{}, false
+	}
+	s, ok := cache.ReadStatus(cache.StatusTTL, opts.Now, Roots(opts))
+	if !ok {
+		return schema.Status{}, false
+	}
+	return *s, true
 }
 
 // Roots are the config roots a Status for opts reads, by tool — the same
@@ -61,20 +71,32 @@ func Roots(opts Options) map[string]string {
 func assemble(opts Options) schema.Status {
 	prices := pricing.Load()
 	claudeT := claudeTool(opts)
-	codexT := codex.Collect(codex.Options{Root: opts.CodexRoot, Now: opts.Now})
-	addCodexSessionCost(&codexT, prices)
+	codexT := codexTool(opts, prices)
 	claudeDaily, claudeDailyErr := daily.ClaudeTotals(opts.ClaudeRoot, opts.Now, prices)
 	addDaily(&claudeT, claudeDaily, claudeDailyErr)
 	codexDaily, codexDailyErr := daily.CodexTotals(opts.CodexRoot, opts.Now, prices)
 	addDaily(&codexT, codexDaily, codexDailyErr)
 	AddSessionTree(&claudeT, opts.Now, prices)
 	AddProjections(&claudeT, opts.Now)
-	AddProjections(&codexT, opts.Now)
+	return newStatus(opts, claudeT, codexT)
+}
+
+// newStatus is the document of the two tools' rows, generated at opts.Now.
+func newStatus(opts Options, claudeT, codexT schema.Tool) schema.Status {
 	return schema.Status{
 		SchemaVersion: schema.Version,
 		GeneratedAt:   opts.Now.Local().Format(time.RFC3339),
 		Tools:         []schema.Tool{claudeT, codexT},
 	}
+}
+
+// codexTool is the Codex row, complete but for today's totals (Daily), which
+// take reading every log of the day.
+func codexTool(opts Options, prices pricing.Table) schema.Tool {
+	t := codex.Collect(codex.Options{Root: opts.CodexRoot, Now: opts.Now})
+	addCodexSessionCost(&t, prices)
+	AddProjections(&t, opts.Now)
+	return t
 }
 
 // addDaily attaches today's aggregate to an available tool. Cost is set only
