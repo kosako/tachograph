@@ -60,11 +60,9 @@ const iterationAdvisor = "advisor_message"
 // fallback's; what other types bill on top of those figures isn't counted.
 func (m *TranscriptMessage) EachCall(fn func(model string, u *Usage)) {
 	fn(m.Model, m.Usage)
-	if !bytes.Contains(m.Usage.Iterations, []byte(iterationAdvisor)) {
-		return
-	}
-	// The error is dropped on purpose: Unmarshal decodes the entries that fit
-	// even when another one doesn't, and only the advisor's are used.
+	// The error is dropped on purpose: a response from before iterations was
+	// recorded has none to decode, and where one entry doesn't fit, Unmarshal
+	// still decodes the others.
 	var its []iteration
 	_ = json.Unmarshal(m.Usage.Iterations, &its)
 	for i := range its {
