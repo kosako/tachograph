@@ -319,3 +319,69 @@ func TestCollectLimitsAscendingWindowMinutes(t *testing.T) {
 		t.Errorf("limit windows = %v, want [5h weekly]", order)
 	}
 }
+
+// The account's limits come from the latest token_count that carries them: a
+// turn writes several, and every rollout keeps its own, so the readings
+// compete within a file and across files. An older one would show more left
+// than there is (#579). The mtimes only order the visit: they are all at the
+// latest event, so no rollout is skipped unread whichever is visited first.
+func TestCollectLimitsFromLatestObservation(t *testing.T) {
+	type rollout struct {
+		// The account limits' observations in the file, oldest first: when,
+		// by minutes past 10:00, and the use they report.
+		minutes []int
+		used    []float64
+	}
+	for _, c := range []struct {
+		name string
+		// Rollouts in the order pickSession visits them.
+		visited     []rollout
+		wantUsed    float64
+		wantSession int64
+	}{
+		{"one file, several in a turn", []rollout{{[]int{1, 2, 3}, []float64{40, 45, 50}}}, 50, 3},
+		{"files visited oldest observation first", []rollout{
+			{[]int{1}, []float64{40}}, {[]int{2}, []float64{45}}, {[]int{3}, []float64{50}},
+		}, 50, 3},
+		{"files visited newest observation first", []rollout{
+			{[]int{3}, []float64{50}}, {[]int{2}, []float64{45}}, {[]int{1}, []float64{40}},
+		}, 50, 3},
+		// The reading can also fall, when the window resets: the latest
+		// observation counts, not the highest use.
+		{"use fell since, one file", []rollout{{[]int{1, 2}, []float64{90, 5}}}, 5, 2},
+		{"use fell since, across files", []rollout{
+			{[]int{1}, []float64{90}}, {[]int{2}, []float64{5}},
+		}, 5, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, day := bucketDay(t)
+			mod := time.Date(2026, 9, 26, 10, 3, 0, 0, time.UTC)
+			for i, r := range c.visited {
+				lines := ctxLine("2026-09-26T10:00:00.000Z", "gpt-x", "/x")
+				for j, min := range r.minutes {
+					// The session total repeats the minute, so it names the
+					// token_count it came from.
+					lines += "\n" + bucketTcLine(fmt.Sprintf("2026-09-26T10:%02d:00.000Z", min), "codex", int64(min), 10080, r.used[j])
+				}
+				// With equal mtimes the path decides, the highest first.
+				name := fmt.Sprintf("rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-%012d.jsonl", len(c.visited)-i)
+				writeRollout(t, day, name, lines, mod)
+			}
+
+			now := time.Date(2026, 9, 26, 10, 4, 0, 0, time.UTC)
+			got := Collect(Options{Root: root, Now: now})
+			if got.Error != nil {
+				t.Fatalf("Error = %+v", got.Error)
+			}
+			var mins *int
+			var used *float64
+			if len(got.Limits) > 0 {
+				mins, used = got.Limits[0].WindowMinutes, got.Limits[0].UsedPct
+			}
+			onlyLimit(t, len(got.Limits), 10080, mins, used, c.wantUsed)
+			if got.Session == nil || got.Session.Tokens == nil || got.Session.Tokens.Total != c.wantSession {
+				t.Errorf("Session.Tokens = %+v, want %d from the latest token_count", got.Session, c.wantSession)
+			}
+		})
+	}
+}
