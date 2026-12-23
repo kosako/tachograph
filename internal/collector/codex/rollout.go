@@ -45,7 +45,7 @@ func ArchivedDir(root string) string {
 // RolloutFile is one rollout found by ListRollouts or ListAllRollouts: its
 // path, the YYYY/MM/DD directory holding it, and its mtime (zero when it
 // couldn't be read). An archived rollout's Day is the directory that held it
-// before, which its name tells ("" when it doesn't).
+// before, which its name tells.
 type RolloutFile struct {
 	Path string
 	Day  string
@@ -69,24 +69,16 @@ func (f RolloutFile) Compressed() bool {
 // Name is the rollout's name whether or not it is compressed or archived: the
 // path it has as a plain file in its day directory.
 func (f RolloutFile) Name() string {
-	path := strings.TrimSuffix(f.Path, compressedExt)
-	if f.Day != "" {
-		path = filepath.Join(f.Day, filepath.Base(path))
-	}
-	return path
+	return filepath.Join(f.Day, filepath.Base(strings.TrimSuffix(f.Path, compressedExt)))
 }
 
 // places are the paths at which the rollout can be, the one it was listed at
 // first: Codex can compress or archive it, or undo either, at any time.
 func (f RolloutFile) places() []string {
 	name := f.Name()
-	out := []string{f.Path, name, name + compressedExt}
-	if f.Day != "" {
-		root := filepath.Join(f.Day, "..", "..", "..", "..") // above sessions/YYYY/MM/DD
-		archived := filepath.Join(ArchivedDir(root), filepath.Base(name))
-		out = append(out, archived, archived+compressedExt)
-	}
-	return out
+	root := filepath.Join(f.Day, "..", "..", "..", "..") // above sessions/YYYY/MM/DD
+	archived := filepath.Join(ArchivedDir(root), filepath.Base(name))
+	return []string{f.Path, name, name + compressedExt, archived, archived + compressedExt}
 }
 
 // Stat is os.Stat of the rollout, wherever it is by now.
@@ -237,19 +229,10 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 		}
 	})
 	for _, e := range append(listArchived(), before...) {
-		day := ""
+		// Codex archives no file whose name isn't a rollout's, date and all.
 		if m := startDateRe.FindStringSubmatch(e.Name()); m != nil {
-			day = filepath.Join(sessions, m[1], m[2], m[3])
-		} else {
-			// Only where it was listed before it moved tells its day.
-			name := filepath.Base(RolloutFile{Path: e.Name()}.Name())
-			for _, f := range files {
-				if f.Day != "" && filepath.Base(f.Name()) == name {
-					day = f.Day
-				}
-			}
+			add(archived, e, filepath.Join(sessions, m[1], m[2], m[3]))
 		}
-		add(archived, e, day)
 	}
 	return files, failed.err
 }

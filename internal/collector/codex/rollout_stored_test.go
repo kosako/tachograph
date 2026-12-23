@@ -43,7 +43,6 @@ func TestListAllRollouts(t *testing.T) {
 	add(d24, "rollout-2026-05-24T10-00-00-c.jsonl.zst", 4)
 	put := from(d23, add(archived, "rollout-2026-05-23T10-00-00-d.jsonl", 5))
 	putCompressed := from(d24, add(archived, "rollout-2026-05-24T10-00-00-e.jsonl.zst", 6))
-	undated := add(archived, "other.jsonl", 7)
 	// One in both directories: the one of the day directory, or the plain one.
 	stays := add(d24, "rollout-2026-05-24T10-00-00-f.jsonl", 8)
 	add(archived, "rollout-2026-05-24T10-00-00-f.jsonl", 9)
@@ -54,6 +53,7 @@ func TestListAllRollouts(t *testing.T) {
 	add(d24, ".rollout-materialize-1", 12)
 	add(d24, "notes.zst", 12)
 	add(archived, "notes.txt", 12)
+	add(archived, "other.jsonl", 12)
 
 	for _, statCompressed := range []bool{true, false} {
 		files, err := ListAllRollouts(root, statCompressed)
@@ -64,7 +64,7 @@ func TestListAllRollouts(t *testing.T) {
 		for _, f := range files {
 			got[f.Path] = f
 		}
-		want := []RolloutFile{plain, compressed, both, put, putCompressed, undated, stays, plainOne}
+		want := []RolloutFile{plain, compressed, both, put, putCompressed, stays, plainOne}
 		if len(files) != len(want) {
 			t.Errorf("statCompressed %v: %d rollouts, want %d: %v", statCompressed, len(files), len(want), files)
 		}
@@ -108,18 +108,16 @@ func TestListAllRolloutsArchiveAlone(t *testing.T) {
 // A rollout that goes into the archive or comes out of it while the
 // directories are listed is in one of the lists all the same.
 func TestListAllRolloutsWhileArchiving(t *testing.T) {
-	const dated, undated = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl", "other.jsonl"
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
 	for _, c := range []struct {
-		what, name string
-		into       bool // the archive, or out of it
-		listed     bool // the day directory was, before the move
+		what   string
+		into   bool // the archive, or out of it
+		listed bool // the day directory was, before the move
 	}{
-		{"archived before its day is listed", dated, true, false},
-		{"archived after", dated, true, true},
-		{"put back before its day is listed", dated, false, false},
-		{"put back after", dated, false, true},
-		{"archived after, no date in its name", undated, true, true},
-		{"put back before, no date in its name", undated, false, false},
+		{"archived before its day is listed", true, false},
+		{"archived after", true, true},
+		{"put back before its day is listed", false, false},
+		{"put back after", false, true},
 	} {
 		root := t.TempDir()
 		day := filepath.Join(SessionsDir(root), "2026", "05", "23")
@@ -128,14 +126,14 @@ func TestListAllRolloutsWhileArchiving(t *testing.T) {
 		if c.into {
 			from, to = to, from
 		}
-		writeRollout(t, from, c.name, "{}", time.Now())
+		writeRollout(t, from, name, "{}", time.Now())
 		t.Cleanup(func() { readDir = os.ReadDir })
 		readDir = func(dir string) (entries []os.DirEntry, err error) {
 			if dir == day && c.listed {
 				entries, err = os.ReadDir(dir)
 			}
 			if dir == day {
-				if err := os.Rename(filepath.Join(from, c.name), filepath.Join(to, c.name)); err != nil {
+				if err := os.Rename(filepath.Join(from, name), filepath.Join(to, name)); err != nil {
 					t.Error(err)
 				}
 			}

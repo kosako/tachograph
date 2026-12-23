@@ -601,7 +601,12 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 			if !ok {
 				return
 			}
-			ro.events = []codexTC{{ts: DayStartFrom(day, 1).Add(-time.Nanosecond), usage: *ro.last, model: ro.model, src: f.Name()}}
+			snap := []codexTC{{ts: DayStartFrom(day, 1).Add(-time.Nanosecond), usage: *ro.last, model: ro.model, src: f.Name()}}
+			if day.Before(from) {
+				ro.befores = snap // merging resolves the base among them
+			} else {
+				ro.events = snap
+			}
 		}
 		key, ok := codex.SessionID(filepath.Base(f.Path))
 		if !ok {

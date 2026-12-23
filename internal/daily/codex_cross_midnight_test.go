@@ -404,9 +404,19 @@ func TestCodexEqualTotalModelSwitchCarriesAcrossMidnight(t *testing.T) {
 			writeFile(t, filepath.Join(codexDayDir(root, now, 1), "rollout-2026-07-03T22-00-00-"+id+".jsonl"),
 				codexModelSwitchSession([]any{"ctx", "gpt-b"}, []any{"tc", y2.Format(time.RFC3339), int64(100_000)}), now)
 		}},
+		// A rollout without timestamps is of its start day, before the later
+		// one, though only the windows' base-linking reads it (#583).
+		{"after a compressed rollout without timestamps", func(root string) {
+			old := filepath.Join(codexDayDir(root, now, 10), "rollout-2026-06-24T20-00-00-"+id+".jsonl")
+			writeFile(t, old, codexModelSwitchSession([]any{"ctx", "gpt-a"}, []any{"tc", "x", int64(100_000)}), now.AddDate(0, 0, -10))
+			compress(t, old)
+			writeFile(t, filepath.Join(codexDayDir(root, now, 1), "rollout-2026-07-03T22-00-00-"+id+".jsonl"),
+				codexModelSwitchSession([]any{"ctx", "gpt-b"}, []any{"tc", y2.Format(time.RFC3339), int64(100_000)}), y2)
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
+			pinTimeNow(t, now)
 			c.write(root)
 			// Resumed today: a token_count before any turn_context.
 			writeFile(t, filepath.Join(codexDayDir(root, now, 0), "rollout-2026-07-04T01-00-00-"+id+".jsonl"),
