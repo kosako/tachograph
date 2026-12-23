@@ -397,8 +397,8 @@ func TestCollectLimitsReadPastUnreadableRollout(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		// How far the mtimes of the two readable rollouts (the second holds the
-		// later limits) are from the link's, which is when it was made:
-		// nothing sets a broken link's.
+		// later limits) are from the link's. That is when it was made, since
+		// nothing sets a broken link's, so the events are timed from it too.
 		firstMod, secondMod time.Duration
 		linkAt              int // the link's place in the order pickSession visits
 	}{
@@ -415,9 +415,11 @@ func TestCollectLimitsReadPastUnreadableRollout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			start := info.ModTime().Add(-3 * time.Hour) // before every mtime
+			at := func(minute int) time.Time { return start.Add(time.Duration(minute) * time.Minute) }
 			write := func(name string, minute int, used float64, mod time.Time) {
-				writeRollout(t, day, name, ctxLine("2026-09-26T10:00:00.000Z", "gpt-x", "/x")+"\n"+
-					bucketTcLine(fmt.Sprintf("2026-09-26T10:%02d:00.000Z", minute), "codex", int64(minute), 10080, used), mod)
+				writeRollout(t, day, name, ctxLine(start.Format(time.RFC3339Nano), "gpt-x", "/x")+"\n"+
+					bucketTcLine(at(minute).Format(time.RFC3339Nano), "codex", int64(minute), 10080, used), mod)
 			}
 			write("rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000001.jsonl", 1, 40, info.ModTime().Add(c.firstMod))
 			write("rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000003.jsonl", 2, 50, info.ModTime().Add(c.secondMod))
@@ -425,7 +427,7 @@ func TestCollectLimitsReadPastUnreadableRollout(t *testing.T) {
 				t.Fatalf("visits %+v (%v), want the link at %d of 3", files, err, c.linkAt)
 			}
 
-			got := Collect(Options{Root: root, Now: time.Date(2026, 9, 26, 10, 4, 0, 0, time.UTC)})
+			got := Collect(Options{Root: root, Now: at(4)})
 			if got.Error != nil {
 				t.Fatalf("Error = %+v, want the readable rollouts' values", got.Error)
 			}

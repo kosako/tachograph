@@ -81,7 +81,7 @@ func TestClaudeDaysSkipsTranscriptsLastWrittenBeforeWindow(t *testing.T) {
 		proj := filepath.Join(root, "projects", "p")
 		writeFile(t, filepath.Join(proj, "live.jsonl"), claudeMsg(today.Add(time.Hour), 300, 0, 0, 30)+"\n", now)
 		old = filepath.Join(proj, "old.jsonl")
-		writeFile(t, old, claudeMsg(today.Add(time.Hour), 1000, 0, 0, 0)+"\n", today.Add(-time.Second))
+		writeFile(t, old, claudeMsg(today.Add(time.Hour), 1000, 0, 0, 0)+"\n", today.Add(-time.Minute))
 		writeFile(t, filepath.Join(proj, "midnight.jsonl"), claudeMsg(today, 5, 0, 0, 0)+"\n", today)
 		return root, old
 	}
