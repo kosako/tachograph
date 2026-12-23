@@ -22,14 +22,16 @@ const bufferSize = 64 << 10
 // The error is r's: fn has then been called for the lines before the failure,
 // not for the one it cut short.
 func EachLine(r io.Reader, fn func(line []byte)) error {
-	return eachLine(bufio.NewReaderSize(r, bufferSize), fn)
+	return eachLine(r, bufferSize, fn)
 }
 
-func eachLine(r *bufio.Reader, fn func(line []byte)) error {
-	var long []byte // the parts read so far of a line longer than r's buffer
+func eachLine(r io.Reader, size int, fn func(line []byte)) error {
+	src := &source{r: r}
+	buf := bufio.NewReaderSize(src, size)
+	var long []byte // the parts read so far of a line longer than buf
 	for {
-		part, err := r.ReadSlice('\n')
-		if err == bufio.ErrBufferFull && len(part) == r.Size() { // otherwise the log's reader failed with it
+		part, err := buf.ReadSlice('\n')
+		if err == bufio.ErrBufferFull && src.err == nil { // buf's own, not r's
 			long = append(long, part...)
 			continue
 		}
@@ -49,4 +51,16 @@ func eachLine(r *bufio.Reader, fn func(line []byte)) error {
 		}
 		fn(line[:len(line)-1])
 	}
+}
+
+// source is r, keeping the error its last read returned: a bufio.Reader hands
+// on what r returns, which can be the error it has for a full buffer.
+type source struct {
+	r   io.Reader
+	err error
+}
+
+func (s *source) Read(p []byte) (n int, err error) {
+	n, s.err = s.r.Read(p)
+	return n, s.err
 }

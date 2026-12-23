@@ -175,7 +175,8 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 	from := DayStart(now)
 	to := DayStartFrom(from, 1)
 	seenAll := map[uint64]bool{}
-	seenToday := map[uint64]bool{}
+	type response struct{ id, requestID string } // as in claude.UsageSet
+	seenToday := map[response]bool{}
 	var cum Totals
 	addCum := func(key uint64, hasKey bool, t Totals) {
 		if hasKey {
@@ -191,7 +192,7 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 		// file whose reading fails partway adds nothing to today's portion.
 		// The cumulative figure is dropped then, so it needs no such care.
 		var todays []Totals // of the responses first seen in this file, in its order
-		inFile := map[uint64]bool{}
+		inFile := map[response]bool{}
 		err = eachUsageLine(path, func(line claude.TranscriptLine) {
 			hasUsage = true
 			t := claudeLineTotals(line, prices)
@@ -200,19 +201,20 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 			if _, in := dayIn(line.Timestamp, from, to); !in {
 				return
 			}
-			if hasKey {
-				if seenToday[key] || inFile[key] {
+			if id, req, ok := line.UsageKey(); ok {
+				r := response{id, req}
+				if seenToday[r] || inFile[r] {
 					return
 				}
-				inFile[key] = true
+				inFile[r] = true
 			}
 			todays = append(todays, t)
 		})
 		if err != nil {
 			return false, err
 		}
-		for key := range inFile {
-			seenToday[key] = true
+		for r := range inFile {
+			seenToday[r] = true
 		}
 		for _, t := range todays {
 			today.add(t)

@@ -49,7 +49,7 @@ func TestEachLine(t *testing.T) {
 	for name, text := range texts {
 		for how, wrap := range readers {
 			var got []string
-			if err := eachLine(bufio.NewReaderSize(wrap(strings.NewReader(text)), small), func(line []byte) {
+			if err := eachLine(wrap(strings.NewReader(text)), small, func(line []byte) {
 				got = append(got, string(line))
 			}); err != nil {
 				t.Errorf("%s, %s: %v", name, how, err)
@@ -80,16 +80,31 @@ func TestEachLineReadError(t *testing.T) {
 		{"between lines", "a\nb\n", []string{"a", "b"}},
 		{"within a line", "a\nb", []string{"a"}},
 		{"within a long line", "a\n" + strings.Repeat("x", 100), []string{"a"}},
-		{"after a full buffer", "a\n" + strings.Repeat("x", 32), []string{"a"}},
+		{"after a full buffer", strings.Repeat("x", 16), nil},
+		{"after two full buffers", strings.Repeat("x", 32), nil},
 	} {
 		// The second is the error by which bufio itself says that a line goes on.
 		for _, broken := range []error{errors.New("broken"), bufio.ErrBufferFull} {
-			var got []string
-			r := io.MultiReader(strings.NewReader(c.text), iotest.ErrReader(broken))
-			err := eachLine(bufio.NewReaderSize(r, 16), func(line []byte) { got = append(got, string(line)) })
-			if !errors.Is(err, broken) || !slices.Equal(got, c.want) {
-				t.Errorf("%s: lines %q, error %v, want %q and the reader's error %v", c.name, got, err, c.want, broken)
+			for how, wrap := range map[string]func(io.Reader) io.Reader{
+				"after the data": func(r io.Reader) io.Reader { return r },
+				"with the data":  iotest.DataErrReader,
+			} {
+				var got []string
+				r := io.MultiReader(strings.NewReader(c.text), &failOnce{err: broken})
+				err := eachLine(wrap(r), 16, func(line []byte) { got = append(got, string(line)) })
+				if !errors.Is(err, broken) || !slices.Equal(got, c.want) {
+					t.Errorf("%s, %s: lines %q, error %v, want %q and the reader's error %v", c.name, how, got, err, c.want, broken)
+				}
 			}
 		}
 	}
+}
+
+// failOnce returns err once and then EOF, so an error that is passed over is
+// not seen again.
+type failOnce struct{ err error }
+
+func (r *failOnce) Read([]byte) (n int, err error) {
+	err, r.err = r.err, io.EOF
+	return 0, err
 }
