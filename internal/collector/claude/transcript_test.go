@@ -23,7 +23,9 @@ func TestLastUsageLine(t *testing.T) {
 				t.Errorf("lastUsageLine = %q, %v, want %q", got.Timestamp, ok, c.want)
 			}
 			last := ""
-			EachUsageLine([]byte(c.in), func(l TranscriptLine) { last = l.Timestamp })
+			if err := EachUsageLine(strings.NewReader(c.in), func(l TranscriptLine) { last = l.Timestamp }); err != nil {
+				t.Fatal(err)
+			}
 			if last != c.want {
 				t.Errorf("EachUsageLine's last line = %q, want %q", last, c.want)
 			}
@@ -83,12 +85,15 @@ func TestEachCall(t *testing.T) {
 	for _, c := range eachCallCases() {
 		t.Run(c.name, func(t *testing.T) {
 			var got []string
-			EachUsageLine([]byte(c.line()), func(l TranscriptLine) {
+			err := EachUsageLine(strings.NewReader(c.line()), func(l TranscriptLine) {
 				l.Message.EachCall(func(model string, u *Usage) {
 					_, oneHour, _, writes := u.CacheWrites()
 					got = append(got, fmt.Sprintf("%s in=%d write=%d(1h %d) read=%d out=%d", model, u.InputTokens, writes, oneHour, u.CacheReadInputTokens, u.OutputTokens))
 				})
 			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			want := append([]string{"claude-sonnet-5-6 in=100 write=0(1h 0) read=0 out=10"}, c.want...)
 			if !slices.Equal(got, want) {
 				t.Errorf("calls = %q, want %q", got, want)

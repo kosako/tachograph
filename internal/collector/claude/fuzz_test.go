@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -78,10 +79,12 @@ func FuzzUsageLines(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		var lines []TranscriptLine
-		EachUsageLine(b, func(l TranscriptLine) {
+		if err := EachUsageLine(bytes.NewReader(b), func(l TranscriptLine) {
 			l.Message.EachCall(func(string, *Usage) {})
 			lines = append(lines, l)
-		})
+		}); err != nil {
+			t.Fatal(err)
+		}
 		last, ok := lastUsageLine(b)
 		if ok != (len(lines) > 0) {
 			t.Fatalf("lastUsageLine found a line: %v, EachUsageLine visited %d", ok, len(lines))

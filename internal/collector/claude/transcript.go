@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/kosako/tachograph/internal/jsonl"
 )
 
 // TranscriptLine is one transcript entry carrying assistant usage.
@@ -100,14 +102,16 @@ func (u *Usage) CacheWrites() (fiveMinute, oneHour, unknown, total int64) {
 	return 0, 0, total, total
 }
 
-// EachUsageLine calls fn for every transcript line in b that carries
-// assistant usage. Blank, non-JSON, and usage-less lines are skipped.
-func EachUsageLine(b []byte, fn func(TranscriptLine)) {
-	for _, raw := range bytes.Split(b, []byte("\n")) {
+// EachUsageLine calls fn for every line of the transcript r that carries
+// assistant usage. Blank, non-JSON, and usage-less lines are skipped. The error
+// is r's, and fn has then been called for the lines before it: a caller that
+// wants the whole transcript or nothing drops what it got.
+func EachUsageLine(r io.Reader, fn func(TranscriptLine)) error {
+	return jsonl.EachLine(r, func(raw []byte) {
 		if line, ok := usageLine(raw); ok {
 			fn(line)
 		}
-	}
+	})
 }
 
 // lastUsageLine returns the last line in b that carries assistant usage — the
