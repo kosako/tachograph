@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -342,9 +343,18 @@ func eachUsageLine(path string, fn func(claude.TranscriptLine)) error {
 	return claude.EachUsageLine(f, fn)
 }
 
-// openLog opens a transcript or rollout for reading; tests replace it to fail
-// partway through one.
-var openLog = func(path string) (io.ReadCloser, error) { return os.Open(path) }
+// openLog and openRollout open a transcript and a rollout for reading; tests
+// replace them to fail partway through one. statRollout looks at a rollout's
+// mtime; tests replace it to count those looked at.
+var (
+	openLog     = func(path string) (io.ReadCloser, error) { return os.Open(path) }
+	openRollout = codex.RolloutFile.Open
+	statRollout = codex.RolloutFile.Stat
+)
+
+// timeNow is time.Now; tests replace it to count a past window as Codex's logs
+// stood then.
+var timeNow = time.Now
 
 // fileUsageFormat versions the cached encoding and what its totals count; a
 // mismatch reads as a miss. 2 counts the advisor's calls (#577).
@@ -535,7 +545,8 @@ func CodexTotals(root string, now time.Time, prices pricing.Table) (Totals, erro
 // started that day). Rollouts live in their session's START-day directory
 // however long the session runs (#133, #188), so candidates come from file
 // mtime, not the directory date: only a file modified since the window
-// opened can hold growth inside it.
+// opened can hold growth inside it. Compressed and archived rollouts count as
+// they did before (#583).
 func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[string]Totals, error) {
 	var ok bool
 	root, ok = agentpath.CodexRoot(root)
@@ -553,7 +564,7 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	window := map[string]bool{} // day keys inside [from, to)
 	for d := from; d.Before(to); d = DayStartFrom(d, 1) {
 		dir := codex.DayDir(sessions, d)
-		if _, err := os.ReadDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if _, err := codex.ListDir(dir); err != nil {
 			return nil, err
 		}
 		dayDirs[dir] = d
@@ -563,7 +574,15 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// A listing or stat failure leaves a day's contents unknown, so it is an
 	// error (callers keep daily null, not 0) rather than a silent gap (#187).
 	// No sessions directory yet is a real zero, not unknown.
-	files, err := codex.ListRollouts(sessions)
+	//
+	// A window that opened less than codex.CompressedAfter ago holds no
+	// compressed rollout's last write, so their mtimes, of thousands of files,
+	// aren't read for it: they are only the delta bases below. (A week in which
+	// the clocks go back is an hour longer, and can hold one.) One of a session
+	// that started inside the window can't be, and is looked at all the same;
+	// should Codex come to compress sooner, those days wouldn't read as unused.
+	statCompressed := timeNow().Sub(from) >= codex.CompressedAfter
+	files, err := codex.ListAllRollouts(root, statCompressed)
 	if err != nil {
 		return nil, err
 	}
@@ -574,45 +593,81 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	bySession := map[string]*codexRollout{}
 	// addRollout folds one window-modified rollout into its session. Without
 	// any parsable timestamp the cumulative can't be split across days, so it
-	// is attributed to the file's own day directory — as a snapshot at the
-	// end of that day — and ignored when the directory is outside the window.
+	// is attributed to the file's own day directory, as a snapshot at the end
+	// of that day: before the window, it is only a delta base.
 	addRollout := func(f codex.RolloutFile, ro codexRollout) {
 		if ro.last == nil {
 			return
 		}
 		if !ro.tsParsed {
-			day, ok := dayDirs[f.Day]
+			day, ok := dayOfDir(f.Day)
 			if !ok {
 				return
 			}
-			ro.events = []codexTC{{ts: DayStartFrom(day, 1).Add(-time.Nanosecond), usage: *ro.last, model: ro.model, src: f.Path}}
+			snap := []codexTC{{ts: DayStartFrom(day, 1).Add(-time.Nanosecond), usage: *ro.last, model: ro.model, src: f.Name()}}
+			if day.Before(from) {
+				ro.befores = snap // merging resolves the base among them
+			} else {
+				ro.events = snap
+			}
 		}
 		key, ok := codex.SessionID(filepath.Base(f.Path))
 		if !ok {
-			key = f.Path
+			key = f.Name()
 		}
 		mergeCodexRollout(bySession, key, ro)
 	}
-	var old []codex.RolloutFile
+	var old, bases, compressed []codex.RolloutFile
 	for _, f := range files {
+		if _, inWindow := dayDirs[f.Day]; f.Compressed() && !statCompressed && !inWindow {
+			compressed = append(compressed, f)
+			continue
+		}
 		if f.Mod.Before(from) {
 			old = append(old, f)
 			continue
 		}
-		ro, err := codexRolloutUsage(f.Path, from)
+		ro, err := codexRolloutUsage(f, from)
 		if err != nil {
 			return nil, err // unknown totals; callers keep daily null, not 0
 		}
 		addRollout(f, ro)
+	}
+	// Codex puts a compressed rollout back to write to it again. The ones not
+	// asked for their mtime are listed again instead: one that is a plain file
+	// by now is looked at again like the other old ones.
+	if len(compressed) > 0 {
+		again, err := codex.ListAllRollouts(root, false)
+		if err != nil {
+			return nil, err
+		}
+		plain := map[string]codex.RolloutFile{} // by Name
+		for _, f := range again {
+			if !f.Compressed() {
+				plain[f.Name()] = f
+			}
+		}
+		for _, f := range compressed {
+			if back, ok := plain[f.Name()]; ok {
+				old = append(old, back)
+			} else {
+				bases = append(bases, f)
+			}
+		}
 	}
 	// The classification mtime is from enumeration and these are live
 	// sessions: re-stat each old file and count those appended since the
 	// window opened as candidates after all (their content, not their mtime,
 	// decides the day split). This runs before base-linking so a promoted
 	// session's own delta base isn't skipped by ordering.
-	var bases []codex.RolloutFile
 	for _, f := range old {
-		info, err := os.Stat(f.Path)
+		info, err := statRollout(f)
+		if errors.Is(err, codex.ErrNoRollout) {
+			continue
+		}
+		if err != nil && f.Mod.IsZero() {
+			return nil, err // its first look: not known to be old
+		}
 		if err != nil {
 			// Can't confirm an append: keep the enumeration-time "old"
 			// classification instead of erroring, so long-dead junk (e.g. a
@@ -627,7 +682,7 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 			bases = append(bases, f)
 			continue
 		}
-		ro, err := codexRolloutUsage(f.Path, from)
+		ro, err := codexRolloutUsage(f, from)
 		if err != nil {
 			return nil, err // unknown totals; callers keep daily null, not 0
 		}
@@ -636,20 +691,21 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// A session resumed inside the window carries its cumulative forward
 	// from an earlier file last written before the window opened; that file
 	// holds the delta base (the last pre-window snapshot). Only files sharing
-	// a session id seen in the window can contribute, so only those are read.
+	// a session id used in the window can contribute, so only those are read:
+	// a rollout written since the window opened may hold nothing of it.
 	for _, f := range bases {
 		id, ok := codex.SessionID(filepath.Base(f.Path))
-		if !ok || bySession[id] == nil {
+		if !ok || bySession[id] == nil || !bySession[id].usedBefore(to) {
 			continue
 		}
-		ro, err := codexRolloutUsage(f.Path, from)
+		ro, err := codexRolloutUsage(f, from)
+		if errors.Is(err, codex.ErrNoRollout) {
+			continue
+		}
 		if err != nil {
 			return nil, err // unknown totals; callers keep daily null, not 0
 		}
-		if ro.last == nil || !ro.tsParsed {
-			continue
-		}
-		mergeCodexRollout(bySession, id, ro)
+		addRollout(f, ro)
 	}
 
 	out := map[string]Totals{}
@@ -666,6 +722,21 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	return out, nil
 }
 
+// usedBefore reports whether the session has a snapshot of the window ending at
+// to: without one it has no usage to take a delta base for.
+func (ro *codexRollout) usedBefore(to time.Time) bool {
+	return slices.ContainsFunc(ro.events, func(e codexTC) bool { return e.ts.Before(to) })
+}
+
+// dayOfDir is the day whose rollouts the day directory dir (codex.DayDir)
+// holds.
+func dayOfDir(dir string) (time.Time, bool) {
+	month := filepath.Dir(dir)
+	date := filepath.Base(filepath.Dir(month)) + "-" + filepath.Base(month) + "-" + filepath.Base(dir)
+	noon, err := time.ParseInLocation("2006-01-02 15", date+" 12", time.Local)
+	return DayStart(noon), err == nil
+}
+
 // splitCodexRolloutByDay slices one session's merged snapshots into a
 // rollout per local calendar day, so each day prices exactly like the
 // single-day computation: a day's delta base is the largest cumulative seen
@@ -680,7 +751,7 @@ func splitCodexRolloutByDay(ro codexRollout) map[string]codexRollout {
 	sortCodexTC(events)
 	out := map[string]codexRollout{}
 	base, baseModel := ro.before, ro.beforeModel
-	model := ro.beforeModel // running last-seen turn_context model
+	model := ro.modelBefore // running last-seen turn_context model
 	for i := 0; i < len(events); {
 		day := DayKey(events[i].ts)
 		j := i
@@ -734,7 +805,8 @@ func mergeCodexRollout(bySession map[string]*codexRollout, id string, ro codexRo
 // day: walked in emission order (sortCodexTC), the model carried from the
 // last turn_context seen so a resumed file's model-less snapshot inherits it,
 // and of equal totals the later wins — a model switch without growth carries
-// past midnight (#436).
+// past midnight (#436). The model seen last goes on to the days after, which a
+// smaller total can have left on another one than the base's.
 func resolveCodexBefore(ro *codexRollout) {
 	befores := append([]codexTC(nil), ro.befores...)
 	sortCodexTC(befores)
@@ -749,7 +821,7 @@ func resolveCodexBefore(ro *codexRollout) {
 			before, beforeModel = &u, model
 		}
 	}
-	ro.before, ro.beforeModel = before, beforeModel
+	ro.before, ro.beforeModel, ro.modelBefore = before, beforeModel, model
 }
 
 // codexRolloutTotals turns one session's (or standalone rollout's) merged
@@ -881,6 +953,7 @@ type codexRollout struct {
 	model       string
 	before      *codex.TokenUsage
 	beforeModel string    // model current at the before snapshot
+	modelBefore string    // model seen last before local midnight, in the files merged (one alone gives each snapshot its own)
 	befores     []codexTC // each merged file's before snapshot, for resolveCodexBefore
 	last        *codex.TokenUsage
 	tsParsed    bool // at least one token_count carried a parsable timestamp
@@ -892,12 +965,13 @@ type codexRollout struct {
 // snapshot on each side of midnight and the latest turn_context model. A read
 // failure is an error: a rollout that was listed but can't be read means the
 // day's total is unknown, not smaller.
-func codexRolloutUsage(path string, dayStart time.Time) (codexRollout, error) {
-	f, err := openLog(path)
+func codexRolloutUsage(file codex.RolloutFile, dayStart time.Time) (codexRollout, error) {
+	f, err := openRollout(file)
 	if err != nil {
 		return codexRollout{}, err
 	}
 	defer f.Close()
+	path := file.Name()
 	var ro codexRollout
 	var beforeTS time.Time
 	err = jsonl.EachLine(f, func(raw []byte) {

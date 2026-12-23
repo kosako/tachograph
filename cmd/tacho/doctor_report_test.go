@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -62,11 +64,105 @@ func TestReportJSONLTree(t *testing.T) {
 	cases = append(cases, struct{ name, path, want string }{"a file", file, "unreadable ("})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, now, "the hint") })
+			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, newestJSONL, now, "the hint") })
 			if !strings.HasPrefix(out, "  Logs:") || !strings.Contains(out, c.want) {
 				t.Errorf("reportJSONLTree(%s) = %q, want a Logs line with %q", c.name, out, c.want)
 			}
 		})
+	}
+}
+
+// Without a plain rollout, doctor asks to run Codex once — unless there are
+// compressed or archived ones, which it says what they are for (#583).
+func TestReportDataSourcesCodexHint(t *testing.T) {
+	const once = "run Codex once, or set CODEX_HOME"
+	now := time.Now()
+	for _, c := range []struct{ name, files, want string }{
+		{"none", "", once},
+		{"compressed", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl.zst", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"archived", "archived_sessions/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"archived, with another .jsonl in sessions", "sessions/notes.jsonl archived_sessions/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"a directory named like one", "archived_sessions/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl.zst/file", once},
+		{"plain", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "present (1 .jsonl, newest 2h ago"},
+	} {
+		root := t.TempDir()
+		t.Setenv("CODEX_HOME", root)
+		for _, file := range strings.Fields(c.files) {
+			p := filepath.Join(root, filepath.FromSlash(file))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(p, now, now.Add(-150*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := capture(t, &os.Stdout, func() { reportDataSources(now) })
+		_, line, _ := strings.Cut(out, "Codex sessions:")
+		if !strings.Contains(line, c.want) || strings.Contains(line, once) != (c.want == once) {
+			t.Errorf("%s: Codex sessions:%s want %q", c.name, line, c.want)
+		}
+	}
+}
+
+// A directory of rollouts that can't be listed leaves the daily totals unknown:
+// doctor says so whatever else is there, and doesn't ask to run Codex once.
+func TestReportDataSourcesUnlistable(t *testing.T) {
+	const name = "rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl"
+	for what, put := range map[string]func(dir string) error{
+		"a directory that can't be read": func(dir string) error {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				return errors.ErrUnsupported // permission bits don't make it unreadable
+			}
+			t.Cleanup(func() { os.Chmod(dir, 0o755) })
+			return os.Mkdir(dir, 0o000)
+		},
+		"a file": func(dir string) error { return os.WriteFile(dir, nil, 0o644) },
+		"a pipe": func(dir string) error {
+			if runtime.GOOS == "windows" {
+				return errors.ErrUnsupported
+			}
+			return exec.Command("mkfifo", dir).Run()
+		},
+		"a dangling link": func(dir string) error {
+			err := os.Symlink(dir+"-gone", dir)
+			if err != nil && runtime.GOOS == "windows" {
+				return errors.ErrUnsupported // it needs privileges there
+			}
+			return err
+		},
+	} {
+		for _, c := range []struct{ dir, line, rollout string }{
+			{"archived_sessions", "Codex archive:   ", ""},
+			{"archived_sessions", "Codex archive:   ", "sessions/2026/05/10/" + name},
+			{"archived_sessions", "Codex archive:   ", "sessions/2026/05/10/" + name + ".zst"},
+			{"sessions", "Codex sessions:  ", ""},
+			{"sessions", "Codex sessions:  ", "archived_sessions/" + name},
+		} {
+			root := t.TempDir()
+			t.Setenv("CODEX_HOME", root)
+			dir := filepath.Join(root, c.dir)
+			if err := put(dir); errors.Is(err, errors.ErrUnsupported) {
+				continue
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if c.rollout != "" {
+				p := filepath.Join(root, filepath.FromSlash(c.rollout))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
+			if !strings.Contains(out, c.line+"unreadable ("+dir+"): ") || strings.Contains(out, "run Codex once") {
+				t.Errorf("%s in place of %s, with %q: %s\nwant that it is unreadable", what, c.dir, c.rollout, out)
+			}
+		}
 	}
 }
 

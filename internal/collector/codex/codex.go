@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -36,6 +37,10 @@ func Collect(opts Options) schema.Tool {
 	}
 
 	res := pickSession(SessionsDir(root))
+	if res.tc == nil && errors.Is(res.readErr, fs.ErrNotExist) {
+		// One archived between being listed and read isn't listed any more.
+		res = pickSession(SessionsDir(root))
+	}
 	if res.tc == nil {
 		if res.readErr != nil {
 			return errTool("read_error", res.readErr.Error())
@@ -49,7 +54,19 @@ func Collect(opts Options) schema.Tool {
 			// removed while listing is gone, not unreadable.
 			return errTool("read_error", res.listErr.Error())
 		}
-		return schema.Unavailable(schema.ToolCodex)
+		t := schema.Unavailable(schema.ToolCodex)
+		// Every rollout compressed or archived: Codex is here, and today's
+		// totals can count one archived today, but there is no session to
+		// show nor limits (#583).
+		stored, err := ListAllRollouts(root, false)
+		t.Available = slices.ContainsFunc(stored, func(f RolloutFile) bool {
+			_, err := f.Stat()
+			return !errors.Is(err, ErrNoRollout)
+		})
+		if !t.Available && err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errTool("read_error", err.Error())
+		}
+		return t
 	}
 	return build(res.path, res.tc, res.lim, res.turn, now)
 }
@@ -265,7 +282,7 @@ func errTool(code, msg string) schema.Tool {
 // first (partial) one unless the read reached the file's start, which whole
 // reports.
 func tailLines(path string, end, size int64) (lines [][]byte, whole bool, readEnd int64, err error) {
-	f, err := os.Open(path)
+	f, err := openAt(path)
 	if err != nil {
 		return nil, false, 0, err
 	}

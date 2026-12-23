@@ -320,7 +320,7 @@ func TestCodexDaysResumeBeforeWindowUsesLargerBase(t *testing.T) {
 }
 
 // A rollout without parsable timestamps is attributed whole to its own day
-// directory when that day is inside the window, and dropped otherwise.
+// directory when that day is inside the window, and to no day otherwise.
 func TestCodexDaysTimestampLessRolloutUsesDirectoryDay(t *testing.T) {
 	root := t.TempDir()
 	now, today := daysClock()
@@ -339,9 +339,6 @@ func TestCodexDaysTimestampLessRolloutUsesDirectoryDay(t *testing.T) {
 // An unreadable day directory inside the window makes the whole result
 // unknown (#180), even when it isn't today's.
 func TestCodexDaysErrorWhenWindowDayDirUnreadable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a plain file where the directory goes reads as missing on Windows, so it can't stand in for an unreadable directory there")
-	}
 	root := t.TempDir()
 	now, today := daysClock()
 	writeFile(t, filepath.Join(codexDayDir(root, now, 0), "s1.jsonl"), codexSession(100), now)

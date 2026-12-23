@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/kosako/tachograph/internal/collector/codex"
 )
 
 // longText is a value that makes its line far longer than what is read of a
@@ -81,10 +83,7 @@ func TestCodexTotalsReadsEveryLine(t *testing.T) {
 // disk or a network drive can partway through a file.
 func breakLog(t *testing.T, name string) {
 	t.Helper()
-	prev := openLog
-	t.Cleanup(func() { openLog = prev })
-	openLog = func(path string) (io.ReadCloser, error) {
-		f, err := prev(path)
+	breaking := func(path string, f io.ReadCloser, err error) (io.ReadCloser, error) {
 		if err != nil || filepath.Base(path) != name {
 			return f, err
 		}
@@ -92,6 +91,16 @@ func breakLog(t *testing.T, name string) {
 			io.Reader
 			io.Closer
 		}{io.MultiReader(f, iotest.ErrReader(errors.New("broken"))), f}, nil
+	}
+	prevLog, prevRollout := openLog, openRollout
+	t.Cleanup(func() { openLog, openRollout = prevLog, prevRollout })
+	openLog = func(path string) (io.ReadCloser, error) {
+		f, err := prevLog(path)
+		return breaking(path, f, err)
+	}
+	openRollout = func(file codex.RolloutFile) (io.ReadCloser, error) {
+		f, err := prevRollout(file)
+		return breaking(file.Path, f, err)
 	}
 }
 

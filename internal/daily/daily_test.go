@@ -660,9 +660,6 @@ func TestClaudeTotalsErrorWhenProjectsUnreadable(t *testing.T) {
 }
 
 func TestCodexTotalsErrorWhenDayDirUnreadable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a plain file where the directory goes reads as missing on Windows, so it can't stand in for an unreadable directory there")
-	}
 	root := t.TempDir()
 	now := time.Now()
 	monthDir := filepath.Join(root, "sessions", now.Format("2006"), now.Format("01"))
