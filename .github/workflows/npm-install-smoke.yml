@@ -101,10 +101,13 @@ jobs:
           echo "$out"
           test "$out" = "tacho v${{ steps.release.outputs.version }}"
       # The LTS still bundles npm 11, which only warns about a script that
-      # isn't allowed; npm 12 skips it and reports success. Pinned, as the
-      # release gate runs this too; drop the step once the LTS bundles npm 12.
+      # isn't allowed; npm 12 skips it and reports success. On every OS in
+      # release.yml's gate, on ubuntu only in CI: it takes 25s on Windows,
+      # which would make this job the slowest check of a PR. Pinned, so a new
+      # npm release can't fail the gate; drop the step once the LTS bundles
+      # npm 12.
       - name: Install and run again with npm 12
-        if: steps.release.outputs.exists == 'true'
+        if: steps.release.outputs.exists == 'true' && (matrix.os == 'ubuntu-latest' || inputs.require-release)
         run: |
           npm uninstall -g tachograph
           npx --yes npm@12.2.3 install -g "--allow-scripts=file:$TGZ" "$TGZ"
