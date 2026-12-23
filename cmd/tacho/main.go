@@ -679,6 +679,7 @@ func runStatuslineWithIO(args []string, stdin io.Reader, stdout io.Writer, now t
 	}
 	s := core.Statusline(core.Options{Now: now}, input, core.StatuslineNeeds{
 		SessionTree: render.ShowsSessionTree(tmpl),
+		DailyTotals: render.ShowsDailyTotals(tmpl),
 	})
 	cfg := config.Load()
 	fmt.Fprintln(stdout, render.Template(tmpl, s, now, style(*noColor, cfg)))

@@ -19,16 +19,20 @@ type StatuslineNeeds struct {
 	// (AddSessionTree). Every transcript of the session is read for them, and
 	// neither the default template nor most presets show one (#581).
 	SessionTree bool
+	// DailyTotals is either tool's total over today's sessions (daily). Every
+	// log written today is read for them, and neither the default template
+	// nor a preset shows one (#582).
+	DailyTotals bool
 }
 
 // Statusline returns the document a statusline render shows: the Claude row
 // built from the session JSON Claude Code pipes in (input), the rest as
-// Status serves it. The payload is snapshotted so the other renderers can
-// reuse its rate limits (the piggyback design from issue #4). The live
-// payload only knows the current session, so the Claude row keeps today's
-// all-session aggregate that Status attached. needs leaves out what the
-// template doesn't show; the snapshot then lacks it too, and Status counts it
-// again for the renderers that show it. The statusline is the only
+// Status serves it (see statuslineRows). The payload is snapshotted so the
+// other renderers can reuse its rate limits (the piggyback design from issue
+// #4). The live payload only knows the current session, so the Claude row
+// keeps today's all-session aggregate that Status attached. needs leaves out
+// what the template doesn't show; the snapshot then lacks it too, and Status
+// counts it again for the renderers that show it. The statusline is the only
 // caller; the assembly lives here, next to Status's, so a derived value added
 // to one route reaches the other (#295, #446).
 func Statusline(opts Options, input []byte, needs StatuslineNeeds) schema.Status {
@@ -53,7 +57,7 @@ func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(too
 		root := Roots(opts)[schema.ToolClaudeCode]
 		writeStatuslineSnapshot(&claudeT, opts.Now, root, lock)
 	}
-	s := Status(opts) // the codex side rides the TTL cache
+	s := statuslineRows(opts, needs)
 	for i := range s.Tools {
 		if s.Tools[i].Tool == schema.ToolClaudeCode {
 			claudeT.Daily = s.Tools[i].Daily
@@ -61,6 +65,21 @@ func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(too
 		}
 	}
 	return s
+}
+
+// statuslineRows is Status for a statusline, whose own Claude row then
+// replaces the one here: the codex side rides the TTL cache. When the cache
+// can't serve and the template shows no daily totals, the Codex row is
+// collected alone, without them. That document isn't cached: status.json's
+// other readers show the totals, so it holds complete documents only (#582).
+func statuslineRows(opts Options, needs StatuslineNeeds) schema.Status {
+	if needs.DailyTotals {
+		return Status(opts)
+	}
+	if s, ok := cachedStatus(opts); ok {
+		return s
+	}
+	return newStatus(opts, schema.Unavailable(schema.ToolClaudeCode), codexTool(opts, pricing.Load()))
 }
 
 func shouldWriteStatuslineSnapshot(input []byte, t schema.Tool) bool {

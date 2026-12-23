@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,12 +88,12 @@ func needsEnv(t *testing.T) (input []byte, now time.Time) {
 }
 
 // allNeeds asks Statusline for every value, as it always computed them.
-var allNeeds = core.StatuslineNeeds{SessionTree: true}
+var allNeeds = core.StatuslineNeeds{SessionTree: true, DailyTotals: true}
 
 // Leaving out what the template doesn't show changes nothing in the line: for
 // every preset, every tokens / cost placeholder on its own, and every
 // placeholder in one template, it is the one rendered from the complete
-// document (#581).
+// document (#581, #582).
 func TestRunStatuslineLeavesOutOnlyWhatIsNotShown(t *testing.T) {
 	input, now := needsEnv(t)
 	full := core.Statusline(core.Options{Now: now}, input, allNeeds)
@@ -136,8 +138,8 @@ func TestRunStatuslineLeavesOutOnlyWhatIsNotShown(t *testing.T) {
 }
 
 // The default template's statusline doesn't count the session's figures: the
-// snapshot it saves has none of them. The status.json it writes is still
-// complete (#581).
+// snapshot it saves has none of them (#581). A status.json, written only for
+// today's totals (#582), is still complete.
 func TestRunStatuslineSkipsSessionTree(t *testing.T) {
 	input, now := needsEnv(t)
 	figures := func(tool schema.Tool) []bool {
@@ -148,11 +150,13 @@ func TestRunStatuslineSkipsSessionTree(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
-		tmpl string
-		want bool // whether the snapshot has them
+		tmpl   string
+		want   bool // whether the snapshot has them
+		status bool // whether status.json is written
 	}{
-		{render.DefaultTemplate, false},
-		{"{claude.tokens}", true},
+		{render.DefaultTemplate, false, false},
+		{"{claude.tokens}", true, false},
+		{"{claude.tokens.all}", false, true},
 	} {
 		t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 		var out bytes.Buffer
@@ -167,10 +171,16 @@ func TestRunStatuslineSkipsSessionTree(t *testing.T) {
 		if got, want := figures(*snap), []bool{c.want, c.want, c.want}; !slices.Equal(got, want) {
 			t.Errorf("%s: snapshot has session.tokens, fallback.session_tokens, session_today = %v, want %v", c.tmpl, got, want)
 		}
+		if written := statusCacheFile(t) != ""; written != c.status {
+			t.Fatalf("%s: status.json written = %v, want %v", c.tmpl, written, c.status)
+		}
+		if !c.status {
+			continue
+		}
 		stampStatusCache(t, now)
 		s, ok := cache.ReadStatus(cache.StatusTTL, now, roots)
 		if !ok {
-			t.Fatalf("%s: status.json was not written", c.tmpl)
+			t.Fatalf("%s: status.json is not served", c.tmpl)
 		}
 		if got := figures(s.Tools[0]); slices.Contains(got, false) {
 			t.Errorf("%s: status.json has session.tokens, fallback.session_tokens, session_today = %v, want all", c.tmpl, got)
@@ -211,3 +221,108 @@ func TestStatusSameFromSnapshotWithoutSessionTree(t *testing.T) {
 		})
 	}
 }
+
+// statusCacheFile is status.json's content and modification time, "" when
+// there is none.
+func statusCacheFile(t *testing.T) string {
+	t.Helper()
+	dir, err := cache.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "status.json")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime().String() + "\n" + string(b)
+}
+
+// A template without daily totals takes the Codex row from status.json while
+// Status would, by the same checks, and collects it otherwise. It never
+// writes the file: its document lacks the totals the file's readers show. A
+// template with either tool's totals writes it as before. The snapshot is
+// saved whatever the template (#582).
+func TestRunStatuslineStatusCacheWithoutDailyTotals(t *testing.T) {
+	const live, cached = "88%", "1%" // the 5h headroom left in the rollout, and in status.json
+	for _, c := range []struct {
+		name string
+		// seed is status.json's age when the statusline runs, nil for none;
+		// edit changes what it was assembled from.
+		seed *time.Duration
+		edit func(s *schema.Status, roots map[string]string)
+		want string
+	}{
+		{"no status.json", nil, nil, live},
+		{"fresh", ptr(10 * time.Second), nil, cached},
+		{"expired", ptr(time.Minute), nil, live},
+		{"from the future", ptr(-time.Minute), nil, live},
+		{"another config dir's", ptr(time.Second), func(_ *schema.Status, roots map[string]string) { roots[schema.ToolCodex] = "/elsewhere" }, live},
+		{"another day's", ptr(time.Second), func(s *schema.Status, _ map[string]string) {
+			gen, _ := time.Parse(time.RFC3339, s.GeneratedAt)
+			s.GeneratedAt = gen.Add(-24 * time.Hour).Format(time.RFC3339)
+		}, live},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			input, now := needsEnv(t)
+			if c.seed != nil {
+				used := 99.0
+				s := core.Status(core.Options{Now: now, NoCache: true})
+				s.Tools[1].Limits[0].UsedPct = &used
+				roots := core.Roots(core.Options{})
+				if c.edit != nil {
+					c.edit(&s, roots)
+				}
+				if err := cache.WriteStatus(&s, roots); err != nil {
+					t.Fatal(err)
+				}
+				stampStatusCache(t, now.Add(-*c.seed))
+			}
+			run := func(tmpl string) string {
+				t.Helper()
+				var out bytes.Buffer
+				if code := runStatuslineWithIO([]string{"--template", tmpl, "--no-color"}, bytes.NewReader(input), &out, now); code != 0 {
+					t.Fatalf("runStatuslineWithIO exit = %d", code)
+				}
+				return strings.TrimSpace(out.String())
+			}
+
+			before := statusCacheFile(t)
+			if got := run("{codex.5h.pct}"); got != c.want {
+				t.Errorf("codex 5h = %q, want %q", got, c.want)
+			}
+			if statusCacheFile(t) != before {
+				t.Error("a template without daily totals wrote status.json")
+			}
+			if _, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, core.Roots(core.Options{})[schema.ToolClaudeCode]); !ok {
+				t.Error("the Claude snapshot was not saved")
+			}
+
+			for _, tmpl := range []string{"{claude.cost.all}", "{codex.tokens.all}"} {
+				if c.want == cached {
+					break // status.json serves these, unchanged
+				}
+				if statusCacheFile(t) != "" {
+					stampStatusCache(t, now.Add(-time.Hour)) // expired, so it is written anew
+				}
+				before = statusCacheFile(t)
+				if got := run(tmpl); !strings.HasSuffix(got, "/d") {
+					t.Errorf("%s = %q, want today's total", tmpl, got)
+				}
+				after := statusCacheFile(t)
+				if after == before || !strings.Contains(after, `"daily"`) {
+					t.Errorf("%s didn't write a complete status.json", tmpl)
+				}
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
