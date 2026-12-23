@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -382,6 +383,60 @@ func TestCollectLimitsFromLatestObservation(t *testing.T) {
 			if got.Session == nil || got.Session.Tokens == nil || got.Session.Tokens.Total != c.wantSession {
 				t.Errorf("Session.Tokens = %+v, want %d from the latest token_count", got.Session, c.wantSession)
 			}
+		})
+	}
+}
+
+// A rollout that can't be read doesn't end the search: the limits still come
+// from one visited after it. The broken link goes first or second, before and
+// after a session has been found, which are two ways to pass over it (#590).
+func TestCollectLimitsReadPastUnreadableRollout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on windows")
+	}
+	for _, c := range []struct {
+		name string
+		// How far the mtimes of the two readable rollouts (the second holds the
+		// later limits) are from the link's. That is when it was made, since
+		// nothing sets a broken link's, so the events are timed from it too.
+		firstMod, secondMod time.Duration
+		linkAt              int // the link's place in the order pickSession visits
+	}{
+		{"link visited first", -time.Hour, -2 * time.Hour, 0},
+		{"link visited second", time.Hour, -time.Hour, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, day := bucketDay(t)
+			link := filepath.Join(day, "rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000002.jsonl")
+			if err := os.Symlink(filepath.Join(root, "gone"), link); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Lstat(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := info.ModTime().Add(-3 * time.Hour) // before every mtime
+			at := func(minute int) time.Time { return start.Add(time.Duration(minute) * time.Minute) }
+			write := func(name string, minute int, used float64, mod time.Time) {
+				writeRollout(t, day, name, ctxLine(start.Format(time.RFC3339Nano), "gpt-x", "/x")+"\n"+
+					bucketTcLine(at(minute).Format(time.RFC3339Nano), "codex", int64(minute), 10080, used), mod)
+			}
+			write("rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000001.jsonl", 1, 40, info.ModTime().Add(c.firstMod))
+			write("rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000003.jsonl", 2, 50, info.ModTime().Add(c.secondMod))
+			if files, err := rolloutsByMtime(SessionsDir(root)); err != nil || len(files) != 3 || files[c.linkAt].Path != link {
+				t.Fatalf("visits %+v (%v), want the link at %d of 3", files, err, c.linkAt)
+			}
+
+			got := Collect(Options{Root: root, Now: at(4)})
+			if got.Error != nil {
+				t.Fatalf("Error = %+v, want the readable rollouts' values", got.Error)
+			}
+			var mins *int
+			var used *float64
+			if len(got.Limits) > 0 {
+				mins, used = got.Limits[0].WindowMinutes, got.Limits[0].UsedPct
+			}
+			onlyLimit(t, len(got.Limits), 10080, mins, used, 50)
 		})
 	}
 }

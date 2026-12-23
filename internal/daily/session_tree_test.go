@@ -240,6 +240,36 @@ func TestClaudeSessionTreeDedupsOlderFilesAcrossTree(t *testing.T) {
 	}
 }
 
+// The responses only an older subagent holds stay in the session's cumulative
+// tokens, each with its own breakdown, whether they are read from the file or
+// from the cache. Every response of a real subagent has a message id, and
+// they are summed apart from the lines without one (#590).
+func TestClaudeSessionTreeCountsOlderFilesOwnResponses(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	yesterday := yesterdayOf(now)
+	mainPath := filepath.Join(root, "projects", "p", "main.jsonl")
+	writeFile(t, mainPath, claudeMsgID(now, "msg_main", "req_main", 1, 2, 50, 3)+"\n", now)
+	writeFile(t, filepath.Join(root, "projects", "p", "main", "subagents", "child.jsonl"),
+		claudeMsgID(yesterday, "msg_a", "req_a", 100, 200, 4000, 30)+"\n"+
+			claudeMsgID(yesterday, "msg_b", "req_b", 1000, 2000, 50000, 400)+"\n", yesterday)
+
+	fc := &memTreeCache{m: map[string]memTreeEntry{}}
+	for pass, cache := range []TreeFileCache{nil, fc, fc} { // uncached, filling the cache, from the cache
+		cum, today, ok := ClaudeSessionTree(mainPath, now, noPrices, cache)
+		if !ok {
+			t.Fatalf("pass %d: ok = false, want true", pass)
+		}
+		if cum.Input != 53+4300+53000 || cum.CachedInput != 50+4000+50000 || cum.Output != 3+30+400 || cum.Total != 56+4330+53400 {
+			t.Errorf("pass %d: cumulative = %+v, want in %d / cached %d / out %d / total %d",
+				pass, cum, 53+4300+53000, 50+4000+50000, 3+30+400, 56+4330+53400)
+		}
+		if today.Tokens != 56 {
+			t.Errorf("pass %d: today = %d, want 56 (the main transcript's response)", pass, today.Tokens)
+		}
+	}
+}
+
 // Claude Code writes a transcript line per content block, each repeating the
 // response's usage; session.tokens counts the response once, not once per
 // block. The collector used to count it too (#375).

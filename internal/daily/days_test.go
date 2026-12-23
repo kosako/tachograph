@@ -1,6 +1,7 @@
 package daily
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -66,6 +67,48 @@ func TestClaudeDaysSplitsMessagesByDay(t *testing.T) {
 	if tot.Tokens != 330 {
 		t.Errorf("ClaudeTotals.Tokens = %d, want 330 (today's row of ClaudeDays)", tot.Tokens)
 	}
+}
+
+// A transcript last written before the window isn't read: it can't hold the
+// window's messages. So an old one that can't be read doesn't leave the total
+// unknown, and the lines of an old one aren't gone through — shown here with a
+// line no such file would have, one inside the window (#590). One last written
+// at the window's first instant can hold a message of that instant, and is.
+func TestClaudeDaysSkipsTranscriptsLastWrittenBeforeWindow(t *testing.T) {
+	now, today := daysClock()
+	newRoot := func(t *testing.T) (root, old string) {
+		root = t.TempDir()
+		proj := filepath.Join(root, "projects", "p")
+		writeFile(t, filepath.Join(proj, "live.jsonl"), claudeMsg(today.Add(time.Hour), 300, 0, 0, 30)+"\n", now)
+		old = filepath.Join(proj, "old.jsonl")
+		writeFile(t, old, claudeMsg(today.Add(time.Hour), 1000, 0, 0, 0)+"\n", today.Add(-time.Minute))
+		writeFile(t, filepath.Join(proj, "midnight.jsonl"), claudeMsg(today, 5, 0, 0, 0)+"\n", today)
+		return root, old
+	}
+	check := func(t *testing.T, root string) {
+		t.Helper()
+		got, err := ClaudeDays(root, today, DayStartFrom(today, 1), noPrices)
+		if err != nil {
+			t.Fatalf("ClaudeDays: %v", err)
+		}
+		if got[DayKey(today)].Tokens != 335 {
+			t.Errorf("Tokens = %d, want 335 without the old transcript", got[DayKey(today)].Tokens)
+		}
+	}
+	t.Run("readable", func(t *testing.T) {
+		root, _ := newRoot(t)
+		check(t, root)
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("file modes don't keep this user from reading")
+		}
+		root, old := newRoot(t)
+		if err := os.Chmod(old, 0); err != nil {
+			t.Fatal(err)
+		}
+		check(t, root)
+	})
 }
 
 // A response copied forward into a second transcript (resume) is counted
@@ -181,6 +224,42 @@ func TestCodexDaysSplitsSessionGrowthByDay(t *testing.T) {
 
 	if tot := mustCodexTotals(t, root, now, noPrices); tot.Tokens != 200 {
 		t.Errorf("CodexTotals.Tokens = %d, want 200 (today's row of CodexDays)", tot.Tokens)
+	}
+}
+
+// Each token_count's growth in cached input adds up over a day of several, and
+// the first of a day grows from the day before's last. The rollout holds no
+// per-response records, so its cumulative totals are all there is to go by
+// (#590).
+func TestCodexDaysCachedInputAddsUpWithinDay(t *testing.T) {
+	root := t.TempDir()
+	now, today := daysClock()
+	session := `{"type":"turn_context","payload":{"model":"gpt-5.5"}}` + "\n"
+	for _, e := range []struct {
+		ts              time.Time
+		in, cached, out int64
+	}{
+		{today.Add(-2 * time.Hour), 1000, 400, 100},
+		{today.Add(-1 * time.Hour), 3000, 2000, 300},
+		{today.Add(30 * time.Minute), 4000, 2600, 400},
+		{today.Add(1 * time.Hour), 7000, 5000, 700},
+	} {
+		session += fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"cached_input_tokens":%d,"output_tokens":%d,"total_tokens":%d}}}}`+"\n",
+			e.ts.Format(time.RFC3339), e.in, e.cached, e.out, e.in+e.out)
+	}
+	writeFile(t, filepath.Join(codexDayDir(root, now, 1), "rollout-2026-07-03T22-00-00-019e5933-2289-7e72-88fd-cccccccccccc.jsonl"), session, now)
+
+	got, err := CodexDays(root, DayStartFrom(today, -1), DayStartFrom(today, 1), pricing.Table{"gpt-5.5": {In: 2, Out: 8, CacheRead: 0.5}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for day, want := range map[string]Totals{
+		dayKeyBack(today, 1): {Tokens: 3300, Input: 3000, CachedInput: 2000, Output: 300, Cost: (1000*2.0 + 2000*0.5 + 300*8.0) / 1e6},
+		dayKeyBack(today, 0): {Tokens: 4400, Input: 4000, CachedInput: 3000, Output: 400, Cost: (1000*2.0 + 3000*0.5 + 400*8.0) / 1e6},
+	} {
+		if got[day] != want {
+			t.Errorf("CodexDays[%s] = %+v, want %+v", day, got[day], want)
+		}
 	}
 }
 
