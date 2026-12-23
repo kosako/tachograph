@@ -12,7 +12,8 @@ import (
 )
 
 // StatuslineNeeds says which of the values that are costly to compute the
-// statusline's template shows. Statusline leaves the others null.
+// statusline's template shows. Statusline doesn't compute the others: they are
+// null, or, for today's totals, what a status.json still fresh holds.
 type StatuslineNeeds struct {
 	// SessionTree is the figures counted from the session's transcripts:
 	// session.tokens, fallback.session_tokens and session_today

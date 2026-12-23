@@ -316,9 +316,18 @@ func TestRunStatuslineStatusCacheWithoutDailyTotals(t *testing.T) {
 				if got := run(tmpl); !strings.HasSuffix(got, "/d") {
 					t.Errorf("%s = %q, want today's total", tmpl, got)
 				}
-				after := statusCacheFile(t)
-				if after == before || !strings.Contains(after, `"daily"`) {
-					t.Errorf("%s didn't write a complete status.json", tmpl)
+				if statusCacheFile(t) == before {
+					t.Errorf("%s didn't write status.json", tmpl)
+				}
+				stampStatusCache(t, now)
+				s, ok := cache.ReadStatus(cache.StatusTTL, now, core.Roots(core.Options{}))
+				if !ok {
+					t.Fatalf("%s: status.json is not served", tmpl)
+				}
+				for _, tool := range s.Tools {
+					if tool.Daily == nil {
+						t.Errorf("%s: status.json has no daily totals for %s", tmpl, tool.Tool)
+					}
 				}
 			}
 		})
