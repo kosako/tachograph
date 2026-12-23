@@ -7,7 +7,6 @@ package jsonl
 
 import (
 	"bufio"
-	"errors"
 	"io"
 )
 
@@ -30,7 +29,7 @@ func eachLine(r *bufio.Reader, fn func(line []byte)) error {
 	var long []byte // the parts read so far of a line longer than r's buffer
 	for {
 		part, err := r.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
+		if err == bufio.ErrBufferFull && len(part) == r.Size() { // otherwise the log's reader failed with it
 			long = append(long, part...)
 			continue
 		}

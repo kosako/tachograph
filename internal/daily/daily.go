@@ -175,7 +175,7 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 	from := DayStart(now)
 	to := DayStartFrom(from, 1)
 	seenAll := map[uint64]bool{}
-	seenToday := claude.UsageSet{}
+	seenToday := map[uint64]bool{}
 	var cum Totals
 	addCum := func(key uint64, hasKey bool, t Totals) {
 		if hasKey {
@@ -187,30 +187,35 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 		cum.add(t)
 	}
 	live := func(path string) (hasUsage bool, err error) {
-		type response struct {
-			line   claude.TranscriptLine
-			totals Totals
-		}
 		// Today's responses are counted once the whole file has been read: a
 		// file whose reading fails partway adds nothing to today's portion.
 		// The cumulative figure is dropped then, so it needs no such care.
-		var todays []response
+		var todays []Totals // of the responses first seen in this file, in its order
+		inFile := map[uint64]bool{}
 		err = eachUsageLine(path, func(line claude.TranscriptLine) {
 			hasUsage = true
 			t := claudeLineTotals(line, prices)
 			key, hasKey := usageKeyHash(line)
 			addCum(key, hasKey, t)
-			if _, in := dayIn(line.Timestamp, from, to); in {
-				todays = append(todays, response{line, t})
+			if _, in := dayIn(line.Timestamp, from, to); !in {
+				return
 			}
+			if hasKey {
+				if seenToday[key] || inFile[key] {
+					return
+				}
+				inFile[key] = true
+			}
+			todays = append(todays, t)
 		})
 		if err != nil {
 			return false, err
 		}
-		for _, r := range todays {
-			if !seenToday.Dup(r.line) {
-				today.add(r.totals)
-			}
+		for key := range inFile {
+			seenToday[key] = true
+		}
+		for _, t := range todays {
+			today.add(t)
 		}
 		return hasUsage, nil
 	}

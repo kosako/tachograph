@@ -72,7 +72,6 @@ func TestEachLine(t *testing.T) {
 // two lines or within one, short or long: the line it cut is not visited, since
 // what there is of it isn't the log's.
 func TestEachLineReadError(t *testing.T) {
-	broken := errors.New("broken")
 	for _, c := range []struct {
 		name, text string
 		want       []string
@@ -81,12 +80,16 @@ func TestEachLineReadError(t *testing.T) {
 		{"between lines", "a\nb\n", []string{"a", "b"}},
 		{"within a line", "a\nb", []string{"a"}},
 		{"within a long line", "a\n" + strings.Repeat("x", 100), []string{"a"}},
+		{"after a full buffer", "a\n" + strings.Repeat("x", 32), []string{"a"}},
 	} {
-		var got []string
-		r := io.MultiReader(strings.NewReader(c.text), iotest.ErrReader(broken))
-		err := eachLine(bufio.NewReaderSize(r, 16), func(line []byte) { got = append(got, string(line)) })
-		if !errors.Is(err, broken) || !slices.Equal(got, c.want) {
-			t.Errorf("%s: lines %q, error %v, want %q and the reader's error", c.name, got, err, c.want)
+		// The second is the error by which bufio itself says that a line goes on.
+		for _, broken := range []error{errors.New("broken"), bufio.ErrBufferFull} {
+			var got []string
+			r := io.MultiReader(strings.NewReader(c.text), iotest.ErrReader(broken))
+			err := eachLine(bufio.NewReaderSize(r, 16), func(line []byte) { got = append(got, string(line)) })
+			if !errors.Is(err, broken) || !slices.Equal(got, c.want) {
+				t.Errorf("%s: lines %q, error %v, want %q and the reader's error %v", c.name, got, err, c.want, broken)
+			}
 		}
 	}
 }
