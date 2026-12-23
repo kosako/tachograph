@@ -73,9 +73,15 @@ func FuzzUsageLines(f *testing.F) {
 	for _, c := range lastUsageLineCases() {
 		f.Add([]byte(c.in))
 	}
+	for _, c := range eachCallCases() {
+		f.Add([]byte(c.line()))
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		var lines []TranscriptLine
-		EachUsageLine(b, func(l TranscriptLine) { lines = append(lines, l) })
+		EachUsageLine(b, func(l TranscriptLine) {
+			l.Message.EachCall(func(string, *Usage) {})
+			lines = append(lines, l)
+		})
 		last, ok := lastUsageLine(b)
 		if ok != (len(lines) > 0) {
 			t.Fatalf("lastUsageLine found a line: %v, EachUsageLine visited %d", ok, len(lines))

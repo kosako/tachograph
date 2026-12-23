@@ -250,7 +250,7 @@ tacho config set notify.thresholds ""         # オフ(既定)
 
 ### コスト料金表(概算・上書き可)
 
-メニューバー / ドロップダウンの `cost` / `tokens`(ステータスラインでは `cost.all` / `tokens.all`)は**当日の全セッション合計**です(`tokens` は cache read を含む課金対象トークンで、`cost` と同じ分母)。Claude Code は通常セッションに加え、その配下の subagents / workflows transcript も集計します。コストはモデル別の料金表(トークン×単価)から推定します。料金は正確ではなく目安なので、`~/.config/tachograph/pricing.json` で上書き・追加できます(単位はUSD/100万トークン):
+メニューバー / ドロップダウンの `cost` / `tokens`(ステータスラインでは `cost.all` / `tokens.all`)は**当日の全セッション合計**です(`tokens` は cache read を含む課金対象トークンで、`cost` と同じ分母)。Claude Code は通常セッションに加え、その配下の subagents / workflows transcript も集計します。応答の途中で advisor(別のモデルへの相談)が呼ばれた分も、相談先のモデルの標準単価で数えます。コストはモデル別の料金表(トークン×単価)から推定します。料金は正確ではなく目安なので、`~/.config/tachograph/pricing.json` で上書き・追加できます(単位はUSD/100万トークン):
 
 ```json
 {
