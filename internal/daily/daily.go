@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -687,10 +688,11 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// A session resumed inside the window carries its cumulative forward
 	// from an earlier file last written before the window opened; that file
 	// holds the delta base (the last pre-window snapshot). Only files sharing
-	// a session id seen in the window can contribute, so only those are read.
+	// a session id used in the window can contribute, so only those are read:
+	// a rollout written since the window opened may hold nothing of it.
 	for _, f := range bases {
 		id, ok := codex.SessionID(filepath.Base(f.Path))
-		if !ok || bySession[id] == nil {
+		if !ok || bySession[id] == nil || !bySession[id].usedBefore(to) {
 			continue
 		}
 		ro, err := codexRolloutUsage(f, from)
@@ -712,6 +714,12 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 		}
 	}
 	return out, nil
+}
+
+// usedBefore reports whether the session has a snapshot of the window ending at
+// to: without one it has no usage to take a delta base for.
+func (ro *codexRollout) usedBefore(to time.Time) bool {
+	return slices.ContainsFunc(ro.events, func(e codexTC) bool { return e.ts.Before(to) })
 }
 
 // dayOfDir is the day whose rollouts the day directory dir (codex.DayDir)

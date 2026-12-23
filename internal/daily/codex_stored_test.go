@@ -323,8 +323,9 @@ func TestCodexDaysDamagedCompressedRolloutIsUnknown(t *testing.T) {
 	now, today := daysClock()
 	pinTimeNow(t, now)
 	at := func(back int) string { return today.AddDate(0, 0, -back).Add(time.Hour).Format(time.RFC3339) }
-	const id = "019e5933-2289-7e72-88fd-cccccccccccc"
+	const id, other = "019e5933-2289-7e72-88fd-cccccccccccc", "019e5933-2289-7e72-88fd-dddddddddddd"
 	old := storedRollout{10, 10, id, codexSessionAt([2]any{at(10), 100})}
+	yesterday := storedRollout{1, 1, other, codexSessionAt([2]any{at(1), 7})}
 	frame := zsttest.Frame([]byte(old.text))
 	for name, b := range map[string][]byte{
 		"empty":         {},
@@ -332,25 +333,27 @@ func TestCodexDaysDamagedCompressedRolloutIsUnknown(t *testing.T) {
 		"not Zstandard": []byte(old.text),
 	} {
 		for _, c := range []struct {
-			what    string
-			resumed string // the id of a rollout written today
-			days    int
-			unknown bool
+			what     string
+			again    *storedRollout // the session's later rollout
+			from, to int            // the window's first and last day, by days ago
+			unknown  bool
 		}{
-			{"in the window", "", 15, true},
-			{"before the window", "", 7, false},
-			{"before the window, its session resumed", id, 7, true},
-			{"before the window, another session", "019e5933-2289-7e72-88fd-dddddddddddd", 7, false},
+			{"in the window", nil, 14, 0, true},
+			{"before the window", nil, 6, 0, false},
+			{"before the window, its session resumed", &storedRollout{0, 0, id, codexSessionAt([2]any{at(0), 150})}, 6, 0, true},
+			{"before the window, its session resumed on the last day", &storedRollout{1, 1, id, codexSessionAt([2]any{at(1), 150})}, 6, 1, true},
+			{"before the window, its session resumed after it", &storedRollout{0, 0, id, codexSessionAt([2]any{at(0), 150})}, 6, 1, false},
+			{"before the window, as all its session used", &storedRollout{9, 0, id, codexSessionAt([2]any{at(9), 150})}, 6, 0, false},
 		} {
 			root := t.TempDir()
 			writeFile(t, old.path(root, now)+".zst", string(b), old.mod(now))
-			if c.resumed != "" {
-				r := storedRollout{0, 0, c.resumed, codexSessionAt([2]any{at(0), 150})}
-				writeFile(t, r.path(root, now), r.text, r.mod(now))
+			writeFile(t, yesterday.path(root, now), yesterday.text, yesterday.mod(now))
+			if c.again != nil {
+				writeFile(t, c.again.path(root, now), c.again.text, c.again.mod(now))
 			}
-			got, err := CodexDays(root, DayStartFrom(today, -(c.days-1)), DayStartFrom(today, 1), noPrices)
-			if (err != nil) != c.unknown {
-				t.Errorf("%s, %s: %v, %v, want an error: %v", name, c.what, got, err, c.unknown)
+			got, err := CodexDays(root, DayStartFrom(today, -c.from), DayStartFrom(today, 1-c.to), noPrices)
+			if (err != nil) != c.unknown || err == nil && got[dayKeyBack(today, 1)].Tokens != 7 {
+				t.Errorf("%s, %s: %v, %v, want an error: %v, or 7 yesterday", name, c.what, got, err, c.unknown)
 			}
 		}
 	}
