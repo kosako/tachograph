@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -119,6 +120,12 @@ func TestReportDataSourcesUnlistable(t *testing.T) {
 			return os.Mkdir(dir, 0o000)
 		},
 		"a file": func(dir string) error { return os.WriteFile(dir, nil, 0o644) },
+		"a pipe": func(dir string) error {
+			if runtime.GOOS == "windows" {
+				return errors.ErrUnsupported
+			}
+			return exec.Command("mkfifo", dir).Run()
+		},
 		"a dangling link": func(dir string) error {
 			err := os.Symlink(dir+"-gone", dir)
 			if err != nil && runtime.GOOS == "windows" {

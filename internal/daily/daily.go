@@ -662,6 +662,9 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// session's own delta base isn't skipped by ordering.
 	for _, f := range old {
 		info, err := statRollout(f)
+		if errors.Is(err, codex.ErrNoRollout) {
+			continue
+		}
 		if err != nil && f.Mod.IsZero() {
 			return nil, err // its first look: not known to be old
 		}
@@ -674,9 +677,6 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 			// surfaces the failure.
 			bases = append(bases, f)
 			continue
-		}
-		if info.IsDir() {
-			continue // no rollout, only named like a compressed one
 		}
 		if info.ModTime().Before(from) {
 			bases = append(bases, f)
@@ -698,10 +698,10 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 		if !ok || bySession[id] == nil || !bySession[id].usedBefore(to) {
 			continue
 		}
-		if info, err := statRollout(f); err == nil && info.IsDir() {
-			continue // as above: the compressed ones come here without a look
-		}
 		ro, err := codexRolloutUsage(f, from)
+		if errors.Is(err, codex.ErrNoRollout) {
+			continue
+		}
 		if err != nil {
 			return nil, err // unknown totals; callers keep daily null, not 0
 		}

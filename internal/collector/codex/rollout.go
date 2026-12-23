@@ -106,14 +106,42 @@ func archivedFrom(sessions, name string) string {
 	return DayDir(sessions, start)
 }
 
-// Stat is os.Stat of the rollout, wherever it is by now.
-func (f RolloutFile) Stat() (os.FileInfo, error) {
-	return f.stat(os.Stat)
+// ErrNoRollout is the error for a directory named like a rollout.
+var ErrNoRollout = errors.New("a directory, not a rollout")
+
+// lookAt is os.Stat of a path at which a rollout can be. Nothing there is
+// fs.ErrNotExist, and a directory is ErrNoRollout: neither can stand for a
+// rollout. Anything else that can't be read as a file, like a link that leads
+// nowhere or to a directory, can, so it is a failure of its own. A pipe is one
+// too, which os.Open would wait on.
+func lookAt(path string) (fs.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err == nil && info.IsDir() {
+		return nil, &fs.PathError{Op: "stat", Path: path, Err: ErrNoRollout}
+	}
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		if info, err = os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			err = &fs.PathError{Op: "stat", Path: path, Err: errors.New("a link that leads nowhere")}
+		}
+	}
+	if err == nil && info.Mode()&(fs.ModeDir|fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice) != 0 {
+		err = &fs.PathError{Op: "stat", Path: path, Err: errors.New("not a file")}
+	}
+	return info, err
 }
 
-func (f RolloutFile) stat(stat func(string) (os.FileInfo, error)) (info os.FileInfo, err error) {
+// openAt is os.Open of a path at which a rollout can be (lookAt).
+func openAt(path string) (*os.File, error) {
+	if _, err := lookAt(path); err != nil {
+		return nil, err
+	}
+	return os.Open(path)
+}
+
+// Stat is os.Stat of the rollout, wherever it is by now.
+func (f RolloutFile) Stat() (info os.FileInfo, err error) {
 	_, err = f.find(func(path string) (err error) {
-		info, err = stat(path)
+		info, err = lookAt(path)
 		return err
 	})
 	return info, err
@@ -124,7 +152,7 @@ func (f RolloutFile) stat(stat func(string) (os.FileInfo, error)) (info os.FileI
 func (f RolloutFile) Open() (io.ReadCloser, error) {
 	var file *os.File
 	path, err := f.find(func(path string) (err error) {
-		file, err = os.Open(path)
+		file, err = openAt(path)
 		return err
 	})
 	if err != nil {
@@ -147,14 +175,15 @@ func (f RolloutFile) Open() (io.ReadCloser, error) {
 	return nil, err
 }
 
-// find calls try with each of the rollout's places until there is a file at
-// one, and returns that path. The error is the one for the path the rollout
-// was listed at when it is at none.
+// find calls try, which looks at the path with lookAt, with each of the
+// rollout's places until there is something at one that can stand for it, and
+// returns that path. The error is the one for the path the rollout was listed
+// at when it is at none.
 func (f RolloutFile) find(try func(path string) error) (string, error) {
 	var gone error
 	for _, path := range f.places() {
 		err := try(path)
-		if err == nil || !errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrNoRollout) {
 			return path, err
 		}
 		if gone == nil || path == f.Path {
@@ -224,7 +253,7 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 		if statCompressed || !f.Compressed() {
 			info, err := e.Info()
 			if errors.Is(err, fs.ErrNotExist) {
-				info, err = f.stat(os.Lstat) // as Info is: a dangling link is no failure
+				info, err = f.Stat()
 			}
 			if err != nil {
 				failed.add(err)
@@ -344,6 +373,13 @@ var (
 func readNames(dir string) ([]fs.DirEntry, error) {
 	if runtime.GOOS == "windows" {
 		return os.ReadDir(dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() { // os.Open waits on a pipe
+		return nil, &fs.PathError{Op: "readdir", Path: dir, Err: errors.New("not a directory")}
 	}
 	f, err := os.Open(dir)
 	if err != nil {

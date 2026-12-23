@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -125,10 +126,11 @@ func TestCollectErrorWhenADirectoryIsUnlistable(t *testing.T) {
 		for what, put := range map[string]func(string) error{
 			"a file":          func(path string) error { return os.WriteFile(path, nil, 0o644) },
 			"a dangling link": func(path string) error { return os.Symlink(path+"-gone", path) },
+			"a pipe":          mkfifo,
 		} {
 			root := t.TempDir()
 			if err := put(dir(root)); err != nil {
-				t.Logf("no %s: %v", what, err)
+				cantPut(t, what, err)
 				continue
 			}
 			if dir(root) == SessionsDir(root) {
@@ -453,37 +455,121 @@ func (e countedEntry) Info() (fs.FileInfo, error) { return e.count().Info() }
 func (e countedEntry) IsDir() bool                { return e.count().IsDir() }
 func (e countedEntry) Type() fs.FileMode          { return e.count().Type() }
 
-// Wherever a rollout was listed and whatever Codex left of it since, the plain
-// file is the one read, as it is the one listed.
-func TestRolloutFilePlainBeforeCompressed(t *testing.T) {
-	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
-	for there := range 1 << 4 {
-		root := t.TempDir()
-		day := filepath.Join(SessionsDir(root), "2026", "05", "23")
-		mkdirs(t, day, ArchivedDir(root))
-		places := []string{
-			filepath.Join(day, name),
-			filepath.Join(ArchivedDir(root), name),
-			filepath.Join(day, name+".zst"),
-			filepath.Join(ArchivedDir(root), name+".zst"),
+// oddities are what can be at the path of a rollout besides a file, and what
+// that makes of it: a directory is passed over, a link to a file is one, and
+// the rest can't be read.
+var oddities = []struct {
+	name string
+	put  func(path string) error
+	is   string
+}{
+	{"a directory", func(path string) error { return os.Mkdir(path, 0o755) }, "passed over"},
+	{"a link to a file", func(path string) error {
+		if err := os.WriteFile(path+"-target", stored(path), 0o644); err != nil {
+			return err
 		}
-		var want string
-		for i, path := range places {
-			if there&(1<<i) != 0 {
-				writeRollout(t, filepath.Dir(path), filepath.Base(path), "{}", time.Now())
-				if want == "" {
-					want = path
+		return os.Symlink(path+"-target", path)
+	}, "read"},
+	{"a link that leads nowhere", func(path string) error { return os.Symlink(path+"-gone", path) }, "unreadable"},
+	{"a link to a directory", func(path string) error { return os.Symlink(filepath.Dir(path), path) }, "unreadable"},
+	{"a pipe", mkfifo, "unreadable"},
+}
+
+// stored is the content of the rollout at path, which tells the path.
+func stored(path string) []byte {
+	if filepath.Ext(path) == ".zst" {
+		return zsttest.Frame([]byte(path))
+	}
+	return []byte(path)
+}
+
+// cantPut lets a test go on without what: a link needs privileges on Windows,
+// which has no pipes there at all.
+func cantPut(t *testing.T, what string, err error) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Fatalf("%s: %v", what, err)
+	}
+	t.Logf("no %s: %v", what, err)
+}
+
+func mkfifo(path string) error {
+	if runtime.GOOS == "windows" {
+		return errors.ErrUnsupported
+	}
+	return exec.Command("mkfifo", path).Run()
+}
+
+// Wherever a rollout was listed and whatever is by now at the places it can be
+// at, the plain file is the one read, as it is the one listed. What is there
+// without being readable isn't taken for its absence, nor waited on.
+func TestRolloutFileWhateverIsThere(t *testing.T) {
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	for _, odd := range oddities {
+		if err := odd.put(filepath.Join(t.TempDir(), "x")); err != nil {
+			cantPut(t, odd.name, err)
+			continue
+		}
+		for n := range 3 * 3 * 3 * 3 { // each place has nothing, a file, or the oddity
+			root := t.TempDir()
+			day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+			mkdirs(t, day, ArchivedDir(root))
+			places := []string{
+				filepath.Join(day, name),
+				filepath.Join(ArchivedDir(root), name),
+				filepath.Join(day, name+".zst"),
+				filepath.Join(ArchivedDir(root), name+".zst"),
+			}
+			at, is := "", "gone" // the first place that isn't passed over
+			for i, path := range places {
+				var err error
+				here := "passed over"
+				switch n / []int{1, 3, 9, 27}[i] % 3 {
+				case 1:
+					here, err = "read", os.WriteFile(path, stored(path), 0o644)
+				case 2:
+					here, err = odd.is, odd.put(path)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if at == "" && here != "passed over" {
+					at, is = path, here
 				}
 			}
-		}
-		for _, listed := range places {
-			got, err := RolloutFile{Path: listed, Day: day}.find(func(path string) error {
-				_, err := os.Stat(path)
-				return err
-			})
-			var gone *fs.PathError
-			if got != want || want == "" && (!errors.As(err, &gone) || gone.Path != listed) || want != "" && err != nil {
-				t.Errorf("listed at %s, there %04b: %q, %v, want %q", listed, there, got, err, want)
+			for i, listed := range places {
+				is := is
+				if is == "gone" && odd.is == "passed over" && n/[]int{1, 3, 9, 27}[i]%3 == 2 {
+					is = "no rollout"
+				}
+				f := RolloutFile{Path: listed, Day: day}
+				_, statErr := f.Stat()
+				r, openErr := f.Open()
+				var got []byte
+				if openErr == nil {
+					got, openErr = io.ReadAll(r)
+					r.Close()
+				}
+				for call, err := range map[string]error{"Stat": statErr, "Open": openErr} {
+					gone, none := errors.Is(err, fs.ErrNotExist), errors.Is(err, ErrNoRollout)
+					var ok bool
+					switch is {
+					case "read":
+						ok = err == nil
+					case "unreadable":
+						ok = err != nil && !gone && !none
+					case "gone":
+						ok = gone
+					case "no rollout":
+						ok = none
+					}
+					if !ok {
+						t.Errorf("%s, case %d, listed at %d: %s: %v, want %s", odd.name, n, i, call, err, is)
+					}
+				}
+				if is == "read" && string(got) != at {
+					t.Errorf("%s, case %d, listed at %d: read %q, want %s", odd.name, n, i, got, at)
+				}
 			}
 		}
 	}
@@ -515,6 +601,32 @@ func TestSessionIDOfCompressedRollout(t *testing.T) {
 	} {
 		if id, ok := SessionID(name); ok != want || ok && id != storedID {
 			t.Errorf("SessionID(%s) = %q, %v, want %v", name, id, ok, want)
+		}
+	}
+}
+
+// A rollout that isn't a file can't be read: it doesn't keep the current
+// session, an older one, from being shown, and isn't waited on.
+func TestCollectRolloutThatIsNoFile(t *testing.T) {
+	now := time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
+	for _, odd := range oddities {
+		if odd.is != "unreadable" {
+			continue
+		}
+		root := t.TempDir()
+		day := filepath.Join(SessionsDir(root), "2026", "05", "24")
+		mkdirs(t, day)
+		if err := odd.put(filepath.Join(day, "rollout-2026-05-24T11-00-00-"+revertID+".jsonl")); err != nil {
+			cantPut(t, odd.name, err)
+			continue
+		}
+		if got := Collect(Options{Root: root, Now: now}); got.Error == nil || got.Error.Code != "read_error" {
+			t.Errorf("only %s: %+v, want a read_error", odd.name, got)
+		}
+		writeRollout(t, day, "rollout-2026-05-24T10-00-00-"+storedID+".jsonl",
+			`{"timestamp":"2026-05-24T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1,"total_tokens":1}}}}`+"\n", now.Add(-time.Hour))
+		if got := Collect(Options{Root: root, Now: now}); got.Error != nil || got.Session == nil || got.Session.ID == nil || *got.Session.ID != storedID {
+			t.Errorf("%s besides a session: %+v, want the session", odd.name, got)
 		}
 	}
 }

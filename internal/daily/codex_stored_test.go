@@ -1,10 +1,12 @@
 package daily
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -594,19 +596,106 @@ func TestCodexTotalsErrorWhenADirectoryIsUnlistable(t *testing.T) {
 		if got := mustCodexTotals(t, root, now, noPrices).Tokens; got != 100 {
 			t.Errorf("without %s: %d, want 100", c.name, got)
 		}
-		writeFile(t, c.dir(root), "not a directory", now)
-		if got, err := CodexTotals(root, now, noPrices); err == nil {
-			t.Errorf("a file in place of %s: %+v, want an error", c.name, got)
+		for what, put := range map[string]func(path string) error{
+			"a file":          func(path string) error { return os.WriteFile(path, nil, 0o644) },
+			"a dangling link": func(path string) error { return os.Symlink(path+"-gone", path) },
+			"a pipe":          mkfifo,
+		} {
+			if err := os.MkdirAll(filepath.Dir(c.dir(root)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := put(c.dir(root)); err != nil {
+				cantPut(t, what, err)
+				continue
+			}
+			if got, err := CodexTotals(root, now, noPrices); err == nil {
+				t.Errorf("%s in place of %s: %+v, want an error", what, c.name, got)
+			}
+			if err := os.Remove(c.dir(root)); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := os.Remove(c.dir(root)); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(filepath.Join(root, "gone"), c.dir(root)); err != nil {
-			t.Log("no symlinks:", err)
+	}
+}
+
+// cantPut lets a test go on without what: a link needs privileges on Windows,
+// which has no pipes there at all.
+func cantPut(t *testing.T, what string, err error) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Fatalf("%s: %v", what, err)
+	}
+	t.Logf("no %s: %v", what, err)
+}
+
+func mkfifo(path string) error {
+	if runtime.GOOS == "windows" {
+		return errors.ErrUnsupported
+	}
+	return exec.Command("mkfifo", path).Run()
+}
+
+// A thread resumed today carries on from its rollout of 10 days ago. Whatever
+// else is at the places that one can be at, the day's use is what was added to
+// it, or unknown when it can't be read, over any window.
+func TestCodexDaysWhateverIsAtTheBase(t *testing.T) {
+	now, today := daysClock()
+	pinTimeNow(t, now)
+	at := func(back int) string { return today.AddDate(0, 0, -back).Add(time.Hour).Format(time.RFC3339) }
+	const id = "019e5933-2289-7e72-88fd-cccccccccccc"
+	base := storedRollout{10, 10, id, codexSessionAt([2]any{at(10), 100})}
+	resumed := storedRollout{0, 0, id, codexSessionAt([2]any{at(0), 150})}
+	for _, odd := range []struct {
+		name string
+		put  func(path string) error
+		read bool // stands for the rollout, unreadable
+	}{
+		{"a directory", func(path string) error { return os.Mkdir(path, 0o755) }, false},
+		{"a dangling link", func(path string) error { return os.Symlink(path+"-gone", path) }, true},
+		{"a link to a directory", func(path string) error { return os.Symlink(filepath.Dir(path), path) }, true},
+		{"a pipe", mkfifo, true},
+	} {
+		if err := odd.put(filepath.Join(t.TempDir(), "x")); err != nil {
+			cantPut(t, odd.name, err)
 			continue
 		}
-		if got, err := CodexTotals(root, now, noPrices); err == nil {
-			t.Errorf("a dangling link in place of %s: %+v, want an error", c.name, got)
+		for n := range 3 * 3 * 3 * 3 { // each place has nothing, the rollout, or the oddity
+			root := t.TempDir()
+			writeFile(t, resumed.path(root, now), resumed.text, resumed.mod(now))
+			plain, archived := base.path(root, now), filepath.Join(root, "archived_sessions", base.name(now))
+			for _, path := range []string{plain, archived} {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := int64(150) // the base is nowhere
+			for i, path := range []string{plain, archived, plain + ".zst", archived + ".zst"} {
+				switch n / []int{1, 3, 9, 27}[i] % 3 {
+				case 1:
+					text := base.text
+					if filepath.Ext(path) == ".zst" {
+						text = string(zsttest.Frame([]byte(text)))
+					}
+					writeFile(t, path, text, base.mod(now))
+					if want == 150 {
+						want = 50
+					}
+				case 2:
+					if err := odd.put(path); err != nil {
+						t.Fatal(err)
+					}
+					if want == 150 && odd.read {
+						want = -1
+					}
+				}
+			}
+			// The base's mtime isn't read, is, and is inside the window.
+			for _, days := range []int{1, 8, 15} {
+				got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), noPrices)
+				if want < 0 && err == nil || want >= 0 && (err != nil || got[DayKey(now)].Tokens != want) {
+					t.Errorf("%s, case %d, %d days: %v, %v, want %d today (-1: an error)", odd.name, n, days, got, err, want)
+				}
+			}
 		}
 	}
 }

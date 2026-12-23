@@ -38,8 +38,7 @@ func Collect(opts Options) schema.Tool {
 
 	res := pickSession(SessionsDir(root))
 	if res.tc == nil && errors.Is(res.readErr, fs.ErrNotExist) {
-		// One archived between being listed and read isn't listed any more; a
-		// dangling link still is, and fails again.
+		// One archived between being listed and read isn't listed any more.
 		res = pickSession(SessionsDir(root))
 	}
 	if res.tc == nil {
@@ -61,8 +60,8 @@ func Collect(opts Options) schema.Tool {
 		// show nor limits (#583).
 		stored, err := ListAllRollouts(root, false)
 		t.Available = slices.ContainsFunc(stored, func(f RolloutFile) bool {
-			info, err := f.Stat()
-			return err != nil || !info.IsDir() // one named like a rollout isn't one
+			_, err := f.Stat()
+			return !errors.Is(err, ErrNoRollout)
 		})
 		if !t.Available && err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return errTool("read_error", err.Error())
@@ -283,7 +282,7 @@ func errTool(code, msg string) schema.Tool {
 // first (partial) one unless the read reached the file's start, which whole
 // reports.
 func tailLines(path string, end, size int64) (lines [][]byte, whole bool, readEnd int64, err error) {
-	f, err := os.Open(path)
+	f, err := openAt(path)
 	if err != nil {
 		return nil, false, 0, err
 	}
