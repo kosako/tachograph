@@ -12,8 +12,10 @@ const binPath = path.join(__dirname, binary);
 
 if (!fs.existsSync(binPath)) {
   console.error(
-    "tachograph: binary not found — the postinstall download may have failed.\n" +
-      "Reinstall (npm i -g tachograph), or install from source:\n" +
+    "tachograph: binary not found — the postinstall download failed, or npm didn't run it\n" +
+      "(npm 12 and later skip install scripts that aren't allowed). Reinstall:\n" +
+      "  npm install -g --allow-scripts=tachograph tachograph@latest\n" +
+      "or install from source:\n" +
       "  go install github.com/kosako/tachograph/cmd/tacho@latest",
   );
   process.exit(1);

@@ -358,6 +358,8 @@ test("launcher exits 1 with the reinstall hint when the binary is missing", () =
   const r = runLauncher(null);
   assert.strictEqual(r.status, 1);
   assert.match(r.stderr, /tachograph: binary not found/);
+  // A plain reinstall leaves npm 12 without the binary again (#578).
+  assert.match(r.stderr, /^  npm install -g --allow-scripts=tachograph tachograph@latest$/m);
   assert.match(r.stderr, /go install github\.com\/kosako\/tachograph\/cmd\/tacho@latest/);
 });
 

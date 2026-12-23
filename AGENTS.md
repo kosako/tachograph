@@ -91,6 +91,11 @@ npm_config_cache="$(mktemp -d)" npm pack --dry-run
   `npm/package.json` declares (`>=N`, read from the file and run as exactly
   `N.0.0`) and on the current LTS, in `npm-install-smoke.yml`'s ubuntu job.
   When raising the floor, update the Node version in `npm/README.md` too.
+- The same workflow installs the packed wrapper with the LTS's npm and again
+  with a pinned npm 12 (`12.2.3`), which skips install scripts that aren't
+  allowed. The install commands in the READMEs, `npm/README.md`, and the
+  launcher's hint all pass `--allow-scripts=tachograph`; keep them in step
+  (#578).
 - `.github/repo-baseline.json` lists, by check-run name, the PR checks the
   default branch requires (`required_checks`). When renaming or removing a CI
   job listed there, update the list in the same change.

@@ -86,10 +86,28 @@ jobs:
         working-directory: npm
         run: |
           npm pack
-          npm install -g "./tachograph-${{ steps.release.outputs.version }}.tgz"
+          # npm 12 runs only the install scripts it is told to allow (#578).
+          # A package given as a file is allowed by that file's absolute path,
+          # not by the name users give for the published one; node resolves
+          # it, as Git Bash's own form (/d/a/...) isn't npm's on Windows.
+          tgz="$(node -p 'path.resolve(process.argv[1])' "tachograph-${{ steps.release.outputs.version }}.tgz")"
+          echo "TGZ=$tgz" >> "$GITHUB_ENV"
+          npm --version
+          npm install -g "--allow-scripts=file:$tgz" "$tgz"
       - name: Run the installed binary
         if: steps.release.outputs.exists == 'true'
         run: |
+          out="$(tacho version)"
+          echo "$out"
+          test "$out" = "tacho v${{ steps.release.outputs.version }}"
+      # The LTS still bundles npm 11, which only warns about a script that
+      # isn't allowed; npm 12 skips it and reports success. Pinned, as the
+      # release gate runs this too; drop the step once the LTS bundles npm 12.
+      - name: Install and run again with npm 12
+        if: steps.release.outputs.exists == 'true'
+        run: |
+          npm uninstall -g tachograph
+          npx --yes npm@12.2.3 install -g "--allow-scripts=file:$TGZ" "$TGZ"
           out="$(tacho version)"
           echo "$out"
           test "$out" = "tacho v${{ steps.release.outputs.version }}"
