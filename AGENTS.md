@@ -36,6 +36,11 @@
     resolves the agents' data directories (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
   - `internal/jsonl` goes through a log line by line without holding it in
     memory (#580); the aggregates read every transcript and rollout with it.
+  - `internal/zst` decompresses the rollouts Codex has compressed, with the
+    standard library's Zstandard reader, which only `debug/elf` gives access
+    to (#583). Its test fails if a Go release changes that. The aggregates
+    read those rollouts; the session and the limits come from the plain ones.
+    `internal/zst/zsttest` is test-only.
   - `internal/daily` computes daily aggregates; `internal/pricing` holds the
     approximate price table and its `pricing.json` override.
   - `internal/core` assembles schema output, the statusline's too (from

@@ -70,6 +70,35 @@ func TestReportJSONLTree(t *testing.T) {
 	}
 }
 
+// Without a plain rollout, doctor asks to run Codex once — unless there are
+// compressed or archived ones, which it says what they are for (#583).
+func TestReportDataSourcesCodexHint(t *testing.T) {
+	const once = "run Codex once, or set CODEX_HOME"
+	for _, c := range []struct{ name, file, want string }{
+		{"none", "", once},
+		{"compressed", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-a.jsonl.zst", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"archived", "archived_sessions/rollout-2026-05-10T10-00-00-a.jsonl", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"plain", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-a.jsonl", "present (1 .jsonl"},
+	} {
+		root := t.TempDir()
+		t.Setenv("CODEX_HOME", root)
+		if c.file != "" {
+			p := filepath.Join(root, filepath.FromSlash(c.file))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
+		_, line, _ := strings.Cut(out, "Codex sessions:")
+		if !strings.Contains(line, c.want) || strings.Contains(line, once) != (c.want == once) {
+			t.Errorf("%s: Codex sessions:%s want %q", c.name, line, c.want)
+		}
+	}
+}
+
 // doctor's current-status lines tell a tool that isn't found, one that
 // errors, one that is ok, and one whose reading is stale apart (#445).
 func TestReportToolStatus(t *testing.T) {

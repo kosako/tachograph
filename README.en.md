@@ -577,11 +577,16 @@ note: recomputed from the logs still on disk; days past Claude Code's transcript
   with no logs) and `--` when they can't. The tools shown follow the `tools`
   setting.
 - **tacho stores no history.** Every call recomputes from the Claude Code
-  transcripts and Codex session logs (a few seconds for 30 days), so the
-  table only ever shows what is still on disk: a day whose transcripts
+  transcripts and Codex session logs (a few seconds for 30 days, or over ten
+  when there are many compressed Codex logs to decompress), so the table only
+  ever shows what is still on disk: a day whose transcripts
   Claude Code has deleted past its retention period reads smaller than it
   was (that is what the footnote warns about). For long-term retention or
   analysis, use a dedicated tool.
+- Logs that Codex has compressed (`.jsonl.zst`, about 7 days after the last
+  write) and those of archived threads (`archived_sessions`) count too. Both
+  are used only for the daily totals and this table, not for the limits, the
+  model, or the current session.
 - `--` means that tool's logs could not be read (unknown); 0 means the logs
   hold no usage. Cost is `--` on a day with usage whose estimated cost is 0
   (no priced model, or every rate it used is 0), and
@@ -597,9 +602,10 @@ logs non-invasively for display everywhere else.
 
 ## Which variants are covered?
 
-tachograph reads local logs (`~/.claude/projects`, `~/.codex/sessions`, or
-`projects` / `sessions` under `CLAUDE_CONFIG_DIR` / `CODEX_HOME` when set).
-Anything that writes there — terminal, desktop, or IDE — is counted.
+tachograph reads local logs (`~/.claude/projects`, `~/.codex/sessions`, and
+`~/.codex/archived_sessions`, or the directories of the same names under
+`CLAUDE_CONFIG_DIR` / `CODEX_HOME` when set). Anything that writes there —
+terminal, desktop, or IDE — is counted.
 
 | | Tokens / cost (today) | Rate limits / context |
 |---|---|---|

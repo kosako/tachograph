@@ -98,7 +98,7 @@
 
 | フィールド | 規約 |
 |---|---|
-| `available` | データソース自体の有無。`false` のときデータ由来の nullable フィールドはすべて null(`tool` / `available` / `stale` などの必須フィールドは除く) |
+| `available` | データソース自体の有無。`false` のときデータ由来の nullable フィールドはすべて null(`tool` / `available` / `stale` などの必須フィールドは除く)。Codex のログが圧縮されたものかアーカイブされたものだけのときは、`available: true`・`backend: "unknown"` で、`daily` 以外のデータ由来フィールドは null になる(#583) |
 | `error` | 取得を試みて失敗したときのみ非null。`available:false`(未インストール等)はエラーではない。非null のときは `available: true`・`backend: "unknown"` で、他のデータ由来フィールド(`daily` / `session_today` を含む)はすべて null。`code` は現状 `home_dir` / `read_error`(両ツール)、`no_usage`(Claude)、`no_token_count`(Codex) |
 | `stale` | `collected_at` が古いとき true。閾値はツール別: Claude(transcript経路・snapshot経路とも)=60分(`StaleAfterMinutes`)、Codex=5時間(ライブ入力が無くリミット枠が数時間有効なため)。レンダラは灰色表示などに使う。statusline 以外の経路の Claude では、`session` / `fallback` / `session_today` は「直近に観測したセッション」の値で、stale になると null(不明)に落ちる(snapshot 経路・transcript 経路とも、#235)。snapshot が stale のときは transcript 経路と比べ、transcript の方が新しければ(`collected_at` は秒の単位なので、同じ秒なら transcript が stale でないとき、#437)その `session` / `model` / `collected_at` を使い、snapshot の `limits` のうちリセット時刻を過ぎていない枠を持ち越す(どちらもサブスクリプションのときだけ、#263)。statusline の payload が snapshot の枠を引き継ぐときも同じ条件で、リセット時刻が未来の枠だけを引き継ぐ(#318)。引き継ぎは枠ごとで、payload に無い枠を補い、両方にある枠は `observed_at` が新しい方を残す(同時刻なら payload。アイドルな session が古い値で描き直しても、別の session が書いた新しい値を巻き戻さない、#330)。snapshot と 30 秒の TTL cache は観測した取得元(`CLAUDE_CONFIG_DIR` / `CODEX_HOME`、既定は `~/.claude` / `~/.codex`。絶対パスに解決して記録)に紐づき、別の取得元に対する実行では使わない(#321)。`collected_at` が今より 2 秒を超えて未来の snapshot(書いた後に時計を戻したとき)は使わず、`observed_at` か `limits_collected_at` が未来の枠も持ち越さない(#438)。snapshot の `limits` / `model` / `plan` / `credits` は最大 30 日保持 |
 | `backend` | 必須。リミット概念の有無の判定に使う(`bedrock`/`vertex`/`api` → `limits: null`) |
@@ -142,6 +142,12 @@ transcript も集計する。ログディレクトリの走査自体に失敗し
 ディレクトリ配下の subagents / workflows transcript を集計する(Claude の `session.tokens` も同じツリーを数え、`session_today` はその当日分)。ただし `session_today` は `daily` と違い、
 不明と 0 を区別しない(読めない transcript は 0 として扱う)。`session.transcript_path` が無いとき
 (Codex、stale な snapshot など)は null。
+
+Codex のトークン集計が読むログ: `daily` と `tacho daily` の各日の値は、`sessions` 配下の rollout(`.jsonl`)に加えて、
+Codex が圧縮した rollout(`.jsonl.zst`)と、アーカイブしたスレッドの rollout(`archived_sessions`)も数える(#583)。
+圧縮の途中などで `.jsonl` と `.jsonl.zst` が並んでいる rollout は、`.jsonl` の方を 1 回だけ数える。残量(`limits` / `credits`)・`plan`・
+`model`・`session`・`fallback` は、`sessions` 配下の `.jsonl` だけから決める。圧縮された rollout を展開できないとき
+(壊れている、途中で切れているなど)は、ほかの読めないログと同じく、値を不明(null)にする。
 
 ## バージョニング
 

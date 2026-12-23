@@ -49,7 +49,16 @@ func Collect(opts Options) schema.Tool {
 			// removed while listing is gone, not unreadable.
 			return errTool("read_error", res.listErr.Error())
 		}
-		return schema.Unavailable(schema.ToolCodex)
+		t := schema.Unavailable(schema.ToolCodex)
+		// Every rollout compressed or archived: Codex is here, and today's
+		// totals can count one archived today, but there is no session to
+		// show nor limits (#583).
+		stored, err := ListAllRollouts(root, false)
+		if len(stored) == 0 && err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errTool("read_error", err.Error())
+		}
+		t.Available = len(stored) > 0
+		return t
 	}
 	return build(res.path, res.tc, res.lim, res.turn, now)
 }

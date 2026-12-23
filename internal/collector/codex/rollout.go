@@ -9,13 +9,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/kosako/tachograph/internal/zst"
 )
 
 // SessionsDir is the directory holding the rollouts under the Codex home:
@@ -32,19 +36,123 @@ func DayDir(sessions string, d time.Time) string {
 	return filepath.Join(sessions, d.Format("2006"), d.Format("01"), d.Format("02"))
 }
 
-// RolloutFile is one rollout found by ListRollouts: its path, the
-// YYYY/MM/DD directory holding it, and its mtime (zero when it couldn't be
-// read).
+// ArchivedDir is the directory under the Codex home to which archiving a
+// thread moves its rollouts, without the day directories.
+func ArchivedDir(root string) string {
+	return filepath.Join(root, "archived_sessions")
+}
+
+// RolloutFile is one rollout found by ListRollouts or ListAllRollouts: its
+// path, the YYYY/MM/DD directory holding it, and its mtime (zero when it
+// couldn't be read). An archived rollout's Day is the directory that held it
+// before, which its name tells ("" when it doesn't).
 type RolloutFile struct {
 	Path string
 	Day  string
 	Mod  time.Time
 }
 
+// compressedExt is what Codex adds to a rollout's name when it compresses it
+// (with Zstandard, in place, keeping its mtime). To write to one again it puts
+// the plain file back first.
+const compressedExt = ".zst"
+
+// CompressedAfter is how long after a rollout's last write Codex compresses
+// it, so a compressed one's mtime is at least that long ago.
+const CompressedAfter = 7 * 24 * time.Hour
+
+// Compressed reports whether the rollout was listed as a compressed one.
+func (f RolloutFile) Compressed() bool {
+	return filepath.Ext(f.Path) == compressedExt
+}
+
+// Name is the rollout's name whether or not it is compressed or archived: the
+// path it has as a plain file in its day directory.
+func (f RolloutFile) Name() string {
+	path := strings.TrimSuffix(f.Path, compressedExt)
+	if f.Day != "" {
+		path = filepath.Join(f.Day, filepath.Base(path))
+	}
+	return path
+}
+
+// places are the paths at which the rollout can be, the one it was listed at
+// first: Codex can compress or archive it, or undo either, at any time.
+func (f RolloutFile) places() []string {
+	name := f.Name()
+	out := []string{f.Path, name, name + compressedExt}
+	if f.Day != "" {
+		root := filepath.Join(f.Day, "..", "..", "..", "..") // above sessions/YYYY/MM/DD
+		archived := filepath.Join(ArchivedDir(root), filepath.Base(name))
+		out = append(out, archived, archived+compressedExt)
+	}
+	return out
+}
+
+// Stat is os.Stat of the rollout, wherever it is by now.
+func (f RolloutFile) Stat() (os.FileInfo, error) {
+	return f.stat(os.Stat)
+}
+
+func (f RolloutFile) stat(stat func(string) (os.FileInfo, error)) (info os.FileInfo, err error) {
+	_, err = f.find(func(path string) (err error) {
+		info, err = stat(path)
+		return err
+	})
+	return info, err
+}
+
+// Open opens the rollout, wherever it is by now, to read its lines: a
+// compressed one is decompressed on the way.
+func (f RolloutFile) Open() (io.ReadCloser, error) {
+	var file *os.File
+	path, err := f.find(func(path string) (err error) {
+		file, err = os.Open(path)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if filepath.Ext(path) != compressedExt {
+		return file, nil
+	}
+	info, err := file.Stat()
+	if err == nil {
+		var r io.Reader
+		if r, err = zst.NewReader(file, info.Size()); err == nil {
+			return struct {
+				io.Reader
+				io.Closer
+			}{r, file}, nil
+		}
+	}
+	file.Close()
+	return nil, err
+}
+
+// find calls try with each of the rollout's places until there is a file at
+// one, and returns that path. The error is the one for the path the rollout
+// was listed at when it is at none.
+func (f RolloutFile) find(try func(path string) error) (string, error) {
+	var first error
+	for _, path := range f.places() {
+		err := try(path)
+		if err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return path, err
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return "", first
+}
+
 // ListRollouts lists every rollout under sessions/YYYY/MM/DD — each
 // non-directory .jsonl entry of a day directory — in directory-name order.
-// Other entries at any level are skipped. A missing sessions directory means
-// no rollouts yet, not a failure.
+// Other entries at any level are skipped, the compressed rollouts among them:
+// the current session and the limits are never in one (ListAllRollouts lists
+// those too). A missing sessions directory means no rollouts yet, not a
+// failure.
 //
 // A failure doesn't stop the walk: a directory that can't be listed is
 // skipped whole, and an entry whose mtime can't be read stays listed with a
@@ -54,18 +162,104 @@ type RolloutFile struct {
 // means is the caller's call: the collector still picks from what was listed,
 // while daily takes any gap as unknown totals (#187).
 func ListRollouts(sessions string) (files []RolloutFile, err error) {
-	years, err := readDir(sessions)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var first error
-	fail := func(err error) {
-		if first == nil || (errors.Is(first, fs.ErrNotExist) && !errors.Is(err, fs.ErrNotExist)) {
-			first = err
+	var failed firstError
+	walkDays(sessions, failed.add, func(day string, entries []fs.DirEntry) {
+		for _, e := range entries {
+			if e.IsDir() || filepath.Ext(e.Name()) != ".jsonl" {
+				continue
+			}
+			var mod time.Time
+			if info, err := e.Info(); err == nil {
+				mod = info.ModTime()
+			} else {
+				failed.add(err)
+			}
+			files = append(files, RolloutFile{filepath.Join(day, e.Name()), day, mod})
 		}
+	})
+	return files, failed.err
+}
+
+// ListAllRollouts lists every rollout under the Codex home root once: the
+// plain ones ListRollouts lists, the compressed, and the archived of either
+// kind. Of a rollout that is there twice, as it is while Codex compresses it
+// or puts it back, the plain file is listed. Failures are ListRollouts', save
+// that a rollout moved while listing is followed to where it went.
+//
+// Compressed rollouts pile up for as long as Codex is used, so their mtime is
+// read only if statCompressed is set, and is zero otherwise.
+func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err error) {
+	var failed firstError
+	index := map[string]int{} // into files, by Name
+	add := func(dir string, e fs.DirEntry, day string) {
+		if e.IsDir() || filepath.Ext(strings.TrimSuffix(e.Name(), compressedExt)) != ".jsonl" {
+			return
+		}
+		f := RolloutFile{Path: filepath.Join(dir, e.Name()), Day: day}
+		name := f.Name()
+		i, listed := index[name]
+		if listed && (f.Compressed() || !files[i].Compressed()) {
+			return
+		}
+		if statCompressed || !f.Compressed() {
+			info, err := e.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				info, err = f.stat(os.Lstat) // as Info is: a dangling link is no failure
+			}
+			if err == nil {
+				f.Mod = info.ModTime()
+			} else {
+				failed.add(err)
+			}
+		}
+		if listed {
+			files[i] = f
+			return
+		}
+		index[name] = len(files)
+		files = append(files, f)
+	}
+	sessions := SessionsDir(root)
+	walkDays(sessions, failed.add, func(day string, entries []fs.DirEntry) {
+		for _, e := range entries {
+			add(day, e, day)
+		}
+	})
+	// After the sessions: a rollout archived in between is then found here.
+	archived := ArchivedDir(root)
+	entries, err := readDir(archived)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		failed.add(err)
+	}
+	for _, e := range entries {
+		day := ""
+		if m := startDateRe.FindStringSubmatch(e.Name()); m != nil {
+			day = filepath.Join(sessions, m[1], m[2], m[3])
+		}
+		add(archived, e, day)
+	}
+	return files, failed.err
+}
+
+// firstError keeps the first failure of a listing: the first one other than a
+// removed entry (fs.ErrNotExist) when there is one.
+type firstError struct{ err error }
+
+func (f *firstError) add(err error) {
+	if f.err == nil || (errors.Is(f.err, fs.ErrNotExist) && !errors.Is(err, fs.ErrNotExist)) {
+		f.err = err
+	}
+}
+
+// walkDays calls fn with every day directory under sessions and its entries.
+// What can't be listed goes to fail.
+func walkDays(sessions string, fail func(error), fn func(day string, entries []fs.DirEntry)) {
+	years, err := readDir(sessions)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			fail(err)
+		}
+		return
 	}
 	for _, y := range years {
 		if !y.IsDir() {
@@ -78,22 +272,10 @@ func ListRollouts(sessions string) (files []RolloutFile, err error) {
 					fail(err)
 					continue
 				}
-				for _, e := range entries {
-					if e.IsDir() || filepath.Ext(e.Name()) != ".jsonl" {
-						continue
-					}
-					var mod time.Time
-					if info, err := e.Info(); err == nil {
-						mod = info.ModTime()
-					} else {
-						fail(err)
-					}
-					files = append(files, RolloutFile{filepath.Join(day, e.Name()), day, mod})
-				}
+				fn(day, entries)
 			}
 		}
 	}
-	return files, first
 }
 
 // readDir is os.ReadDir; tests replace it to fail chosen directories in a
@@ -276,8 +458,12 @@ type TurnContext struct {
 }
 
 // sessionIDRe extracts the session UUID from a rollout filename
-// (rollout-<ISO-ts>-<uuid>.jsonl).
-var sessionIDRe = regexp.MustCompile(`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$`)
+// (rollout-<ISO-ts>-<uuid>.jsonl, with .zst after it once compressed).
+var sessionIDRe = regexp.MustCompile(`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$`)
+
+// startDateRe extracts the date a session started from a rollout filename:
+// the one its day directory is named after.
+var startDateRe = regexp.MustCompile(`^rollout-(\d{4})-(\d{2})-(\d{2})T`)
 
 // SessionID extracts the session UUID from a rollout path or filename; ok is
 // false when the name carries none. Callers dedup resumed sessions with it: a

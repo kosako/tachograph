@@ -129,8 +129,13 @@ func reportDataSources(now time.Time) {
 		fmt.Println("  Claude projects: unavailable — cannot locate the home directory")
 	}
 	if root, ok := agentpath.CodexRoot(""); ok {
-		reportJSONLTree("Codex sessions", codex.SessionsDir(root), now,
-			"run Codex once, or set CODEX_HOME")
+		hint := "run Codex once, or set CODEX_HOME"
+		// The hint is for a tree without plain rollouts: any there are
+		// compressed or archived.
+		if stored, _ := codex.ListAllRollouts(root, false); len(stored) > 0 {
+			hint = fmt.Sprintf("compressed or archived rollouts (%d) count only in the daily totals; run Codex to see its session and limits", len(stored))
+		}
+		reportJSONLTree("Codex sessions", codex.SessionsDir(root), now, hint)
 	} else {
 		fmt.Println("  Codex sessions:  unavailable — cannot locate the home directory")
 	}

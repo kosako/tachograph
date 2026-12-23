@@ -1,0 +1,205 @@
+package codex
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/kosako/tachograph/internal/schema"
+	"github.com/kosako/tachograph/internal/zst/zsttest"
+)
+
+const storedID = "019e5933-2289-7e72-88fd-cccccccccccc"
+
+// ListAllRollouts lists the compressed and the archived rollouts along with
+// the plain ones, each rollout once; ListRollouts, which the session and the
+// limits are picked from, only the plain ones in the day directories (#583).
+func TestListAllRollouts(t *testing.T) {
+	root := t.TempDir()
+	sessions, archived := SessionsDir(root), ArchivedDir(root)
+	d23 := filepath.Join(sessions, "2026", "05", "23")
+	d24 := filepath.Join(sessions, "2026", "05", "24")
+	mkdirs(t, d23, d24, filepath.Join(archived, "dir.jsonl"), filepath.Join(d23, "dir.jsonl.zst"))
+	mod := func(hour int) time.Time { return time.Date(2026, 5, 24, hour, 0, 0, 0, time.UTC) }
+	add := func(dir, name string, hour int) RolloutFile {
+		day := dir
+		if dir == archived {
+			day = ""
+		}
+		writeRollout(t, dir, name, "{}", mod(hour))
+		return RolloutFile{filepath.Join(dir, name), day, mod(hour)}
+	}
+	from := func(day string, f RolloutFile) RolloutFile { f.Day = day; return f }
+
+	plain := add(d23, "rollout-2026-05-23T10-00-00-a.jsonl", 1)
+	compressed := add(d23, "rollout-2026-05-23T10-00-00-b.jsonl.zst", 2)
+	both := add(d24, "rollout-2026-05-24T10-00-00-c.jsonl", 3)
+	add(d24, "rollout-2026-05-24T10-00-00-c.jsonl.zst", 4)
+	put := from(d23, add(archived, "rollout-2026-05-23T10-00-00-d.jsonl", 5))
+	putCompressed := from(d24, add(archived, "rollout-2026-05-24T10-00-00-e.jsonl.zst", 6))
+	undated := add(archived, "other.jsonl", 7)
+	// One in both directories: the one of the day directory, or the plain one.
+	stays := add(d24, "rollout-2026-05-24T10-00-00-f.jsonl", 8)
+	add(archived, "rollout-2026-05-24T10-00-00-f.jsonl", 9)
+	add(d24, "rollout-2026-05-24T10-00-00-g.jsonl.zst", 10)
+	plainOne := from(d24, add(archived, "rollout-2026-05-24T10-00-00-g.jsonl", 11))
+	// What Codex leaves while it works on one, and what isn't a rollout.
+	add(d24, "rollout-compress-locked-1.tmp", 12)
+	add(d24, ".rollout-materialize-1", 12)
+	add(d24, "notes.zst", 12)
+	add(archived, "notes.txt", 12)
+
+	for _, statCompressed := range []bool{true, false} {
+		files, err := ListAllRollouts(root, statCompressed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]RolloutFile{}
+		for _, f := range files {
+			got[f.Path] = f
+		}
+		want := []RolloutFile{plain, compressed, both, put, putCompressed, undated, stays, plainOne}
+		if len(files) != len(want) {
+			t.Errorf("statCompressed %v: %d rollouts, want %d: %v", statCompressed, len(files), len(want), files)
+		}
+		for _, w := range want {
+			if w.Compressed() && !statCompressed {
+				w.Mod = time.Time{}
+			}
+			if g, ok := got[w.Path]; !ok || g.Day != w.Day || !g.Mod.Equal(w.Mod) {
+				t.Errorf("statCompressed %v: %v, want %v", statCompressed, g, w)
+			}
+		}
+	}
+
+	files, err := ListRollouts(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 3 || files[0].Path != plain.Path || files[1].Path != both.Path || files[2].Path != stays.Path {
+		t.Errorf("ListRollouts = %v, want the plain ones of the day directories", files)
+	}
+}
+
+// The archive counts without a sessions directory beside it, and a failure to
+// list it is told apart from its absence.
+func TestListAllRolloutsArchiveAlone(t *testing.T) {
+	root := t.TempDir()
+	if files, err := ListAllRollouts(root, true); len(files) != 0 || err != nil {
+		t.Errorf("nothing there: %v, %v, want no rollouts", files, err)
+	}
+	mkdirs(t, ArchivedDir(root))
+	writeRollout(t, ArchivedDir(root), "rollout-2026-05-23T10-00-00-a.jsonl", "{}", time.Now())
+	if files, err := ListAllRollouts(root, true); len(files) != 1 || err != nil {
+		t.Errorf("only the archive: %v, %v, want 1 rollout", files, err)
+	}
+	root = t.TempDir()
+	if err := os.WriteFile(ArchivedDir(root), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ListAllRollouts(root, true); err == nil {
+		t.Error("a file in the archive's place: no error")
+	}
+}
+
+// Wherever a rollout was listed, it is found where Codex has put it since,
+// and read as the same text and with the same mtime.
+func TestRolloutFileFoundWhereItMoved(t *testing.T) {
+	const name, text = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl", "a\nb\n"
+	mod := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	for from := range 4 {
+		for to := range 4 {
+			root := t.TempDir()
+			day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+			mkdirs(t, day, ArchivedDir(root))
+			paths := []string{
+				filepath.Join(day, name), filepath.Join(day, name+".zst"),
+				filepath.Join(ArchivedDir(root), name), filepath.Join(ArchivedDir(root), name+".zst"),
+			}
+			content := text
+			if filepath.Ext(paths[to]) == ".zst" {
+				content = string(zsttest.Frame([]byte(text)))
+			}
+			if err := os.WriteFile(paths[to], []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(paths[to], mod, mod); err != nil {
+				t.Fatal(err)
+			}
+			f := RolloutFile{Path: paths[from], Day: day}
+			if info, err := f.Stat(); err != nil || !info.ModTime().Equal(mod) {
+				t.Errorf("listed at %s, now %s: Stat = %v, %v", paths[from], paths[to], info, err)
+			}
+			r, err := f.Open()
+			if err != nil {
+				t.Errorf("listed at %s, now %s: %v", paths[from], paths[to], err)
+				continue
+			}
+			got, err := io.ReadAll(r)
+			if cerr := r.Close(); err != nil || cerr != nil || string(got) != text {
+				t.Errorf("listed at %s, now %s: read %q, %v, %v", paths[from], paths[to], got, err, cerr)
+			}
+			if f.Name() != paths[0] {
+				t.Errorf("Name of %s = %s, want %s", paths[from], f.Name(), paths[0])
+			}
+		}
+	}
+	gone := RolloutFile{Path: filepath.Join(t.TempDir(), "2026", "05", "23", name+".zst")}
+	gone.Day = filepath.Dir(gone.Path)
+	var pathErr *fs.PathError
+	if _, err := gone.Open(); !errors.Is(err, fs.ErrNotExist) || !errors.As(err, &pathErr) || pathErr.Path != gone.Path {
+		t.Errorf("gone: %v, want not found at the listed path", err)
+	}
+	if _, err := gone.Stat(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("gone: %v, want not found", err)
+	}
+}
+
+func TestSessionIDOfCompressedRollout(t *testing.T) {
+	for name, want := range map[string]bool{
+		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl":     true,
+		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl.zst": true,
+		"rollout-2026-05-23T10-00-00-" + storedID + ".zst":       false,
+		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl.tmp": false,
+	} {
+		if id, ok := SessionID(name); ok != want || ok && id != storedID {
+			t.Errorf("SessionID(%s) = %q, %v, want %v", name, id, ok, want)
+		}
+	}
+}
+
+// With every rollout compressed or archived, Codex is there but has no session
+// or limits to show; a plain one beside them is shown as ever.
+func TestCollectWithoutPlainRollouts(t *testing.T) {
+	now := time.Date(2026, 5, 24, 12, 0, 0, 0, time.UTC)
+	for name, dir := range map[string]string{
+		"compressed": filepath.Join("sessions", "2026", "05", "10"),
+		"archived":   "archived_sessions",
+	} {
+		root := t.TempDir()
+		mkdirs(t, filepath.Join(root, dir))
+		file := "rollout-2026-05-10T10-00-00-" + storedID + ".jsonl"
+		if name == "compressed" {
+			file += ".zst"
+		}
+		writeRollout(t, filepath.Join(root, dir), file, "{}", now)
+		got := Collect(Options{Root: root, Now: now})
+		want := schema.Unavailable(schema.ToolCodex)
+		want.Available = true
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, want available and nothing else", name, got)
+		}
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(ArchivedDir(root), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Collect(Options{Root: root, Now: now}); got.Error == nil || got.Error.Code != "read_error" {
+		t.Errorf("an archive that can't be listed: %+v, want a read_error", got)
+	}
+}
