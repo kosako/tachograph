@@ -574,7 +574,8 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	//
 	// A window that opened less than codex.CompressedAfter ago holds no
 	// compressed rollout's last write, so their mtimes, of thousands of files,
-	// aren't read for it: they are only the delta bases below. One of a session
+	// aren't read for it: they are only the delta bases below. (A week in which
+	// the clocks go back is an hour longer, and can hold one.) One of a session
 	// that started inside the window can't be, and is looked at all the same;
 	// should Codex come to compress sooner, those days wouldn't read as unused.
 	statCompressed := timeNow().Sub(from) >= codex.CompressedAfter
@@ -589,14 +590,14 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	bySession := map[string]*codexRollout{}
 	// addRollout folds one window-modified rollout into its session. Without
 	// any parsable timestamp the cumulative can't be split across days, so it
-	// is attributed to the file's own day directory — as a snapshot at the
-	// end of that day — and ignored when the directory is outside the window.
+	// is attributed to the file's own day directory, as a snapshot at the end
+	// of that day: before the window, it is only a delta base.
 	addRollout := func(f codex.RolloutFile, ro codexRollout) {
 		if ro.last == nil {
 			return
 		}
 		if !ro.tsParsed {
-			day, ok := dayDirs[f.Day]
+			day, ok := dayOfDir(f.Day)
 			if !ok {
 				return
 			}
@@ -667,10 +668,7 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 		if err != nil {
 			return nil, err // unknown totals; callers keep daily null, not 0
 		}
-		if ro.last == nil || !ro.tsParsed {
-			continue
-		}
-		mergeCodexRollout(bySession, id, ro)
+		addRollout(f, ro)
 	}
 
 	out := map[string]Totals{}
@@ -685,6 +683,15 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 		}
 	}
 	return out, nil
+}
+
+// dayOfDir is the day whose rollouts the day directory dir (codex.DayDir)
+// holds.
+func dayOfDir(dir string) (time.Time, bool) {
+	month := filepath.Dir(dir)
+	date := filepath.Base(filepath.Dir(month)) + "-" + filepath.Base(month) + "-" + filepath.Base(dir)
+	noon, err := time.ParseInLocation("2006-01-02 15", date+" 12", time.Local)
+	return DayStart(noon), err == nil
 }
 
 // splitCodexRolloutByDay slices one session's merged snapshots into a

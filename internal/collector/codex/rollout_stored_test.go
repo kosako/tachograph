@@ -108,39 +108,51 @@ func TestListAllRolloutsArchiveAlone(t *testing.T) {
 // A rollout that goes into the archive or comes out of it while the
 // directories are listed is in one of the lists all the same.
 func TestListAllRolloutsWhileArchiving(t *testing.T) {
-	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
-	for _, into := range []bool{true, false} {
+	const dated, undated = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl", "other.jsonl"
+	for _, c := range []struct {
+		what, name string
+		into       bool // the archive, or out of it
+		listed     bool // the day directory was, before the move
+	}{
+		{"archived before its day is listed", dated, true, false},
+		{"archived after", dated, true, true},
+		{"put back before its day is listed", dated, false, false},
+		{"put back after", dated, false, true},
+		{"archived after, no date in its name", undated, true, true},
+		{"put back before, no date in its name", undated, false, false},
+	} {
 		root := t.TempDir()
 		day := filepath.Join(SessionsDir(root), "2026", "05", "23")
 		mkdirs(t, day, ArchivedDir(root))
 		from, to := ArchivedDir(root), day
-		if into {
+		if c.into {
 			from, to = to, from
 		}
-		writeRollout(t, from, name, "{}", time.Now())
-		move := func() {
-			if err := os.Rename(filepath.Join(from, name), filepath.Join(to, name)); err != nil {
-				t.Error(err)
-			}
-		}
+		writeRollout(t, from, c.name, "{}", time.Now())
 		t.Cleanup(func() { readDir = os.ReadDir })
-		readDir = func(dir string) ([]os.DirEntry, error) {
-			if dir == day && into {
-				move() // gone from the day before it is listed
+		readDir = func(dir string) (entries []os.DirEntry, err error) {
+			if dir == day && c.listed {
+				entries, err = os.ReadDir(dir)
 			}
-			entries, err := os.ReadDir(dir)
-			if dir == day && !into {
-				move() // back in the day after it was listed
+			if dir == day {
+				if err := os.Rename(filepath.Join(from, c.name), filepath.Join(to, c.name)); err != nil {
+					t.Error(err)
+				}
+			}
+			if dir != day || !c.listed {
+				entries, err = os.ReadDir(dir)
 			}
 			return entries, err
 		}
 		files, err := ListAllRollouts(root, true)
 		if err != nil || len(files) != 1 || files[0].Day != day || files[0].Mod.IsZero() {
-			t.Fatalf("into the archive %v: %v, %v, want the rollout once, of %s", into, files, err, day)
+			t.Errorf("%s: %v, %v, want the rollout once, of %s", c.what, files, err, day)
+			continue
 		}
 		f, err := files[0].Open()
 		if err != nil {
-			t.Fatalf("into the archive %v: %v", into, err)
+			t.Errorf("%s: %v", c.what, err)
+			continue
 		}
 		f.Close()
 	}

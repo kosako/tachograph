@@ -240,6 +240,14 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 		day := ""
 		if m := startDateRe.FindStringSubmatch(e.Name()); m != nil {
 			day = filepath.Join(sessions, m[1], m[2], m[3])
+		} else {
+			// Only where it was listed before it moved tells its day.
+			name := filepath.Base(RolloutFile{Path: e.Name()}.Name())
+			for _, f := range files {
+				if f.Day != "" && filepath.Base(f.Name()) == name {
+					day = f.Day
+				}
+			}
 		}
 		add(archived, e, day)
 	}

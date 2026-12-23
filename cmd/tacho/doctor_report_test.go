@@ -99,23 +99,33 @@ func TestReportDataSourcesCodexHint(t *testing.T) {
 	}
 }
 
-// An archive that can't be listed may hold rollouts: doctor says so rather
-// than ask to run Codex once.
+// An archive that can't be listed leaves the daily totals unknown: doctor says
+// so whatever else is there, and doesn't ask to run Codex once.
 func TestReportDataSourcesUnlistableArchive(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory that permission bits make unreadable")
 	}
-	root := t.TempDir()
-	t.Setenv("CODEX_HOME", root)
-	archive := filepath.Join(root, "archived_sessions")
-	if err := os.Mkdir(archive, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(archive, 0o755) })
-	out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
-	_, line, _ := strings.Cut(out, "Codex sessions:")
-	if !strings.Contains(line, "the archived ones can't be listed: ") || strings.Contains(line, "run Codex once") {
-		t.Errorf("Codex sessions:%s want the archive's failure", line)
+	for _, name := range []string{"", "rollout-2026-05-10T10-00-00-a.jsonl", "rollout-2026-05-10T10-00-00-a.jsonl.zst"} {
+		root := t.TempDir()
+		t.Setenv("CODEX_HOME", root)
+		archive := filepath.Join(root, "archived_sessions")
+		if err := os.Mkdir(archive, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(archive, 0o755) })
+		if name != "" {
+			day := filepath.Join(root, "sessions", "2026", "05", "10")
+			if err := os.MkdirAll(day, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(day, name), []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
+		if !strings.Contains(out, "Codex archive:   unreadable ("+archive+"): ") || strings.Contains(out, "run Codex once") {
+			t.Errorf("%q in sessions: %s\nwant the archive's failure", name, out)
+		}
 	}
 }
 

@@ -241,7 +241,7 @@ func TestCodexDaysResumeBeforeWindowUsesLargerBase(t *testing.T) {
 }
 
 // A rollout without parsable timestamps is attributed whole to its own day
-// directory when that day is inside the window, and dropped otherwise.
+// directory when that day is inside the window, and to no day otherwise.
 func TestCodexDaysTimestampLessRolloutUsesDirectoryDay(t *testing.T) {
 	root := t.TempDir()
 	now, today := daysClock()

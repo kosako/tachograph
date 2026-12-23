@@ -183,6 +183,50 @@ func TestCodexDaysCountsRolloutsCompressedEarly(t *testing.T) {
 	}
 }
 
+// A rollout without parsable timestamps is of its start day however short the
+// window: a thread resumed since counts from what it had come to.
+func TestCodexDaysTimestamplessRolloutIsTheResumedOnesBase(t *testing.T) {
+	const id = "019e5933-2289-7e72-88fd-cccccccccccc"
+	now, today := daysClock()
+	pinTimeNow(t, now)
+	for _, stored := range []bool{false, true} {
+		root := t.TempDir()
+		for _, r := range []storedRollout{
+			{10, 10, id, codexSession(100)},
+			{0, 0, id, codexSessionAt([2]any{today.Add(time.Hour).Format(time.RFC3339), 150})},
+		} {
+			writeFile(t, r.path(root, now), r.text, r.mod(now))
+			if stored && r.started > 0 {
+				compress(t, r.path(root, now))
+			}
+		}
+		for _, days := range []int{1, 7, 8, 15} {
+			got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), noPrices)
+			if err != nil || got[dayKeyBack(today, 0)].Tokens != 50 {
+				t.Errorf("compressed %v, %d days: %v, %v, want 50 today", stored, days, got, err)
+			}
+		}
+	}
+}
+
+// Seven days in which the clocks go back are an hour longer than it takes Codex
+// to compress a rollout: one last written in the first of them is counted.
+func TestCodexDaysCountsCompressedInWeekClocksGoBack(t *testing.T) {
+	setLocal(t, loadLocation(t, "America/New_York"))
+	now := time.Date(2026, 11, 1, 23, 30, 0, 0, time.Local)
+	pinTimeNow(t, now)
+	first := DayStartFrom(now, -6)
+	r := storedRollout{started: 7, id: "019e5933-2289-7e72-88fd-cccccccccccc", text: codexSessionAt([2]any{first.Add(10 * time.Minute).Format(time.RFC3339), 100})}
+	root := t.TempDir()
+	path := r.path(root, now)
+	writeFile(t, path, r.text, first.Add(10*time.Minute))
+	compress(t, path)
+	days, err := CodexDays(root, first, DayStartFrom(now, 1), noPrices)
+	if got := days["2026-10-26"].Tokens; err != nil || got != 100 {
+		t.Errorf("the first day = %d, %v, want 100", got, err)
+	}
+}
+
 // A compressed rollout that is damaged or cut short leaves the days it could
 // count in unknown, as an unreadable plain one does — and only those: a window
 // it can't count in isn't kept from its figures.

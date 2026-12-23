@@ -132,12 +132,18 @@ func reportDataSources(now time.Time) {
 		hint := "run Codex once, or set CODEX_HOME"
 		// The hint is for a tree without plain rollouts: any there are
 		// compressed or archived.
-		if stored, err := codex.ListAllRollouts(root, false); len(stored) == 0 && err != nil && !os.IsNotExist(err) {
-			hint = fmt.Sprintf("the archived ones can't be listed: %v", err)
-		} else if len(stored) > 0 {
+		archived := codex.ArchivedDir(root)
+		_, err := os.ReadDir(archived)
+		unlistable := err != nil && !os.IsNotExist(err)
+		if stored, _ := codex.ListAllRollouts(root, false); len(stored) > 0 {
 			hint = fmt.Sprintf("compressed or archived rollouts (%d) count only in the daily totals; run Codex to see its session and limits", len(stored))
+		} else if unlistable {
+			hint = "any archived ones can't be listed"
 		}
 		reportJSONLTree("Codex sessions", codex.SessionsDir(root), now, hint)
+		if unlistable {
+			fmt.Printf("  %-16s unreadable (%s): %v — the daily totals are unknown\n", "Codex archive:", archived, err)
+		}
 	} else {
 		fmt.Println("  Codex sessions:  unavailable — cannot locate the home directory")
 	}
