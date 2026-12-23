@@ -190,4 +190,9 @@ func TestLastUsageLineOf(t *testing.T) {
 	if _, _, err := lastUsageLineOf(filepath.Join(t.TempDir(), "missing.jsonl")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("lastUsageLineOf(missing) error = %v, want not exist", err)
 	}
+	// A directory's size reads as 0 on some systems (Windows): still a
+	// failure to read, not a transcript without usage.
+	if _, ok, err := lastUsageLineOf(t.TempDir()); err == nil {
+		t.Errorf("lastUsageLineOf(directory) = %v, nil, want an error", ok)
+	}
 }

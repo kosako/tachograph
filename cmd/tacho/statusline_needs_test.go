@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kosako/tachograph/internal/cache"
 	"github.com/kosako/tachograph/internal/core"
 	"github.com/kosako/tachograph/internal/render"
+	"github.com/kosako/tachograph/internal/schema"
 )
 
 // needsEnv sets up both tools with a value for every placeholder: a Claude
@@ -86,8 +89,9 @@ func needsEnv(t *testing.T) (input []byte, now time.Time) {
 var allNeeds = core.StatuslineNeeds{SessionTree: true}
 
 // Leaving out what the template doesn't show changes nothing in the line: for
-// every preset, every tokens / cost placeholder on its own, and all of them
-// in one template, it is the one rendered from the complete document (#581).
+// every preset, every tokens / cost placeholder on its own, and every
+// placeholder in one template, it is the one rendered from the complete
+// document (#581).
 func TestRunStatuslineLeavesOutOnlyWhatIsNotShown(t *testing.T) {
 	input, now := needsEnv(t)
 	full := core.Statusline(core.Options{Now: now}, input, allNeeds)
@@ -96,19 +100,26 @@ func TestRunStatuslineLeavesOutOnlyWhatIsNotShown(t *testing.T) {
 	for _, p := range render.Presets {
 		templates["preset "+p.Name] = p.Template
 	}
-	var usage []string
+	var all []string
 	for _, tool := range []string{"claude", "codex"} {
 		for _, f := range []string{"tokens", "tokens.session", "tokens.session.today", "tokens.all", "cost", "cost.session", "cost.session.today", "cost.all"} {
 			p := "{" + tool + "." + f + "}"
 			templates[p] = p
-			usage = append(usage, p)
+			all = append(all, p)
 			// Codex has no figure for the current session's today.
 			if got := render.Template(p, full, now, render.Style{}); got == render.Missing && !(tool == "codex" && strings.HasSuffix(f, "today")) {
 				t.Errorf("%s has no value in the complete document, so leaving it out wouldn't show", p)
 			}
 		}
+		for _, f := range []string{
+			"stale", "age", "model", "effort", "ctx", "plan", "credits", "cwd",
+			"5h", "5h.pct", "5h.bar", "5h.bar:8", "5h.dial", "5h.moon", "5h.resets",
+			"wk", "wk.pct", "wk.bar", "wk.bar:8", "wk.dial", "wk.moon", "wk.resets",
+		} {
+			all = append(all, "{"+tool+"."+f+"}")
+		}
 	}
-	templates["all of them"] = strings.Join(usage, " ")
+	templates["every placeholder"] = strings.Join(all, " ")
 
 	for name, tmpl := range templates {
 		t.Run(name, func(t *testing.T) {
@@ -121,6 +132,49 @@ func TestRunStatuslineLeavesOutOnlyWhatIsNotShown(t *testing.T) {
 				t.Errorf("statusline = %q, want the complete document's %q", got, want)
 			}
 		})
+	}
+}
+
+// The default template's statusline doesn't count the session's figures: the
+// snapshot it saves has none of them. The status.json it writes is still
+// complete (#581).
+func TestRunStatuslineSkipsSessionTree(t *testing.T) {
+	input, now := needsEnv(t)
+	figures := func(tool schema.Tool) []bool {
+		return []bool{
+			tool.Session != nil && tool.Session.Tokens != nil,
+			tool.Fallback != nil && tool.Fallback.SessionTokens != nil,
+			tool.SessionToday != nil,
+		}
+	}
+	for _, c := range []struct {
+		tmpl string
+		want bool // whether the snapshot has them
+	}{
+		{render.DefaultTemplate, false},
+		{"{claude.tokens}", true},
+	} {
+		t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+		var out bytes.Buffer
+		if code := runStatuslineWithIO([]string{"--template", c.tmpl, "--no-color"}, bytes.NewReader(input), &out, now); code != 0 {
+			t.Fatalf("runStatuslineWithIO exit = %d", code)
+		}
+		roots := core.Roots(core.Options{})
+		snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, roots[schema.ToolClaudeCode])
+		if !ok {
+			t.Fatalf("%s: the snapshot was not saved", c.tmpl)
+		}
+		if got, want := figures(*snap), []bool{c.want, c.want, c.want}; !slices.Equal(got, want) {
+			t.Errorf("%s: snapshot has session.tokens, fallback.session_tokens, session_today = %v, want %v", c.tmpl, got, want)
+		}
+		stampStatusCache(t, now)
+		s, ok := cache.ReadStatus(cache.StatusTTL, now, roots)
+		if !ok {
+			t.Fatalf("%s: status.json was not written", c.tmpl)
+		}
+		if got := figures(s.Tools[0]); slices.Contains(got, false) {
+			t.Errorf("%s: status.json has session.tokens, fallback.session_tokens, session_today = %v, want all", c.tmpl, got)
+		}
 	}
 }
 

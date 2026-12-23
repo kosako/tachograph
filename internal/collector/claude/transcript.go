@@ -145,6 +145,16 @@ func lastUsageLineOf(path string) (TranscriptLine, bool, error) {
 	if err != nil {
 		return TranscriptLine{}, false, err
 	}
+	if !info.Mode().IsRegular() {
+		// Its size doesn't say where it ends. Reading a directory fails here;
+		// one whose size reads as 0 would otherwise pass as an empty file.
+		b, err := io.ReadAll(f)
+		if err != nil {
+			return TranscriptLine{}, false, err
+		}
+		line, ok := lastUsageLine(b)
+		return line, ok, nil
+	}
 	for size := int64(transcriptTailBytes); ; size *= 4 {
 		off := max(info.Size()-size, 0)
 		b := make([]byte, info.Size()-off)
