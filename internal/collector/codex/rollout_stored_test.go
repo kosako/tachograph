@@ -590,8 +590,14 @@ func TestRolloutNames(t *testing.T) {
 	}
 }
 
-func TestSessionIDOfCompressedRollout(t *testing.T) {
+// A session keeps its id in every rollout: compressed, and in one it goes on
+// in after being taken back to an earlier turn, which has an id of its own
+// after the session's (#584).
+func TestSessionIDOfRollouts(t *testing.T) {
+	const own = "_" + revertID
 	for name, want := range map[string]bool{
+		"rollout-2026-05-23T10-00-00-" + storedID + own + ".jsonl":                         true,
+		"rollout-2026-05-23T10-00-00-" + storedID + own + ".jsonl.zst":                     true,
 		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl":                               true,
 		"rollout-2026-05-23T10-00-00-" + storedID + ".jsonl.zst":                           true,
 		"rollout-2026-05-23T10-00-00-" + storedID + ".zst":                                 false,
@@ -627,6 +633,41 @@ func TestCollectRolloutThatIsNoFile(t *testing.T) {
 			`{"timestamp":"2026-05-24T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1,"total_tokens":1}}}}`+"\n", now.Add(-time.Hour))
 		if got := Collect(Options{Root: root, Now: now}); got.Error != nil || got.Session == nil || got.Session.ID == nil || *got.Session.ID != storedID {
 			t.Errorf("%s besides a session: %+v, want the session", odd.name, got)
+		}
+	}
+}
+
+// A turn's events tell its start and its end apart: one that ends a turn can
+// have the start with it, and is no start (#584).
+func TestTurnTimes(t *testing.T) {
+	for payload, want := range map[string][2]int64{
+		`{"type":"task_started","started_at":100}`:                       {100, 0},
+		`{"type":"task_complete","started_at":100,"completed_at":160}`:   {0, 160},
+		`{"type":"task_complete","started_at":100}`:                      {0, 0},
+		`{"type":"turn_aborted","reason":"replaced","completed_at":170}`: {0, 170},
+	} {
+		ev, _ := ParseEvent([]byte(`{"type":"event_msg","payload":` + payload + `}`))
+		turn := ev.Turn()
+		if turn == nil {
+			t.Fatalf("%s: not a turn's event", payload)
+		}
+		var got [2]int64
+		if at, ok := turn.Started(); ok {
+			got[0] = at.Unix()
+		}
+		if at, ok := turn.Ended(); ok {
+			got[1] = at.Unix()
+		}
+		if got != want {
+			t.Errorf("%s: started, ended = %v, want %v", payload, got, want)
+		}
+	}
+	for _, line := range []string{
+		`{"type":"event_msg","payload":{"type":"token_count"}}`,
+		`{"type":"response_item","payload":{"type":"task_started","started_at":100}}`,
+	} {
+		if ev, _ := ParseEvent([]byte(line)); ev.Turn() != nil {
+			t.Errorf("%s: taken for a turn's event", line)
 		}
 	}
 }
