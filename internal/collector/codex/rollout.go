@@ -73,12 +73,28 @@ func (f RolloutFile) Name() string {
 }
 
 // places are the paths at which the rollout can be, the one it was listed at
-// first: Codex can compress or archive it, or undo either, at any time.
+// first: Codex can compress or archive it, or undo either, at any time. A file
+// whose name doesn't tell its day is never archived (archivedFrom).
 func (f RolloutFile) places() []string {
 	name := f.Name()
-	root := filepath.Join(f.Day, "..", "..", "..", "..") // above sessions/YYYY/MM/DD
-	archived := filepath.Join(ArchivedDir(root), filepath.Base(name))
-	return []string{f.Path, name, name + compressedExt, archived, archived + compressedExt}
+	out := []string{f.Path, name, name + compressedExt}
+	sessions := filepath.Join(f.Day, "..", "..", "..")
+	if archivedFrom(sessions, filepath.Base(name)) == f.Day {
+		archived := filepath.Join(ArchivedDir(filepath.Dir(sessions)), filepath.Base(name))
+		out = append(out, archived, archived+compressedExt)
+	}
+	return out
+}
+
+// archivedFrom is the day directory under sessions that held the archived
+// rollout name, which its name tells. It is "" for another name: Codex
+// archives no such file.
+func archivedFrom(sessions, name string) string {
+	m := startDateRe.FindStringSubmatch(name)
+	if m == nil {
+		return ""
+	}
+	return filepath.Join(sessions, m[1], m[2], m[3])
 }
 
 // Stat is os.Stat of the rollout, wherever it is by now.
@@ -229,9 +245,8 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 		}
 	})
 	for _, e := range append(listArchived(), before...) {
-		// Codex archives no file whose name isn't a rollout's, date and all.
-		if m := startDateRe.FindStringSubmatch(e.Name()); m != nil {
-			add(archived, e, filepath.Join(sessions, m[1], m[2], m[3]))
+		if day := archivedFrom(sessions, e.Name()); day != "" {
+			add(archived, e, day)
 		}
 	}
 	return files, failed.err

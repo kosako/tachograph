@@ -343,10 +343,12 @@ func eachUsageLine(path string, fn func(claude.TranscriptLine)) error {
 }
 
 // openLog and openRollout open a transcript and a rollout for reading; tests
-// replace them to fail partway through one.
+// replace them to fail partway through one. statRollout looks at a rollout's
+// mtime; tests replace it to count those looked at.
 var (
 	openLog     = func(path string) (io.ReadCloser, error) { return os.Open(path) }
 	openRollout = codex.RolloutFile.Open
+	statRollout = codex.RolloutFile.Stat
 )
 
 // timeNow is time.Now; tests replace it to count a past window as Codex's logs
@@ -636,7 +638,7 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// decides the day split). This runs before base-linking so a promoted
 	// session's own delta base isn't skipped by ordering.
 	for _, f := range old {
-		info, err := f.Stat()
+		info, err := statRollout(f)
 		if err != nil && f.Mod.IsZero() {
 			return nil, err // its first look: not known to be old
 		}
@@ -713,7 +715,7 @@ func splitCodexRolloutByDay(ro codexRollout) map[string]codexRollout {
 	sortCodexTC(events)
 	out := map[string]codexRollout{}
 	base, baseModel := ro.before, ro.beforeModel
-	model := ro.beforeModel // running last-seen turn_context model
+	model := ro.modelBefore // running last-seen turn_context model
 	for i := 0; i < len(events); {
 		day := DayKey(events[i].ts)
 		j := i
@@ -767,7 +769,8 @@ func mergeCodexRollout(bySession map[string]*codexRollout, id string, ro codexRo
 // day: walked in emission order (sortCodexTC), the model carried from the
 // last turn_context seen so a resumed file's model-less snapshot inherits it,
 // and of equal totals the later wins — a model switch without growth carries
-// past midnight (#436).
+// past midnight (#436). The model seen last goes on to the days after, which a
+// smaller total can have left on another one than the base's.
 func resolveCodexBefore(ro *codexRollout) {
 	befores := append([]codexTC(nil), ro.befores...)
 	sortCodexTC(befores)
@@ -782,7 +785,7 @@ func resolveCodexBefore(ro *codexRollout) {
 			before, beforeModel = &u, model
 		}
 	}
-	ro.before, ro.beforeModel = before, beforeModel
+	ro.before, ro.beforeModel, ro.modelBefore = before, beforeModel, model
 }
 
 // codexRolloutTotals turns one session's (or standalone rollout's) merged
@@ -914,6 +917,7 @@ type codexRollout struct {
 	model       string
 	before      *codex.TokenUsage
 	beforeModel string    // model current at the before snapshot
+	modelBefore string    // model seen last before local midnight, in the files merged (one alone gives each snapshot its own)
 	befores     []codexTC // each merged file's before snapshot, for resolveCodexBefore
 	last        *codex.TokenUsage
 	tsParsed    bool // at least one token_count carried a parsable timestamp

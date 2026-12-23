@@ -37,6 +37,10 @@ func rolloutText() []byte {
 	return b.Bytes()
 }
 
+// streamed is a frame that doesn't say its content's size, and asks for a
+// window of 16 MiB: twice what Go keeps, which only data this far back needs.
+var streamed = []byte{0x28, 0xb5, 0x2f, 0xfd, 0, 14 << 3, 4<<3 | 1, 0, 0, 'a', '\n', 'b', '\n'}
+
 // This is the test that fails should a Go release change what debug/elf reads
 // or how.
 func TestNewReader(t *testing.T) {
@@ -46,11 +50,12 @@ func TestNewReader(t *testing.T) {
 	}
 	long := bytes.Repeat([]byte("0123456789abcdef"), 20<<10) // 320 KiB
 	for name, c := range map[string]struct{ file, want []byte }{
-		"compressed by zstd": {compressed, rolloutText()},
-		"no text":            {zsttest.Frame(nil), nil},
-		"one block":          {zsttest.Frame([]byte("a\nb\n")), []byte("a\nb\n")},
-		"several blocks":     {zsttest.Frame(long), long},
-		"two frames":         {append(zsttest.Frame([]byte("a\n")), zsttest.Frame([]byte("b\n"))...), []byte("a\nb\n")},
+		"no size, wide window": {streamed, []byte("a\nb\n")},
+		"compressed by zstd":   {compressed, rolloutText()},
+		"no text":              {zsttest.Frame(nil), nil},
+		"one block":            {zsttest.Frame([]byte("a\nb\n")), []byte("a\nb\n")},
+		"several blocks":       {zsttest.Frame(long), long},
+		"two frames":           {append(zsttest.Frame([]byte("a\n")), zsttest.Frame([]byte("b\n"))...), []byte("a\nb\n")},
 	} {
 		if got, err := decompress(t, c.file); err != nil || !bytes.Equal(got, c.want) {
 			t.Errorf("%s: %d bytes, %v, want %d", name, len(got), err, len(c.want))
@@ -69,6 +74,9 @@ func TestNewReaderDamaged(t *testing.T) {
 	var cut [][]byte
 	for n := range raw {
 		cut = append(cut, raw[:n])
+	}
+	for n := range streamed {
+		cut = append(cut, streamed[:n])
 	}
 	for n := 0; n < len(compressed); n += 97 {
 		cut = append(cut, compressed[:n])

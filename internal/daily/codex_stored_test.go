@@ -183,28 +183,106 @@ func TestCodexDaysCountsRolloutsCompressedEarly(t *testing.T) {
 	}
 }
 
-// A rollout without parsable timestamps is of its start day however short the
-// window: a thread resumed since counts from what it had come to.
-func TestCodexDaysTimestamplessRolloutIsTheResumedOnesBase(t *testing.T) {
+// What a thread used today, and at which model, is the same however long the
+// window: it goes on from what its earlier rollouts had come to and the model
+// they had, whether the window holds them or not, and compressed or not.
+func TestCodexDaysSameHoweverLongTheWindow(t *testing.T) {
 	const id = "019e5933-2289-7e72-88fd-cccccccccccc"
 	now, today := daysClock()
 	pinTimeNow(t, now)
-	for _, stored := range []bool{false, true} {
-		root := t.TempDir()
-		for _, r := range []storedRollout{
-			{10, 10, id, codexSession(100)},
-			{0, 0, id, codexSessionAt([2]any{today.Add(time.Hour).Format(time.RFC3339), 150})},
-		} {
-			writeFile(t, r.path(root, now), r.text, r.mod(now))
-			if stored && r.started > 0 {
-				compress(t, r.path(root, now))
+	at := func(back, hour int) time.Time { return today.AddDate(0, 0, -back).Add(time.Duration(hour) * time.Hour) }
+	model := func(name string) []any { return []any{"ctx", name} }
+	total := func(back, hour int, n int64) []any { return []any{"tc", at(back, hour).Format(time.RFC3339), n} }
+	noTime := func(n int64) []any { return []any{"tc", "x", n} }
+	type rollout struct {
+		back, hour int
+		lines      [][]any
+	}
+	for _, c := range []struct {
+		what     string
+		rollouts []rollout
+		tokens   int64
+		cost     float64 // gpt-a at 1 a million, gpt-b at 10
+	}{
+		{"resumed after one without timestamps", []rollout{
+			{10, 20, [][]any{model("gpt-a"), noTime(100_000)}},
+			{0, 1, [][]any{total(0, 1, 150_000)}},
+		}, 50_000, 0.05},
+		{"another model since the one without timestamps", []rollout{
+			{10, 20, [][]any{model("gpt-a"), noTime(100_000)}},
+			{1, 20, [][]any{model("gpt-b"), total(1, 20, 100_000)}},
+			{0, 1, [][]any{total(0, 1, 150_000)}},
+		}, 50_000, 0.5},
+		// Without timestamps it is of its day's end, after the later one.
+		{"resumed the day of the one without timestamps", []rollout{
+			{10, 20, [][]any{model("gpt-a"), noTime(100_000)}},
+			{10, 22, [][]any{model("gpt-b"), total(10, 22, 150_000)}},
+			{1, 20, [][]any{total(1, 20, 150_000)}},
+			{0, 1, [][]any{total(0, 1, 200_000)}},
+		}, 50_000, 0.05},
+		{"a smaller total last", []rollout{
+			{10, 20, [][]any{model("gpt-b"), total(10, 20, 150_000)}},
+			{10, 22, [][]any{model("gpt-a"), total(10, 22, 100_000)}},
+			{1, 20, [][]any{total(1, 20, 150_000)}},
+			{0, 1, [][]any{total(0, 1, 200_000)}},
+		}, 50_000, 0.05},
+		{"no model since", []rollout{
+			{10, 20, [][]any{model("gpt-a"), total(10, 20, 100_000), model("gpt-b"), total(10, 21, 120_000)}},
+			{9, 20, [][]any{total(9, 20, 130_000)}},
+			{3, 20, [][]any{total(3, 20, 130_000)}},
+			{0, 1, [][]any{total(0, 1, 180_000)}},
+		}, 50_000, 0.5},
+	} {
+		for _, compressed := range []bool{false, true} {
+			root := t.TempDir()
+			for _, r := range c.rollouts {
+				path := storedRollout{started: r.back, id: id}.path(root, now)
+				path = strings.Replace(path, "T01-", fmt.Sprintf("T%02d-", r.hour), 1)
+				writeFile(t, path, codexModelSwitchSession(r.lines...), at(r.back, r.hour))
+				if compressed && r.back > 7 {
+					compress(t, path)
+				}
+			}
+			for _, days := range []int{1, 2, 7, 8, 15} {
+				got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), pricing.Table{"gpt-a": {In: 1}, "gpt-b": {In: 10}})
+				if used := got[dayKeyBack(today, 0)]; err != nil || used.Tokens != c.tokens || used.Cost != c.cost {
+					t.Errorf("%s, compressed %v, %d days: %d tokens at $%v, %v, want %d at $%v", c.what, compressed, days, used.Tokens, used.Cost, err, c.tokens, c.cost)
+				}
 			}
 		}
-		for _, days := range []int{1, 7, 8, 15} {
-			got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), noPrices)
-			if err != nil || got[dayKeyBack(today, 0)].Tokens != 50 {
-				t.Errorf("compressed %v, %d days: %v, %v, want 50 today", stored, days, got, err)
-			}
+	}
+}
+
+// However many compressed rollouts have piled up, a week's or a day's totals
+// don't look at one again.
+func TestCodexDaysAsksNoOldCompressedMtime(t *testing.T) {
+	now, today := daysClock()
+	pinTimeNow(t, now)
+	at := func(back int) string { return today.AddDate(0, 0, -back).Add(time.Hour).Format(time.RFC3339) }
+	root := t.TempDir()
+	for i := range 20 {
+		r := storedRollout{10, 10, fmt.Sprintf("019e5933-2289-7e72-88fd-%012d", i), codexSessionAt([2]any{at(10), 100})}
+		writeFile(t, r.path(root, now), r.text, r.mod(now))
+		compress(t, r.path(root, now))
+	}
+	// Two looked at: written before the window, and compressed inside it.
+	plain := storedRollout{10, 10, "019e5933-2289-7e72-88fd-aaaaaaaaaaaa", codexSessionAt([2]any{at(10), 100})}
+	early := storedRollout{0, 0, "019e5933-2289-7e72-88fd-bbbbbbbbbbbb", codexSessionAt([2]any{at(0), 100})}
+	for _, r := range []storedRollout{plain, early} {
+		writeFile(t, r.path(root, now), r.text, r.mod(now))
+	}
+	compress(t, early.path(root, now))
+	prev := statRollout
+	t.Cleanup(func() { statRollout = prev })
+	for _, days := range []int{1, 7} {
+		var asked []string
+		statRollout = func(f codex.RolloutFile) (os.FileInfo, error) {
+			asked = append(asked, filepath.Base(f.Path))
+			return prev(f)
+		}
+		got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), noPrices)
+		if err != nil || got[dayKeyBack(today, 0)].Tokens != 100 || len(asked) != 2 {
+			t.Errorf("%d days: %v, %v, asked for the mtime of %v, want 100 today and two asked for", days, got, err, asked)
 		}
 	}
 }

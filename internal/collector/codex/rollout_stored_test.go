@@ -2,6 +2,7 @@ package codex
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -219,6 +220,73 @@ func TestRolloutFileFoundWhereItMoved(t *testing.T) {
 	if _, err := gone.Stat(); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("gone: %v, want not found", err)
 	}
+}
+
+// A file whose name doesn't tell its day directory isn't one Codex archives:
+// one of that name in the archive is another file.
+func TestRolloutFileNotArchived(t *testing.T) {
+	for _, name := range []string{
+		"other.jsonl",
+		"rollout-2026-05-22T10-00-00-" + storedID + ".jsonl", // of another day
+	} {
+		root := t.TempDir()
+		day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+		mkdirs(t, day, ArchivedDir(root))
+		writeRollout(t, ArchivedDir(root), name, "another", time.Now())
+		f := RolloutFile{Path: filepath.Join(day, name), Day: day}
+		if r, err := f.Open(); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: opened %v, %v, want not found", name, r, err)
+		}
+		if info, err := f.Stat(); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: %v, %v, want not found", name, info, err)
+		}
+	}
+}
+
+// However many compressed rollouts have piled up, none's mtime is asked for
+// unless statCompressed says so.
+func TestListAllRolloutsAsksNoCompressedMtime(t *testing.T) {
+	root := t.TempDir()
+	day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+	mkdirs(t, day, ArchivedDir(root))
+	const n = 20
+	for i := range n {
+		dir := day
+		if i%2 == 0 {
+			dir = ArchivedDir(root)
+		}
+		writeRollout(t, dir, fmt.Sprintf("rollout-2026-05-23T10-00-00-%d.jsonl.zst", i), "", time.Now())
+	}
+	writeRollout(t, day, "rollout-2026-05-23T10-00-00-plain.jsonl", "{}", time.Now())
+	asked := 0
+	t.Cleanup(func() { readDir = os.ReadDir })
+	readDir = func(dir string) ([]os.DirEntry, error) {
+		entries, err := os.ReadDir(dir)
+		for i, e := range entries {
+			entries[i] = countedEntry{e, &asked}
+		}
+		return entries, err
+	}
+	for statCompressed, want := range map[bool]int{false: 0, true: n} {
+		asked = 0
+		files, err := ListAllRollouts(root, statCompressed)
+		if err != nil || len(files) != n+1 || asked != want {
+			t.Errorf("statCompressed %v: %d rollouts, %v, asked for %d compressed ones' mtime, want %d", statCompressed, len(files), err, asked, want)
+		}
+	}
+}
+
+// countedEntry counts the compressed rollouts whose info is asked for.
+type countedEntry struct {
+	os.DirEntry
+	asked *int
+}
+
+func (e countedEntry) Info() (fs.FileInfo, error) {
+	if filepath.Ext(e.Name()) == ".zst" {
+		*e.asked++
+	}
+	return e.DirEntry.Info()
 }
 
 func TestSessionIDOfCompressedRollout(t *testing.T) {
