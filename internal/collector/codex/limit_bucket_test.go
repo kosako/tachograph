@@ -322,8 +322,8 @@ func TestCollectLimitsAscendingWindowMinutes(t *testing.T) {
 
 // The account's limits come from the latest token_count that carries them: a
 // turn writes several, and every rollout keeps its own, so the readings
-// compete within a file and across files. An older one would show more left
-// than there is (#579). The mtimes only order the visit: they are all at the
+// compete within a file and across files, and an older one would show the
+// wrong headroom (#579). The mtimes only order the visit: none is before the
 // latest event, so no rollout is skipped unread whichever is visited first.
 func TestCollectLimitsFromLatestObservation(t *testing.T) {
 	type rollout struct {
