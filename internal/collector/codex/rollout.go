@@ -475,15 +475,34 @@ type TurnContext struct {
 	Model string `json:"model"`
 }
 
-// SessionID extracts the session UUID from a rollout path or filename; ok is
+// SessionID returns the session UUID embedded in a rollout filename
+// (rollout-<ISO-ts>-<uuid>.jsonl, with .zst after it once compressed); ok is
 // false when the name carries none. Callers dedup resumed sessions with it: a
-// session that resumed into a second rollout keeps the same UUID.
+// session that resumed into a second rollout keeps the same UUID. A thread
+// taken back to an earlier turn goes on in a rollout of its own, whose name has
+// that rollout's id after the thread's: <uuid>_<uuid>.
 func SessionID(path string) (id string, ok bool) {
 	name, ok := strings.CutSuffix(strings.TrimSuffix(path, compressedExt), ".jsonl")
-	if !ok || len(name) < uuidLen || !isUUID(name[len(name)-uuidLen:]) {
+	if !ok {
 		return "", false
 	}
-	return name[len(name)-uuidLen:], true
+	id, ok = trailingUUID(name)
+	if !ok {
+		return "", false
+	}
+	if thread, ok := trailingUUID(strings.TrimSuffix(name, "_"+id)); ok {
+		return thread, true
+	}
+	return id, true
+}
+
+// trailingUUID returns the UUID name ends with.
+func trailingUUID(name string) (id string, ok bool) {
+	if len(name) < uuidLen {
+		return "", false
+	}
+	id = name[len(name)-uuidLen:]
+	return id, isUUID(id)
 }
 
 // isUUID reports whether s is a UUID as Codex writes it. By hand and not with

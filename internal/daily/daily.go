@@ -633,19 +633,21 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 		addRollout(f, ro)
 	}
 	// Codex puts a compressed rollout back to write to it again. The ones not
-	// asked for their mtime are looked for among the plain ones instead: one
-	// that is there by now is looked at again like the other old ones.
+	// asked for their mtime are listed again instead: one that is a plain file
+	// by now is looked at again like the other old ones.
 	if len(compressed) > 0 {
-		plain, err := codex.ListRollouts(sessions)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		again, err := codex.ListAllRollouts(root, false)
+		if err != nil {
 			return nil, err
 		}
-		byName := make(map[string]codex.RolloutFile, len(plain))
-		for _, f := range plain {
-			byName[f.Path] = f
+		plain := map[string]codex.RolloutFile{} // by Name
+		for _, f := range again {
+			if !f.Compressed() {
+				plain[f.Name()] = f
+			}
 		}
 		for _, f := range compressed {
-			if back, ok := byName[f.Name()]; ok {
+			if back, ok := plain[f.Name()]; ok {
 				old = append(old, back)
 			} else {
 				bases = append(bases, f)

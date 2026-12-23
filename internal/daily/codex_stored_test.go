@@ -104,13 +104,17 @@ func TestCodexDaysSameHoweverRolloutsAreStored(t *testing.T) {
 		// by name is the one that spent it.
 		{9, 9, id(9), codexSessionAt([2]any{at(9), 400})},
 		{8, 8, id(9), strings.Replace(codexSessionAt([2]any{at(9), 400}, [2]any{at(8), 900}), "gpt-5.5", "gpt-b", 1)},
+		// A thread taken back to an earlier turn goes on in a rollout with an id
+		// of its own, from the total it had.
+		{9, 9, id(10), codexSessionAt([2]any{at(9), 1000})},
+		{1, 1, id(10) + "_" + id(11), codexSessionAt([2]any{at(1), 1700})},
 	}
 	type day struct{ a, b, noModel int64 } // tokens of gpt-5.5, of gpt-b, and of no model
 	want := map[int]day{                   // by days ago
 		20: {a: 1000}, 14: {a: 1000}, 12: {a: 100}, 10: {a: 200},
-		9: {a: 5000 + 7 + 400, noModel: 40},
+		9: {a: 5000 + 7 + 400 + 1000, noModel: 40},
 		8: {a: 400 + 600, b: 500},
-		3: {a: 30}, 2: {noModel: 2}, 1: {a: 1000}, 0: {a: 500 + 11},
+		3: {a: 30}, 2: {noModel: 2}, 1: {a: 1000 + 700}, 0: {a: 500 + 11},
 	}
 	prices := pricing.Table{"gpt-5.5": {In: 2, Out: 8, CacheRead: 0.5}, "gpt-b": {In: 20, Out: 80, CacheRead: 5}}
 
@@ -436,15 +440,18 @@ func TestCodexDaysFollowsRolloutsMovedWhileReading(t *testing.T) {
 	}
 	prev := openRollout
 	t.Cleanup(func() { openRollout = prev })
+	// Codex compresses none until a week after its last write, so one written to
+	// today is a plain file, in the archive or not.
 	kept := []string{"plain", "compressed", "archived", "archived and compressed"}
+	written := []string{"plain and written to", "archived and written to"}
 	for from, was := range kept {
-		for to, is := range append(kept, "put back and written to") {
+		for to, is := range append(kept, written...) {
 			for _, days := range []int{1, 7, 8, 15} {
 				root := t.TempDir()
 				put(root, first, false, false)
 				put(root, live, false, false)
 				put(root, cold, from >= 2, from%2 == 1)
-				inPlace := to == len(kept)
+				inPlace := to >= len(kept)
 				if !inPlace {
 					put(root, another, false, false)
 				}
@@ -455,7 +462,7 @@ func TestCodexDaysFollowsRolloutsMovedWhileReading(t *testing.T) {
 						archive(t, root, live.path(root, now))
 						remove(root)
 						if inPlace {
-							put(root, resumed, false, false)
+							put(root, resumed, is == written[1], false)
 						} else {
 							put(root, cold, to >= 2, to%2 == 1)
 						}

@@ -16,7 +16,10 @@ import (
 	"github.com/kosako/tachograph/internal/zst/zsttest"
 )
 
-const storedID = "019e5933-2289-7e72-88fd-cccccccccccc"
+const (
+	storedID = "019e5933-2289-7e72-88fd-cccccccccccc"
+	revertID = "019e5933-2289-7e72-88fd-eeeeeeeeeeee" // of a rollout, not of its thread
+)
 
 // ListAllRollouts lists the compressed and the archived rollouts along with
 // the plain ones, each rollout once; ListRollouts, which the session and the
@@ -49,7 +52,7 @@ func TestListAllRollouts(t *testing.T) {
 	add(archived, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-ffffffffffff.jsonl", 9)
 	add(d24, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-999999999999.jsonl.zst", 10)
 	plainOne := from(d24, add(archived, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-999999999999.jsonl", 11))
-	twoIDs := from(d23, add(archived, "rollout-2026-05-23T10-00-00-"+storedID+"_"+storedID+".jsonl", 12))
+	twoIDs := from(d23, add(archived, "rollout-2026-05-23T10-00-00-"+storedID+"_"+revertID+".jsonl", 12))
 	// What Codex leaves while it works on one, and what isn't a rollout.
 	add(d24, "rollout-compress-locked-1.tmp", 12)
 	add(d24, ".rollout-materialize-1", 12)
@@ -331,6 +334,21 @@ func (e countedEntry) Info() (fs.FileInfo, error) {
 		*e.asked++
 	}
 	return e.DirEntry.Info()
+}
+
+// The day a rollout is of and the thread it belongs to are read out of the same
+// names, compressed or not.
+func TestRolloutNames(t *testing.T) {
+	sessions := SessionsDir("root")
+	for _, ids := range []string{storedID, storedID + "_" + revertID} {
+		for _, ext := range []string{".jsonl", ".jsonl.zst"} {
+			name := "rollout-2026-05-23T10-00-00-" + ids + ext
+			day := archivedFrom(sessions, name)
+			if id, ok := SessionID(name); id != storedID || !ok || day != filepath.Join(sessions, "2026", "05", "23") {
+				t.Errorf("%s: of %q, thread %q, %v", name, day, id, ok)
+			}
+		}
+	}
 }
 
 func TestSessionIDOfCompressedRollout(t *testing.T) {
