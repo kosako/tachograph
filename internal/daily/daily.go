@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/kosako/tachograph/internal/agentpath"
 	"github.com/kosako/tachograph/internal/collector/claude"
 	"github.com/kosako/tachograph/internal/collector/codex"
+	"github.com/kosako/tachograph/internal/jsonl"
 	"github.com/kosako/tachograph/internal/pricing"
 	"github.com/kosako/tachograph/internal/schema"
 )
@@ -173,7 +175,8 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 	from := DayStart(now)
 	to := DayStartFrom(from, 1)
 	seenAll := map[uint64]bool{}
-	seenToday := claude.UsageSet{}
+	type response struct{ id, requestID string } // as in claude.UsageSet
+	seenToday := map[response]bool{}
 	var cum Totals
 	addCum := func(key uint64, hasKey bool, t Totals) {
 		if hasKey {
@@ -185,19 +188,37 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 		cum.add(t)
 	}
 	live := func(path string) (hasUsage bool, err error) {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return false, err
-		}
-		claude.EachUsageLine(b, func(line claude.TranscriptLine) {
+		// Today's responses are counted once the whole file has been read: a
+		// file whose reading fails partway adds nothing to today's portion.
+		// The cumulative figure is dropped then, so it needs no such care.
+		var todays []Totals // of the responses first seen in this file, in its order
+		inFile := map[response]bool{}
+		err = eachUsageLine(path, func(line claude.TranscriptLine) {
 			hasUsage = true
 			t := claudeLineTotals(line, prices)
 			key, hasKey := usageKeyHash(line)
 			addCum(key, hasKey, t)
-			if _, in := dayIn(line.Timestamp, from, to); in && !seenToday.Dup(line) {
-				today.add(t)
+			if _, in := dayIn(line.Timestamp, from, to); !in {
+				return
 			}
+			if id, req, ok := line.UsageKey(); ok {
+				r := response{id, req}
+				if seenToday[r] || inFile[r] {
+					return
+				}
+				inFile[r] = true
+			}
+			todays = append(todays, t)
 		})
+		if err != nil {
+			return false, err
+		}
+		for r := range inFile {
+			seenToday[r] = true
+		}
+		for _, t := range todays {
+			today.add(t)
+		}
 		return hasUsage, nil
 	}
 	mainUsage, mainErr := live(transcriptPath)
@@ -288,13 +309,9 @@ func (r usageRecord) totals() Totals {
 
 // readFileUsage parses one transcript into its fileUsage.
 func readFileUsage(path string) (fileUsage, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return fileUsage{}, err
-	}
 	var u fileUsage
 	seen := map[uint64]bool{}
-	claude.EachUsageLine(b, func(line claude.TranscriptLine) {
+	err := eachUsageLine(path, func(line claude.TranscriptLine) {
 		t := claudeLineTotals(line, nil)
 		key, hasKey := usageKeyHash(line)
 		if !hasKey {
@@ -309,8 +326,25 @@ func readFileUsage(path string) (fileUsage, error) {
 		seen[key] = true
 		u.keyed = append(u.keyed, usageRecord{key: key, input: t.Input, cached: t.CachedInput, outp: t.Output})
 	})
+	if err != nil {
+		return fileUsage{}, err
+	}
 	return u, nil
 }
+
+// eachUsageLine is claude.EachUsageLine over the transcript at path.
+func eachUsageLine(path string, fn func(claude.TranscriptLine)) error {
+	f, err := openLog(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return claude.EachUsageLine(f, fn)
+}
+
+// openLog opens a transcript or rollout for reading; tests replace it to fail
+// partway through one.
+var openLog = func(path string) (io.ReadCloser, error) { return os.Open(path) }
 
 // fileUsageFormat versions the cached encoding and what its totals count; a
 // mismatch reads as a miss. 2 counts the advisor's calls (#577).
@@ -434,11 +468,7 @@ func ClaudeDays(root string, from, to time.Time, prices pricing.Table) (map[stri
 // transcript that was listed but can't be read means the totals are unknown,
 // not smaller.
 func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen map[string]claude.UsageSet, days map[string]Totals) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	claude.EachUsageLine(b, func(line claude.TranscriptLine) {
+	return eachUsageLine(path, func(line claude.TranscriptLine) {
 		day, ok := dayIn(line.Timestamp, from, to)
 		if !ok {
 			return
@@ -453,7 +483,6 @@ func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen 
 		acc.add(claudeLineTotals(line, prices))
 		days[day] = acc
 	})
-	return nil
 }
 
 // claudeLineTotals is one transcript usage line's tokens and estimated cost,
@@ -864,20 +893,21 @@ type codexRollout struct {
 // failure is an error: a rollout that was listed but can't be read means the
 // day's total is unknown, not smaller.
 func codexRolloutUsage(path string, dayStart time.Time) (codexRollout, error) {
-	b, err := os.ReadFile(path)
+	f, err := openLog(path)
 	if err != nil {
 		return codexRollout{}, err
 	}
+	defer f.Close()
 	var ro codexRollout
 	var beforeTS time.Time
-	for _, raw := range bytes.Split(b, []byte("\n")) {
+	err = jsonl.EachLine(f, func(raw []byte) {
 		// Cheap substring prefilter; the full envelope decode runs only for
 		// candidate lines.
 		switch {
 		case bytes.Contains(raw, []byte("turn_context")):
 			ev, ok := codex.ParseEvent(raw)
 			if !ok {
-				continue
+				return
 			}
 			if turn := ev.TurnContext(); turn != nil {
 				ro.model = turn.Model
@@ -885,11 +915,11 @@ func codexRolloutUsage(path string, dayStart time.Time) (codexRollout, error) {
 		case bytes.Contains(raw, []byte("token_count")):
 			ev, ok := codex.ParseEvent(raw)
 			if !ok {
-				continue
+				return
 			}
 			tc := ev.TokenCount()
 			if tc == nil || tc.Info == nil || tc.Info.TotalTokenUsage == nil {
-				continue
+				return
 			}
 			ro.last = tc.Info.TotalTokenUsage
 			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil {
@@ -903,6 +933,9 @@ func codexRolloutUsage(path string, dayStart time.Time) (codexRollout, error) {
 				}
 			}
 		}
+	})
+	if err != nil {
+		return codexRollout{}, err
 	}
 	if ro.before != nil {
 		ro.befores = []codexTC{{ts: beforeTS, usage: *ro.before, model: ro.beforeModel, src: path}}

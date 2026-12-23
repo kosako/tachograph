@@ -54,9 +54,11 @@ func TestClaudeLineTotalsAdvisor(t *testing.T) {
 			msg = strings.Replace(msg, `"type":"advisor_message"`, `"type":"advisor_message","speed":"fast"`, 1)
 		}
 		var got []Totals
-		claude.EachUsageLine([]byte(msg), func(l claude.TranscriptLine) {
+		if err := claude.EachUsageLine(strings.NewReader(msg), func(l claude.TranscriptLine) {
 			got = append(got, claudeLineTotals(l, prices))
-		})
+		}); err != nil {
+			t.Fatal(err)
+		}
 		if len(got) != 1 {
 			t.Fatalf("%s: %d usage lines, want 1", c.name, len(got))
 		}

@@ -2,6 +2,7 @@ package daily
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/kosako/tachograph/internal/collector/claude"
@@ -22,7 +23,9 @@ func TestClaudeLineTotalsFastMode(t *testing.T) {
 		}
 		line := `{"type":"assistant","timestamp":"2026-10-15T12:00:00Z","message":{"id":"m","model":"claude-opus-5-5","role":"assistant","usage":{"input_tokens":1000,"cache_creation_input_tokens":3000,"cache_read_input_tokens":4000,"output_tokens":500,"cache_creation":{"ephemeral_5m_input_tokens":1000,"ephemeral_1h_input_tokens":2000}` + sp + `}}}`
 		var got []Totals
-		claude.EachUsageLine([]byte(line), func(l claude.TranscriptLine) { got = append(got, claudeLineTotals(l, prices)) })
+		if err := claude.EachUsageLine(strings.NewReader(line), func(l claude.TranscriptLine) { got = append(got, claudeLineTotals(l, prices)) }); err != nil {
+			t.Fatal(err)
+		}
 		if len(got) != 1 {
 			t.Fatalf("speed %q: %d usage lines, want 1", speed, len(got))
 		}
