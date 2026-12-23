@@ -67,6 +67,7 @@ func (m *TranscriptMessage) EachCall(fn func(model string, u *Usage)) {
 	_ = json.Unmarshal(m.Usage.Iterations, &its)
 	for i := range its {
 		if its[i].Type == iterationAdvisor {
+			its[i].Speed = "" // billed at the advisor model's standard rate
 			fn(its[i].Model, &its[i].Usage)
 		}
 	}

@@ -3,6 +3,7 @@ package daily
 import (
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,15 +40,21 @@ func TestClaudeLineTotalsAdvisor(t *testing.T) {
 	)
 	for _, c := range []struct {
 		name, model, speed, advisor string
+		advisorFast                 bool // the advisor's iteration says "fast" itself
 		want                        float64
 	}{
-		{"standard", "claude-opus-5-6", "standard", "claude-fable-5-2", own + advisor},
-		{"the response in fast mode", "claude-opus-5-6", "fast", "claude-fable-5-2", 2*own + advisor},
-		{"an advisor with no price", "claude-opus-5-6", "standard", "unpriced", own},
-		{"a response with no price", "unpriced", "standard", "claude-fable-5-2", advisor},
+		{"standard", "claude-opus-5-6", "standard", "claude-fable-5-2", false, own + advisor},
+		{"the response in fast mode", "claude-opus-5-6", "fast", "claude-fable-5-2", false, 2*own + advisor},
+		{"a speed on the advisor's own", "claude-opus-5-6", "standard", "claude-fable-5-2", true, own + advisor},
+		{"an advisor with no price", "claude-opus-5-6", "standard", "unpriced", false, own},
+		{"a response with no price", "unpriced", "standard", "claude-fable-5-2", false, advisor},
 	} {
+		msg := advisedMsg(time.Now(), "a", c.model, c.speed, c.advisor)
+		if c.advisorFast {
+			msg = strings.Replace(msg, `"type":"advisor_message"`, `"type":"advisor_message","speed":"fast"`, 1)
+		}
 		var got []Totals
-		claude.EachUsageLine([]byte(advisedMsg(time.Now(), "a", c.model, c.speed, c.advisor)), func(l claude.TranscriptLine) {
+		claude.EachUsageLine([]byte(msg), func(l claude.TranscriptLine) {
 			got = append(got, claudeLineTotals(l, prices))
 		})
 		if len(got) != 1 {
