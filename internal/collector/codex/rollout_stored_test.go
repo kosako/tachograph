@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ func TestListAllRollouts(t *testing.T) {
 	d23 := filepath.Join(sessions, "2026", "05", "23")
 	d24 := filepath.Join(sessions, "2026", "05", "24")
 	mkdirs(t, d23, d24, filepath.Join(archived, "dir.jsonl"), filepath.Join(d23, "dir.jsonl.zst"))
+	dir := RolloutFile{filepath.Join(d23, "dir.jsonl.zst"), d23, time.Time{}} // known for one only when looked at
 	mod := func(hour int) time.Time { return time.Date(2026, 5, 24, hour, 0, 0, 0, time.UTC) }
 	add := func(dir, name string, hour int) RolloutFile {
 		day := dir
@@ -72,6 +74,9 @@ func TestListAllRollouts(t *testing.T) {
 			got[f.Path] = f
 		}
 		want := []RolloutFile{plain, compressed, both, put, putCompressed, stays, plainOne, twoIDs}
+		if !statCompressed {
+			want = append(want, dir)
+		}
 		if len(files) != len(want) {
 			t.Errorf("statCompressed %v: %d rollouts, want %d: %v", statCompressed, len(files), len(want), files)
 		}
@@ -183,21 +188,20 @@ func TestListAllRolloutsLinks(t *testing.T) {
 // something else in its place.
 func TestListAllRolloutsWhileADirectoryIsMade(t *testing.T) {
 	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
-	t.Cleanup(func() { readDir = os.ReadDir })
 	for _, dir := range []func(string) string{SessionsDir, ArchivedDir} {
 		root := t.TempDir()
 		in := ArchivedDir(root)
 		if dir(root) == SessionsDir(root) {
 			in = filepath.Join(SessionsDir(root), "2026", "05", "23")
 		}
-		readDir = func(path string) ([]os.DirEntry, error) {
-			entries, err := os.ReadDir(path)
+		hookDirs(t, func(path string, list func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
+			entries, err := list(path)
 			if path == dir(root) && err != nil {
 				mkdirs(t, in)
 				writeRollout(t, in, name, "{}", time.Now())
 			}
 			return entries, err
-		}
+		})
 		if files, err := ListAllRollouts(root, true); len(files) != 1 || err != nil {
 			t.Errorf("%s made meanwhile: %v, %v, want its rollout", filepath.Base(dir(root)), files, err)
 		}
@@ -226,10 +230,9 @@ func TestListAllRolloutsWhileArchiving(t *testing.T) {
 			from, to = to, from
 		}
 		writeRollout(t, from, name, "{}", time.Now())
-		t.Cleanup(func() { readDir = os.ReadDir })
-		readDir = func(dir string) (entries []os.DirEntry, err error) {
+		hookDirs(t, func(dir string, list func(string) ([]os.DirEntry, error)) (entries []os.DirEntry, err error) {
 			if dir == day && c.listed {
-				entries, err = os.ReadDir(dir)
+				entries, err = list(dir)
 			}
 			if dir == day {
 				if err := os.Rename(filepath.Join(from, name), filepath.Join(to, name)); err != nil {
@@ -237,10 +240,10 @@ func TestListAllRolloutsWhileArchiving(t *testing.T) {
 				}
 			}
 			if dir != day || !c.listed {
-				entries, err = os.ReadDir(dir)
+				entries, err = list(dir)
 			}
 			return entries, err
-		}
+		})
 		files, err := ListAllRollouts(root, true)
 		if err != nil || len(files) != 1 || files[0].Day != day || files[0].Mod.IsZero() {
 			t.Errorf("%s: %v, %v, want the rollout once, of %s", c.what, files, err, day)
@@ -255,16 +258,28 @@ func TestListAllRolloutsWhileArchiving(t *testing.T) {
 	}
 }
 
+// listRollouts is what lists a directory of rollouts, before a test hooks it.
+var listRollouts = readRollouts
+
+// hookDirs puts hook in the place of what lists the directories, which it is
+// given as list.
+func hookDirs(t *testing.T, hook func(dir string, list func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error)) {
+	t.Helper()
+	prevDir, prevRollouts := readDir, readRollouts
+	t.Cleanup(func() { readDir, readRollouts = prevDir, prevRollouts })
+	readDir = func(dir string) ([]os.DirEntry, error) { return hook(dir, os.ReadDir) }
+	readRollouts = func(dir string) ([]os.DirEntry, error) { return hook(dir, listRollouts) }
+}
+
 // denyArchive makes listing archived_sessions fail for the test's time.
 func denyArchive(t *testing.T) {
 	t.Helper()
-	t.Cleanup(func() { readDir = os.ReadDir })
-	readDir = func(dir string) ([]os.DirEntry, error) {
+	hookDirs(t, func(dir string, list func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
 		if filepath.Base(dir) == "archived_sessions" {
 			return nil, &fs.PathError{Op: "open", Path: dir, Err: fs.ErrPermission}
 		}
-		return os.ReadDir(dir)
-	}
+		return list(dir)
+	})
 }
 
 // Wherever a rollout was listed, it is found where Codex has put it since,
@@ -367,23 +382,23 @@ func TestCollectWhenTheLastRolloutIsArchivedMeanwhile(t *testing.T) {
 	mkdirs(t, day, ArchivedDir(root))
 	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
 	writeRollout(t, day, name, "{}", time.Now())
-	t.Cleanup(func() { readDir = os.ReadDir })
-	readDir = func(dir string) ([]os.DirEntry, error) {
-		entries, err := os.ReadDir(dir)
+	hookDirs(t, func(dir string, list func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
+		entries, err := list(dir)
 		if dir == day && len(entries) > 0 {
 			if err := os.Rename(filepath.Join(day, name), filepath.Join(ArchivedDir(root), name)); err != nil {
 				t.Error(err)
 			}
 		}
 		return entries, err
-	}
+	})
 	if got := Collect(Options{Root: root}); !got.Available || got.Error != nil || got.Session != nil {
 		t.Errorf("available %v, error %v, session %v, want available without either", got.Available, got.Error, got.Session)
 	}
 }
 
-// However many compressed rollouts have piled up, none's mtime is asked for
-// unless statCompressed says so.
+// However many compressed rollouts have piled up, nothing but their names is
+// asked for unless statCompressed says so: not by what lists the directories
+// either, on any file system.
 func TestListAllRolloutsAsksNoCompressedMtime(t *testing.T) {
 	root := t.TempDir()
 	day := filepath.Join(SessionsDir(root), "2026", "05", "23")
@@ -398,34 +413,80 @@ func TestListAllRolloutsAsksNoCompressedMtime(t *testing.T) {
 	}
 	writeRollout(t, day, "rollout-2026-05-23T10-00-00-plain.jsonl", "{}", time.Now())
 	asked := 0
-	t.Cleanup(func() { readDir = os.ReadDir })
-	readDir = func(dir string) ([]os.DirEntry, error) {
-		entries, err := os.ReadDir(dir)
+	hookDirs(t, func(dir string, list func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
+		entries, err := list(dir)
 		for i, e := range entries {
+			if _, ok := e.(nameEntry); !ok && filepath.Ext(e.Name()) == ".zst" && runtime.GOOS != "windows" {
+				t.Errorf("%s was listed with more than its name", e.Name())
+			}
 			entries[i] = countedEntry{e, &asked}
 		}
 		return entries, err
-	}
+	})
 	for statCompressed, want := range map[bool]int{false: 0, true: n} {
 		asked = 0
 		files, err := ListAllRollouts(root, statCompressed)
 		if err != nil || len(files) != n+1 || asked != want {
-			t.Errorf("statCompressed %v: %d rollouts, %v, asked for %d compressed ones' mtime, want %d", statCompressed, len(files), err, asked, want)
+			t.Errorf("statCompressed %v: %d rollouts, %v, asked about %d compressed ones, want %d", statCompressed, len(files), err, asked, want)
 		}
+	}
+	asked = 0
+	if files, err := ListRollouts(SessionsDir(root)); err != nil || len(files) != 1 || asked != 0 {
+		t.Errorf("ListRollouts: %d rollouts, %v, asked about %d compressed ones, want none", len(files), err, asked)
 	}
 }
 
-// countedEntry counts the compressed rollouts whose info is asked for.
+// countedEntry counts how often a compressed rollout is asked about.
 type countedEntry struct {
 	os.DirEntry
 	asked *int
 }
 
-func (e countedEntry) Info() (fs.FileInfo, error) {
+func (e countedEntry) count() os.DirEntry {
 	if filepath.Ext(e.Name()) == ".zst" {
 		*e.asked++
 	}
-	return e.DirEntry.Info()
+	return e.DirEntry
+}
+
+func (e countedEntry) Info() (fs.FileInfo, error) { return e.count().Info() }
+func (e countedEntry) IsDir() bool                { return e.count().IsDir() }
+func (e countedEntry) Type() fs.FileMode          { return e.count().Type() }
+
+// Wherever a rollout was listed and whatever Codex left of it since, the plain
+// file is the one read, as it is the one listed.
+func TestRolloutFilePlainBeforeCompressed(t *testing.T) {
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	for there := range 1 << 4 {
+		root := t.TempDir()
+		day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+		mkdirs(t, day, ArchivedDir(root))
+		places := []string{
+			filepath.Join(day, name),
+			filepath.Join(ArchivedDir(root), name),
+			filepath.Join(day, name+".zst"),
+			filepath.Join(ArchivedDir(root), name+".zst"),
+		}
+		var want string
+		for i, path := range places {
+			if there&(1<<i) != 0 {
+				writeRollout(t, filepath.Dir(path), filepath.Base(path), "{}", time.Now())
+				if want == "" {
+					want = path
+				}
+			}
+		}
+		for _, listed := range places {
+			got, err := RolloutFile{Path: listed, Day: day}.find(func(path string) error {
+				_, err := os.Stat(path)
+				return err
+			})
+			var gone *fs.PathError
+			if got != want || want == "" && (!errors.As(err, &gone) || gone.Path != listed) || want != "" && err != nil {
+				t.Errorf("listed at %s, there %04b: %q, %v, want %q", listed, there, got, err, want)
+			}
+		}
+	}
 }
 
 // The day a rollout is of and the thread it belongs to are read out of the same
@@ -480,7 +541,35 @@ func TestCollectWithoutPlainRollouts(t *testing.T) {
 			t.Errorf("%s: %+v, want available and nothing else", name, got)
 		}
 	}
+
 	root := t.TempDir()
+	mkdirs(t, filepath.Join(ArchivedDir(root), "rollout-2026-05-10T10-00-00-"+storedID+".jsonl.zst"))
+	if got := Collect(Options{Root: root, Now: now}); !reflect.DeepEqual(got, schema.Unavailable(schema.ToolCodex)) {
+		t.Errorf("a directory named like a rollout: %+v, want unavailable", got)
+	}
+	writeRollout(t, ArchivedDir(root), "rollout-2026-05-11T10-00-00-"+revertID+".jsonl.zst", "", now)
+	if got := Collect(Options{Root: root, Now: now}); !got.Available || got.Error != nil {
+		t.Errorf("a rollout besides: %+v, want available", got)
+	}
+
+	root = t.TempDir()
+	mkdirs(t, ArchivedDir(root))
+	gone := "rollout-2026-05-11T10-00-00-" + revertID + ".jsonl.zst"
+	writeRollout(t, ArchivedDir(root), gone, "", now)
+	hookDirs(t, func(dir string, list func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
+		if dir == ArchivedDir(root) {
+			if err := os.WriteFile(filepath.Join(dir, gone), nil, 0o644); err != nil {
+				t.Error(err)
+			}
+			defer os.Remove(filepath.Join(dir, gone))
+		}
+		return list(dir)
+	})
+	if got := Collect(Options{Root: root, Now: now}); !got.Available || got.Error != nil {
+		t.Errorf("a rollout that can't be looked at once listed: %+v, want available", got)
+	}
+
+	root = t.TempDir()
 	denyArchive(t)
 	if got := Collect(Options{Root: root, Now: now}); got.Error == nil || got.Error.Code != "read_error" {
 		t.Errorf("an archive that can't be listed: %+v, want a read_error", got)

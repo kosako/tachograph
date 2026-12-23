@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -59,10 +60,13 @@ func Collect(opts Options) schema.Tool {
 		// totals can count one archived today, but there is no session to
 		// show nor limits (#583).
 		stored, err := ListAllRollouts(root, false)
-		if len(stored) == 0 && err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Available = slices.ContainsFunc(stored, func(f RolloutFile) bool {
+			info, err := f.Stat()
+			return err != nil || !info.IsDir() // one named like a rollout isn't one
+		})
+		if !t.Available && err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return errTool("read_error", err.Error())
 		}
-		t.Available = len(stored) > 0
 		return t
 	}
 	return build(res.path, res.tc, res.lim, res.turn, now)

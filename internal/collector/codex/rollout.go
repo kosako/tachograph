@@ -14,6 +14,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -71,18 +73,18 @@ func (f RolloutFile) Name() string {
 	return filepath.Join(f.Day, filepath.Base(strings.TrimSuffix(f.Path, compressedExt)))
 }
 
-// places are the paths at which the rollout can be, the one it was listed at
-// first: Codex can compress or archive it, or undo either, at any time. A file
-// whose name doesn't tell its day is never archived (archivedFrom).
+// places are the paths at which the rollout can be: Codex can compress or
+// archive it, or undo either, at any time. The plain file goes before the
+// compressed one wherever they are, as in ListAllRollouts. A file whose name
+// doesn't tell its day is never archived (archivedFrom).
 func (f RolloutFile) places() []string {
 	name := f.Name()
-	out := []string{f.Path, name, name + compressedExt}
 	sessions := filepath.Join(f.Day, "..", "..", "..")
-	if archivedFrom(sessions, filepath.Base(name)) == f.Day {
-		archived := filepath.Join(ArchivedDir(filepath.Dir(sessions)), filepath.Base(name))
-		out = append(out, archived, archived+compressedExt)
+	if archivedFrom(sessions, filepath.Base(name)) != f.Day {
+		return []string{name, name + compressedExt}
 	}
-	return out
+	archived := filepath.Join(ArchivedDir(filepath.Dir(sessions)), filepath.Base(name))
+	return []string{name, archived, name + compressedExt, archived + compressedExt}
 }
 
 // archivedFrom is the day directory under sessions that held the archived
@@ -149,17 +151,17 @@ func (f RolloutFile) Open() (io.ReadCloser, error) {
 // one, and returns that path. The error is the one for the path the rollout
 // was listed at when it is at none.
 func (f RolloutFile) find(try func(path string) error) (string, error) {
-	var first error
+	var gone error
 	for _, path := range f.places() {
 		err := try(path)
 		if err == nil || !errors.Is(err, fs.ErrNotExist) {
 			return path, err
 		}
-		if first == nil {
-			first = err
+		if gone == nil || path == f.Path {
+			gone = err
 		}
 	}
-	return "", first
+	return "", gone
 }
 
 // ListRollouts lists every rollout under sessions/YYYY/MM/DD — each
@@ -180,14 +182,16 @@ func ListRollouts(sessions string) (files []RolloutFile, err error) {
 	var failed firstError
 	walkDays(sessions, failed.add, func(day string, entries []fs.DirEntry) {
 		for _, e := range entries {
-			if e.IsDir() || filepath.Ext(e.Name()) != ".jsonl" {
+			if filepath.Ext(e.Name()) != ".jsonl" {
 				continue
 			}
 			var mod time.Time
-			if info, err := e.Info(); err == nil {
-				mod = info.ModTime()
-			} else {
+			if info, err := e.Info(); err != nil {
 				failed.add(err)
+			} else if info.IsDir() {
+				continue
+			} else {
+				mod = info.ModTime()
 			}
 			files = append(files, RolloutFile{filepath.Join(day, e.Name()), day, mod})
 		}
@@ -201,13 +205,14 @@ func ListRollouts(sessions string) (files []RolloutFile, err error) {
 // or puts it back, the plain file is listed. Failures are ListRollouts', save
 // that a rollout moved while listing is followed to where it went.
 //
-// Compressed rollouts pile up for as long as Codex is used, so their mtime is
-// read only if statCompressed is set, and is zero otherwise.
+// Compressed rollouts pile up for as long as Codex is used, so they are looked
+// at only if statCompressed is set. Otherwise their mtime is zero, and one can
+// be a directory with such a name, which the caller is to leave out.
 func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err error) {
 	var failed firstError
 	index := map[string]int{} // into files, by Name
 	add := func(dir string, e fs.DirEntry, day string) {
-		if e.IsDir() || filepath.Ext(strings.TrimSuffix(e.Name(), compressedExt)) != ".jsonl" {
+		if filepath.Ext(strings.TrimSuffix(e.Name(), compressedExt)) != ".jsonl" {
 			return
 		}
 		f := RolloutFile{Path: filepath.Join(dir, e.Name()), Day: day}
@@ -221,10 +226,12 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 			if errors.Is(err, fs.ErrNotExist) {
 				info, err = f.stat(os.Lstat) // as Info is: a dangling link is no failure
 			}
-			if err == nil {
-				f.Mod = info.ModTime()
-			} else {
+			if err != nil {
 				failed.add(err)
+			} else if info.IsDir() {
+				return
+			} else {
+				f.Mod = info.ModTime()
 			}
 		}
 		if listed {
@@ -258,12 +265,17 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 	return files, failed.err
 }
 
-// ListDir lists a directory Codex makes when it first needs it. Its not being
-// there is an empty one, not a failure; its being there without being a
-// directory that can be listed is one, also where os.ReadDir takes that for its
-// absence: a dangling link does, and on Windows a file.
+// ListDir lists a directory of rollouts: a day's or the archive.
 func ListDir(dir string) ([]fs.DirEntry, error) {
-	entries, err := readDir(dir)
+	return listDir(dir, readRollouts)
+}
+
+// listDir lists with read a directory Codex makes when it first needs it. Its
+// not being there is an empty one, not a failure; its being there without being
+// a directory that can be listed is one, also where read takes that for its
+// absence: a dangling link does, and on Windows a file.
+func listDir(dir string, read func(string) ([]fs.DirEntry, error)) ([]fs.DirEntry, error) {
+	entries, err := read(dir)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return entries, err
 	}
@@ -271,7 +283,7 @@ func ListDir(dir string) ([]fs.DirEntry, error) {
 		return nil, nil
 	}
 	// Made since then, or no directory.
-	entries, err = readDir(dir)
+	entries, err = read(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		err = &fs.PathError{Op: "list", Path: dir, Err: errors.New("there, but not a directory")}
 	}
@@ -296,7 +308,7 @@ func (f *firstError) add(err error) {
 // year linked away, or whose link leads nowhere by now, is left out like
 // anything else that isn't Codex's layout, and the rest counts.
 func walkDays(sessions string, fail func(error), fn func(day string, entries []fs.DirEntry)) {
-	years, err := ListDir(sessions)
+	years, err := listDir(sessions, readDir)
 	if err != nil {
 		fail(err)
 		return
@@ -307,7 +319,7 @@ func walkDays(sessions string, fail func(error), fn func(day string, entries []f
 		}
 		for _, month := range subdirs(filepath.Join(sessions, y.Name()), fail) {
 			for _, day := range subdirs(month, fail) {
-				entries, err := readDir(day)
+				entries, err := readRollouts(day)
 				if err != nil {
 					fail(err)
 					continue
@@ -318,9 +330,50 @@ func walkDays(sessions string, fail func(error), fn func(day string, entries []f
 	}
 }
 
-// readDir is os.ReadDir; tests replace it to fail chosen directories in a
-// chosen way.
-var readDir = os.ReadDir
+// readDir lists the directories above the rollouts, and readRollouts those
+// that hold them; tests replace them to fail chosen directories in a chosen
+// way.
+var (
+	readDir      = os.ReadDir
+	readRollouts = readNames
+)
+
+// readNames is os.ReadDir without a look at the entries, of which it takes one
+// on a file system that doesn't tell what they are along with their names.
+// Windows tells all there is to know, and that is kept.
+func readNames(dir string) ([]fs.DirEntry, error) {
+	if runtime.GOOS == "windows" {
+		return os.ReadDir(dir)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	slices.Sort(names)
+	entries := make([]fs.DirEntry, len(names))
+	for i, name := range names {
+		entries[i] = nameEntry{dir, name}
+	}
+	return entries, err
+}
+
+// nameEntry is an entry of which only the name is known: the rest is looked up
+// each time it is asked for.
+type nameEntry struct{ dir, name string }
+
+func (e nameEntry) Name() string               { return e.name }
+func (e nameEntry) Info() (fs.FileInfo, error) { return os.Lstat(filepath.Join(e.dir, e.name)) }
+func (e nameEntry) IsDir() bool                { return e.Type().IsDir() }
+
+func (e nameEntry) Type() fs.FileMode {
+	info, err := e.Info()
+	if err != nil {
+		return fs.ModeIrregular
+	}
+	return info.Mode().Type()
+}
 
 // subdirs lists dir's immediate subdirectories in name order. A directory
 // that can't be listed goes to fail and yields none — not the part ReadDir

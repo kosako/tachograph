@@ -63,7 +63,7 @@ func TestReportJSONLTree(t *testing.T) {
 	cases = append(cases, struct{ name, path, want string }{"a file", file, "unreadable ("})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, now, "the hint") })
+			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, newestJSONL, now, "the hint") })
 			if !strings.HasPrefix(out, "  Logs:") || !strings.Contains(out, c.want) {
 				t.Errorf("reportJSONLTree(%s) = %q, want a Logs line with %q", c.name, out, c.want)
 			}
@@ -75,24 +75,30 @@ func TestReportJSONLTree(t *testing.T) {
 // compressed or archived ones, which it says what they are for (#583).
 func TestReportDataSourcesCodexHint(t *testing.T) {
 	const once = "run Codex once, or set CODEX_HOME"
-	for _, c := range []struct{ name, file, want string }{
+	now := time.Now()
+	for _, c := range []struct{ name, files, want string }{
 		{"none", "", once},
 		{"compressed", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl.zst", "compressed or archived rollouts (1) count only in the daily totals"},
 		{"archived", "archived_sessions/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "compressed or archived rollouts (1) count only in the daily totals"},
-		{"plain", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "present (1 .jsonl"},
+		{"archived, with another .jsonl in sessions", "sessions/notes.jsonl archived_sessions/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "compressed or archived rollouts (1) count only in the daily totals"},
+		{"a directory named like one", "archived_sessions/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl.zst/file", once},
+		{"plain", "sessions/2026/05/10/rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl", "present (1 .jsonl, newest 2h ago"},
 	} {
 		root := t.TempDir()
 		t.Setenv("CODEX_HOME", root)
-		if c.file != "" {
-			p := filepath.Join(root, filepath.FromSlash(c.file))
+		for _, file := range strings.Fields(c.files) {
+			p := filepath.Join(root, filepath.FromSlash(file))
 			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.Chtimes(p, now, now.Add(-150*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
 		}
-		out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
+		out := capture(t, &os.Stdout, func() { reportDataSources(now) })
 		_, line, _ := strings.Cut(out, "Codex sessions:")
 		if !strings.Contains(line, c.want) || strings.Contains(line, once) != (c.want == once) {
 			t.Errorf("%s: Codex sessions:%s want %q", c.name, line, c.want)

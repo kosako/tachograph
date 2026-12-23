@@ -128,14 +128,13 @@ func TestListRolloutsPrefersUnreadableOverVanished(t *testing.T) {
 	root := t.TempDir()
 	sessions := filepath.Join(root, "sessions")
 	mkdirs(t, filepath.Join(sessions, "2026", "05", "23"), filepath.Join(sessions, "2026", "05", "24"))
-	t.Cleanup(func() { readDir = os.ReadDir })
 	stub := func(fail map[string]error) {
-		readDir = func(dir string) ([]os.DirEntry, error) {
+		hookDirs(t, func(dir string, list func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
 			if err, ok := fail[filepath.Base(dir)]; ok {
 				return nil, &fs.PathError{Op: "open", Path: dir, Err: err}
 			}
-			return os.ReadDir(dir)
-		}
+			return list(dir)
+		})
 	}
 
 	stub(map[string]error{"23": fs.ErrNotExist, "24": fs.ErrPermission})

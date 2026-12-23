@@ -515,6 +515,62 @@ func TestCodexDaysErrorWhenDayCannotBeListedAgain(t *testing.T) {
 	}
 }
 
+// A rollout there twice when listed, whose plain file is archived before it is
+// read, is read from that one still: what is left beside it can be cut short.
+func TestCodexDaysReadsThePlainOneOfTwoMoved(t *testing.T) {
+	now, today := daysClock()
+	pinTimeNow(t, now)
+	root := t.TempDir()
+	r := storedRollout{10, 10, "019e5933-2289-7e72-88fd-cccccccccccc", codexSessionAt([2]any{today.AddDate(0, 0, -10).Add(time.Hour).Format(time.RFC3339), 300})}
+	writeFile(t, r.path(root, now), r.text, r.mod(now))
+	writeFile(t, r.path(root, now)+".zst", "cut short", r.mod(now))
+	prev := openRollout
+	t.Cleanup(func() { openRollout = prev })
+	openRollout = func(f codex.RolloutFile) (io.ReadCloser, error) {
+		archive(t, root, r.path(root, now))
+		return prev(f)
+	}
+	got, err := CodexDays(root, DayStartFrom(today, -14), DayStartFrom(today, 1), noPrices)
+	if err != nil || got[dayKeyBack(today, 10)].Tokens != 300 {
+		t.Errorf("CodexDays = %v, %v, want 300 ten days ago", got, err)
+	}
+}
+
+// A directory named like a compressed rollout isn't one, whether or not the
+// window has the compressed ones looked at.
+func TestCodexDaysSkipsADirectoryNamedLikeARollout(t *testing.T) {
+	now, today := daysClock()
+	pinTimeNow(t, now)
+	const id, other = "019e5933-2289-7e72-88fd-cccccccccccc", "019e5933-2289-7e72-88fd-dddddddddddd"
+	r := storedRollout{0, 0, id, codexSessionAt([2]any{today.Add(time.Hour).Format(time.RFC3339), 100})}
+	for _, c := range []struct {
+		dir  storedRollout
+		what string
+	}{
+		{storedRollout{0, 0, other, ""}, "another thread's, of today"},
+		{storedRollout{10, 10, other, ""}, "another thread's, of 10 days ago"},
+		{storedRollout{10, 10, id, ""}, "the thread's own, of 10 days ago"},
+	} {
+		for _, archived := range []bool{false, true} {
+			root := t.TempDir()
+			writeFile(t, r.path(root, now), r.text, r.mod(now))
+			path := c.dir.path(root, now)
+			if archived {
+				path = filepath.Join(root, "archived_sessions", c.dir.name(now))
+			}
+			if err := os.MkdirAll(path+".zst", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, days := range []int{1, 7, 8, 15} {
+				got, err := CodexDays(root, DayStartFrom(today, 1-days), DayStartFrom(today, 1), noPrices)
+				if err != nil || got[DayKey(now)].Tokens != 100 {
+					t.Errorf("%s, archived %v, %d days: %v, %v, want 100 today", c.what, archived, days, got, err)
+				}
+			}
+		}
+	}
+}
+
 // A directory that holds rollouts and can't be listed leaves the totals
 // unknown, whatever the others hold; one that isn't there holds none.
 func TestCodexTotalsErrorWhenADirectoryIsUnlistable(t *testing.T) {

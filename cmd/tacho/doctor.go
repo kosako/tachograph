@@ -123,7 +123,7 @@ func reportClaudeStatusLine(path, exe string) {
 func reportDataSources(now time.Time) {
 	fmt.Println("data sources:")
 	if root, ok := agentpath.ClaudeRoot(""); ok {
-		reportJSONLTree("Claude projects", claude.ProjectsDir(root), now,
+		reportJSONLTree("Claude projects", claude.ProjectsDir(root), newestJSONL, now,
 			"run Claude Code once, or set CLAUDE_CONFIG_DIR")
 	} else {
 		fmt.Println("  Claude projects: unavailable — cannot locate the home directory")
@@ -135,17 +135,12 @@ func reportDataSources(now time.Time) {
 		archived := codex.ArchivedDir(root)
 		_, err := codex.ListDir(archived)
 		unlistable := err != nil
-		if stored, _ := codex.ListAllRollouts(root, false); len(stored) > 0 {
+		if stored, _ := codex.ListAllRollouts(root, true); len(stored) > 0 {
 			hint = fmt.Sprintf("compressed or archived rollouts (%d) count only in the daily totals; run Codex to see its session and limits", len(stored))
 		} else if unlistable {
 			hint = "any archived ones can't be listed"
 		}
-		sessions := codex.SessionsDir(root)
-		if _, err := codex.ListDir(sessions); err != nil {
-			fmt.Printf("  %-16s unreadable (%s): %v\n", "Codex sessions:", sessions, err)
-		} else {
-			reportJSONLTree("Codex sessions", sessions, now, hint)
-		}
+		reportJSONLTree("Codex sessions", codex.SessionsDir(root), newestRollout, now, hint)
 		if unlistable {
 			fmt.Printf("  %-16s unreadable (%s): %v — the daily totals are unknown\n", "Codex archive:", archived, err)
 		}
@@ -154,8 +149,8 @@ func reportDataSources(now time.Time) {
 	}
 }
 
-func reportJSONLTree(label, path string, now time.Time, hint string) {
-	newest, count, err := newestJSONL(path)
+func reportJSONLTree(label, path string, newestOf func(string) (time.Time, int, error), now time.Time, hint string) {
+	newest, count, err := newestOf(path)
 	key := fmt.Sprintf("%s:", label)
 	switch {
 	case err != nil:
@@ -169,6 +164,21 @@ func reportJSONLTree(label, path string, now time.Time, hint string) {
 	default:
 		fmt.Printf("  %-16s present (%d .jsonl, newest %s)\n", key, count, doctorAge(newest, now))
 	}
+}
+
+// newestRollout is newestJSONL of the plain rollouts under sessions, those the
+// session and the limits come from: another .jsonl there isn't one.
+func newestRollout(sessions string) (newest time.Time, count int, err error) {
+	if _, err := os.Lstat(sessions); err != nil {
+		return newest, 0, err
+	}
+	files, err := codex.ListRollouts(sessions)
+	for _, f := range files {
+		if f.Mod.After(newest) {
+			newest = f.Mod
+		}
+	}
+	return newest, len(files), err
 }
 
 func newestJSONL(root string) (time.Time, int, error) {
