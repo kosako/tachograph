@@ -673,12 +673,13 @@ func runStatuslineWithIO(args []string, stdin io.Reader, stdout io.Writer, now t
 	ignoredArgs("tacho statusline", fs.Args())
 
 	input, _ := io.ReadAll(stdin)
-	s := core.Statusline(core.Options{Now: now}, input)
-
 	tmpl := *tmplFlag
 	if tmpl == "" {
 		tmpl = loadTemplate()
 	}
+	s := core.Statusline(core.Options{Now: now}, input, core.StatuslineNeeds{
+		SessionTree: render.ShowsSessionTree(tmpl),
+	})
 	cfg := config.Load()
 	fmt.Fprintln(stdout, render.Template(tmpl, s, now, style(*noColor, cfg)))
 	return 0

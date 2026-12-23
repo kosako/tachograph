@@ -7,6 +7,9 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
+	"os"
 )
 
 // TranscriptLine is one transcript entry carrying assistant usage.
@@ -121,6 +124,42 @@ func lastUsageLine(b []byte) (TranscriptLine, bool) {
 			return TranscriptLine{}, false
 		}
 		b = b[:i]
+	}
+}
+
+// transcriptTailBytes is how much of a transcript's end lastUsageLineOf reads
+// first.
+const transcriptTailBytes = 256 << 10
+
+// lastUsageLineOf is lastUsageLine over the transcript at path. It reads the
+// file from its end, a larger part each time until the line is found or the
+// whole file has been read: a long session's transcript grows to hundreds of
+// megabytes, and its last response is almost always near the end (#581).
+func lastUsageLineOf(path string) (TranscriptLine, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return TranscriptLine{}, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return TranscriptLine{}, false, err
+	}
+	for size := int64(transcriptTailBytes); ; size *= 4 {
+		off := max(info.Size()-size, 0)
+		b := make([]byte, info.Size()-off)
+		n, err := f.ReadAt(b, off)
+		if err != nil && !errors.Is(err, io.EOF) { // EOF: the file shrank since Stat
+			return TranscriptLine{}, false, err
+		}
+		b = b[:n]
+		if off > 0 {
+			// The first line is most likely cut; the next, larger part has it whole.
+			_, b, _ = bytes.Cut(b, []byte("\n"))
+		}
+		if line, ok := lastUsageLine(b); ok || off == 0 {
+			return line, ok, nil
+		}
 	}
 }
 
