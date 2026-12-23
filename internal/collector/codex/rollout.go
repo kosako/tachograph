@@ -236,7 +236,7 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 	}
 	sessions := SessionsDir(root)
 	listArchived := func() []fs.DirEntry {
-		entries, err := ListArchive(root)
+		entries, err := ListDir(ArchivedDir(root))
 		if err != nil {
 			failed.add(err)
 		}
@@ -258,12 +258,11 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 	return files, failed.err
 }
 
-// ListArchive lists the archive directory (ArchivedDir). Its not being there is
-// no archived rollouts, not a failure; its being there without being a
+// ListDir lists a directory Codex makes when it first needs it. Its not being
+// there is an empty one, not a failure; its being there without being a
 // directory that can be listed is one, also where os.ReadDir takes that for its
 // absence: a dangling link does, and on Windows a file.
-func ListArchive(root string) ([]fs.DirEntry, error) {
-	dir := ArchivedDir(root)
+func ListDir(dir string) ([]fs.DirEntry, error) {
 	entries, err := readDir(dir)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return entries, err
@@ -271,7 +270,12 @@ func ListArchive(root string) ([]fs.DirEntry, error) {
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	return nil, &fs.PathError{Op: "list", Path: dir, Err: errors.New("there, but not a directory")}
+	// Made since then, or no directory.
+	entries, err = readDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = &fs.PathError{Op: "list", Path: dir, Err: errors.New("there, but not a directory")}
+	}
+	return entries, err
 }
 
 // firstError keeps the first failure of a listing: the first one other than a
@@ -286,12 +290,15 @@ func (f *firstError) add(err error) {
 
 // walkDays calls fn with every day directory under sessions and its entries.
 // What can't be listed goes to fail.
+//
+// sessions, like the archive, can be a link to where the rollouts are. Below
+// it links aren't followed, as Codex's own walk doesn't, and are no failure: a
+// year linked away, or whose link leads nowhere by now, is left out like
+// anything else that isn't Codex's layout, and the rest counts.
 func walkDays(sessions string, fail func(error), fn func(day string, entries []fs.DirEntry)) {
-	years, err := readDir(sessions)
+	years, err := ListDir(sessions)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			fail(err)
-		}
+		fail(err)
 		return
 	}
 	for _, y := range years {

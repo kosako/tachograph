@@ -106,18 +106,101 @@ func TestListAllRolloutsArchiveAlone(t *testing.T) {
 	if files, err := ListAllRollouts(root, true); len(files) != 1 || err != nil {
 		t.Errorf("only the archive: %v, %v, want 1 rollout", files, err)
 	}
-	// With nothing but something else in the archive's place, Codex isn't taken
-	// for absent.
-	other := t.TempDir()
-	if err := os.WriteFile(ArchivedDir(other), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := Collect(Options{Root: other}); got.Error == nil || got.Error.Code != "read_error" {
-		t.Errorf("a file in the archive's place: %+v, want read_error", got)
-	}
 	denyArchive(t)
 	if _, err := ListAllRollouts(root, true); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("an archive that can't be listed: err = %v, want the permission error", err)
+	}
+}
+
+// With something else in the place of either directory, what Codex left isn't
+// known: it is neither absent nor there with no session to show.
+func TestCollectErrorWhenADirectoryIsUnlistable(t *testing.T) {
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	for _, dir := range []func(string) string{SessionsDir, ArchivedDir} {
+		for what, put := range map[string]func(string) error{
+			"a file":          func(path string) error { return os.WriteFile(path, nil, 0o644) },
+			"a dangling link": func(path string) error { return os.Symlink(path+"-gone", path) },
+		} {
+			root := t.TempDir()
+			if err := put(dir(root)); err != nil {
+				t.Logf("no %s: %v", what, err)
+				continue
+			}
+			if dir(root) == SessionsDir(root) {
+				mkdirs(t, ArchivedDir(root))
+				writeRollout(t, ArchivedDir(root), name, "{}", time.Now())
+			}
+			if got := Collect(Options{Root: root}); got.Error == nil || got.Error.Code != "read_error" {
+				t.Errorf("%s at %s: %+v, want a read_error", what, filepath.Base(dir(root)), got)
+			}
+		}
+	}
+}
+
+// The two directories of rollouts are listed through a link; a link below them
+// is skipped wherever it leads, and is no failure.
+func TestListAllRolloutsLinks(t *testing.T) {
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	const other = "rollout-2026-05-24T10-00-00-" + revertID + ".jsonl"
+	for _, c := range []struct {
+		link, rest string // the rollout is at rest under where link leads
+		want       int
+	}{
+		{"sessions", "2026/05/23", 2},
+		{"archived_sessions", "", 2},
+		{"sessions/2026", "05/23", 1},
+		{"sessions/2026/05", "23", 1},
+		{"sessions/2026/05/23", "", 1},
+	} {
+		for _, leads := range []bool{true, false} {
+			if !leads && c.want == 2 {
+				continue // a failure: TestCollectErrorWhenADirectoryIsUnlistable
+			}
+			root, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
+			beside := ArchivedDir(root)
+			if c.link == "archived_sessions" {
+				beside = filepath.Join(SessionsDir(root), "2026", "05", "24")
+			}
+			link := filepath.Join(root, filepath.FromSlash(c.link))
+			mkdirs(t, beside, filepath.Dir(link))
+			writeRollout(t, beside, other, "{}", time.Now())
+			if leads {
+				in := filepath.Join(elsewhere, filepath.FromSlash(c.rest))
+				mkdirs(t, in)
+				writeRollout(t, in, name, "{}", time.Now())
+			}
+			if err := os.Symlink(elsewhere, link); err != nil {
+				t.Skip("no symlinks:", err)
+			}
+			if files, err := ListAllRollouts(root, true); len(files) != c.want || err != nil {
+				t.Errorf("%s a link (leading somewhere: %v): %v, %v, want %d rollouts", c.link, leads, files, err, c.want)
+			}
+		}
+	}
+}
+
+// A directory Codex makes just as it is looked for is listed, not taken for
+// something else in its place.
+func TestListAllRolloutsWhileADirectoryIsMade(t *testing.T) {
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	t.Cleanup(func() { readDir = os.ReadDir })
+	for _, dir := range []func(string) string{SessionsDir, ArchivedDir} {
+		root := t.TempDir()
+		in := ArchivedDir(root)
+		if dir(root) == SessionsDir(root) {
+			in = filepath.Join(SessionsDir(root), "2026", "05", "23")
+		}
+		readDir = func(path string) ([]os.DirEntry, error) {
+			entries, err := os.ReadDir(path)
+			if path == dir(root) && err != nil {
+				mkdirs(t, in)
+				writeRollout(t, in, name, "{}", time.Now())
+			}
+			return entries, err
+		}
+		if files, err := ListAllRollouts(root, true); len(files) != 1 || err != nil {
+			t.Errorf("%s made meanwhile: %v, %v, want its rollout", filepath.Base(dir(root)), files, err)
+		}
 	}
 }
 

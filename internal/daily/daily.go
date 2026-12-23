@@ -564,7 +564,7 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	window := map[string]bool{} // day keys inside [from, to)
 	for d := from; d.Before(to); d = DayStartFrom(d, 1) {
 		dir := codex.DayDir(sessions, d)
-		if _, err := os.ReadDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if _, err := codex.ListDir(dir); err != nil {
 			return nil, err
 		}
 		dayDirs[dir] = d

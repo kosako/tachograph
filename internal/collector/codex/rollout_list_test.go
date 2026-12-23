@@ -109,9 +109,6 @@ func TestListRolloutsKeepsWalkingPastUnreadableDir(t *testing.T) {
 
 // Anything but a missing sessions directory is a failure, not a real zero.
 func TestListRolloutsSessionsNotADirectory(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a plain file where the directory goes reads as missing on Windows, so it can't stand in for an unreadable directory there")
-	}
 	sessions := filepath.Join(t.TempDir(), "sessions")
 	if err := os.WriteFile(sessions, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

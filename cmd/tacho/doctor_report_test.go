@@ -100,48 +100,54 @@ func TestReportDataSourcesCodexHint(t *testing.T) {
 	}
 }
 
-// An archive that can't be listed leaves the daily totals unknown: doctor says
-// so whatever else is there, and doesn't ask to run Codex once.
-func TestReportDataSourcesUnlistableArchive(t *testing.T) {
+// A directory of rollouts that can't be listed leaves the daily totals unknown:
+// doctor says so whatever else is there, and doesn't ask to run Codex once.
+func TestReportDataSourcesUnlistable(t *testing.T) {
 	const name = "rollout-2026-05-10T10-00-00-019e5933-2289-7e72-88fd-aaaaaaaaaaaa.jsonl"
-	for what, put := range map[string]func(archive string) error{
-		"a directory that can't be read": func(archive string) error {
+	for what, put := range map[string]func(dir string) error{
+		"a directory that can't be read": func(dir string) error {
 			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 				return errors.ErrUnsupported // permission bits don't make it unreadable
 			}
-			t.Cleanup(func() { os.Chmod(archive, 0o755) })
-			return os.Mkdir(archive, 0o000)
+			t.Cleanup(func() { os.Chmod(dir, 0o755) })
+			return os.Mkdir(dir, 0o000)
 		},
-		"a file": func(archive string) error { return os.WriteFile(archive, nil, 0o644) },
-		"a dangling link": func(archive string) error {
-			err := os.Symlink(archive+"-gone", archive)
+		"a file": func(dir string) error { return os.WriteFile(dir, nil, 0o644) },
+		"a dangling link": func(dir string) error {
+			err := os.Symlink(dir+"-gone", dir)
 			if err != nil && runtime.GOOS == "windows" {
 				return errors.ErrUnsupported // it needs privileges there
 			}
 			return err
 		},
 	} {
-		for _, rollout := range []string{"", name, name + ".zst"} {
+		for _, c := range []struct{ dir, line, rollout string }{
+			{"archived_sessions", "Codex archive:   ", ""},
+			{"archived_sessions", "Codex archive:   ", "sessions/2026/05/10/" + name},
+			{"archived_sessions", "Codex archive:   ", "sessions/2026/05/10/" + name + ".zst"},
+			{"sessions", "Codex sessions:  ", ""},
+			{"sessions", "Codex sessions:  ", "archived_sessions/" + name},
+		} {
 			root := t.TempDir()
 			t.Setenv("CODEX_HOME", root)
-			archive := filepath.Join(root, "archived_sessions")
-			if err := put(archive); errors.Is(err, errors.ErrUnsupported) {
+			dir := filepath.Join(root, c.dir)
+			if err := put(dir); errors.Is(err, errors.ErrUnsupported) {
 				continue
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if rollout != "" {
-				day := filepath.Join(root, "sessions", "2026", "05", "10")
-				if err := os.MkdirAll(day, 0o755); err != nil {
+			if c.rollout != "" {
+				p := filepath.Join(root, filepath.FromSlash(c.rollout))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(day, rollout), []byte("{}\n"), 0o644); err != nil {
+				if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
 			out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
-			if !strings.Contains(out, "Codex archive:   unreadable ("+archive+"): ") || strings.Contains(out, "run Codex once") {
-				t.Errorf("%s in its place, %q in sessions: %s\nwant the archive's failure", what, rollout, out)
+			if !strings.Contains(out, c.line+"unreadable ("+dir+"): ") || strings.Contains(out, "run Codex once") {
+				t.Errorf("%s in place of %s, with %q: %s\nwant that it is unreadable", what, c.dir, c.rollout, out)
 			}
 		}
 	}

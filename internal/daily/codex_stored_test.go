@@ -515,28 +515,42 @@ func TestCodexDaysErrorWhenDayCannotBeListedAgain(t *testing.T) {
 	}
 }
 
-// The archive directory is listed like the day directories: missing it is no
-// archived rollouts, and being unable to list it makes the totals unknown.
-func TestCodexTotalsErrorWhenArchiveUnlistable(t *testing.T) {
-	root := t.TempDir()
+// A directory that holds rollouts and can't be listed leaves the totals
+// unknown, whatever the others hold; one that isn't there holds none.
+func TestCodexTotalsErrorWhenADirectoryIsUnlistable(t *testing.T) {
 	now, today := daysClock()
 	r := storedRollout{0, 0, "019e5933-2289-7e72-88fd-cccccccccccc", codexSessionAt([2]any{today.Add(time.Hour).Format(time.RFC3339), 100})}
-	writeFile(t, r.path(root, now), r.text, r.mod(now))
-	if got := mustCodexTotals(t, root, now, noPrices).Tokens; got != 100 {
-		t.Errorf("without an archive: %d, want 100", got)
+	plain := func(root string) string { return r.path(root, now) }
+	archived := func(root string) string {
+		return filepath.Join(root, "archived_sessions", filepath.Base(r.path(root, now)))
 	}
-	archive := filepath.Join(root, "archived_sessions")
-	writeFile(t, archive, "not a directory", now)
-	if got, err := CodexTotals(root, now, noPrices); err == nil {
-		t.Errorf("with a file in its place: %+v, want an error", got)
-	}
-	if err := os.Remove(archive); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(root, "gone"), archive); err != nil {
-		t.Skip("no symlinks:", err)
-	}
-	if got, err := CodexTotals(root, now, noPrices); err == nil {
-		t.Errorf("with a dangling link in its place: %+v, want an error", got)
+	for _, c := range []struct {
+		name string
+		dir  func(root string) string
+		at   func(root string) string // the rollout, elsewhere
+	}{
+		{"sessions", func(root string) string { return filepath.Join(root, "sessions") }, archived},
+		{"the day's", func(root string) string { return filepath.Dir(r.path(root, now)) }, archived},
+		{"archived_sessions", func(root string) string { return filepath.Join(root, "archived_sessions") }, plain},
+	} {
+		root := t.TempDir()
+		writeFile(t, c.at(root), r.text, r.mod(now))
+		if got := mustCodexTotals(t, root, now, noPrices).Tokens; got != 100 {
+			t.Errorf("without %s: %d, want 100", c.name, got)
+		}
+		writeFile(t, c.dir(root), "not a directory", now)
+		if got, err := CodexTotals(root, now, noPrices); err == nil {
+			t.Errorf("a file in place of %s: %+v, want an error", c.name, got)
+		}
+		if err := os.Remove(c.dir(root)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "gone"), c.dir(root)); err != nil {
+			t.Log("no symlinks:", err)
+			continue
+		}
+		if got, err := CodexTotals(root, now, noPrices); err == nil {
+			t.Errorf("a dangling link in place of %s: %+v, want an error", c.name, got)
+		}
 	}
 }
