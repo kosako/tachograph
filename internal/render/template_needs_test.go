@@ -20,6 +20,11 @@ func allPlaceholders() []string {
 			fields = append(fields, w+f)
 		}
 	}
+	for _, w := range []string{"limits", "limits.first", "limits.rest"} {
+		for _, f := range []string{"", ".pct", ".bar", ".bar:8", ".dial", ".moon", ".resets", ".bar.pct.resets:6"} {
+			fields = append(fields, w+f)
+		}
+	}
 	var out []string
 	for _, tool := range []string{"claude", "codex"} {
 		for _, f := range fields {

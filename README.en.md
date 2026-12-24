@@ -264,6 +264,7 @@ Placeholders are `{tool.field}` with `tool` = `claude` | `codex`:
 | `5h.dial` / `wk.dial` | single-character headroom dial, `○◔◑◕●` (● = all left, or used up with `used`; `◌` when no data) |
 | `5h.moon` / `wk.moon` | larger moon-phase headroom dial, `🌑🌒🌓🌔🌕` (🌕 = all left, or used up with `used`; emoji, so not colored; `◌` when no data) |
 | `5h.resets` / `wk.resets` | reset time, `↻02:00` (within the next 24 hours) or `↻06/15` (otherwise) |
+| `limits` / `limits.first` / `limits.rest` | only the windows the tool reports, shortest first, each under its name, `5h 76% wk 59%` (see "Only the windows there are" below) |
 | `tokens` / `tokens.session` | **current session** tokens, `989k` (for Claude, including that session's subagents / workflows) |
 | `tokens.session.today` | **current session, today only** tokens (Claude only), `68k` |
 | `tokens.all` | **today's all-session total** tokens, `12.7M/d` (`/d`=daily total) |
@@ -275,6 +276,28 @@ Placeholders are `{tool.field}` with `tool` = `claude` | `codex`:
 | `cwd` | session working directory (basename) |
 | `stale` | `⚠1h ` (marker + data age) when older than 60 minutes, else empty (Codex has no live feed and its limit windows stay valid for hours, so it goes stale after 5 hours; in the status line Claude's data comes fresh from Claude Code on every call, so `{claude.stale}` is normally empty) |
 | `age` | age of the data, `42s` / `5m` / `1h` / `3d` |
+
+Only the windows there are: `5h.pct` and `wk.pct` read `--` while the tool
+doesn't report that window. `limits` leaves such a window out, and shows it
+again once the tool reports it.
+
+| Placeholder | Both windows | Weekly only | No window |
+|---|---|---|---|
+| `{claude.limits}` | `5h 76% wk 59%` | `wk 59%` | `--` |
+| `{claude.limits.bar.pct:4}` | `5h ███░ 76% wk ██░░ 59%` | `wk ██░░ 59%` | `--` |
+| `{claude.limits.first}` (the shortest one) | `5h 76%` | `wk 59%` | `--` |
+| `{claude.limits.rest}` (the others) | ` · wk 59%` | (empty) | (empty) |
+
+- Append `pct` / `bar` / `dial` / `moon` / `resets`, joined by `.`, to show
+  those of each window in that order (e.g. `{claude.limits.dial.pct.resets}`);
+  `pct` is the default. `:width` applies to `bar`.
+- `limits.rest` puts ` · ` before each window, so write it right after what
+  precedes it, as in `{claude.limits.first.bar.pct:6}{claude.limits.rest}`.
+- A window with no value, or whose reset time has passed, reads just its name
+  and `--`, as in `5h --`.
+- In the status line, Claude's windows include the ones an earlier call
+  received: one Claude Code no longer sends stays, with its last value, until
+  its reset time.
 
 Every `tokens` scope counts **billable tokens** (input + cache writes + cache
 reads + output), the same denominator as `cost` (since v0.5.0; before that,

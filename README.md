@@ -172,6 +172,7 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 | `5h.dial` / `wk.dial` | 1文字の残量ダイヤル、`○◔◑◕●`(● = 全部残っている。`used` なら ● = 使い切り。データ無しは `◌`) |
 | `5h.moon` / `wk.moon` | 大きめの月齢残量ダイヤル、`🌑🌒🌓🌔🌕`(🌕 = 全部残っている。`used` なら 🌕 = 使い切り。絵文字のため色分け対象外。データ無しは `◌`) |
 | `5h.resets` / `wk.resets` | リセット時刻、`↻02:00`(24時間以内)または `↻06/15`(それ以外) |
+| `limits` / `limits.first` / `limits.rest` | ツールが報告している枠だけを、短い順に枠の名前つきで並べる、`5h 76% wk 59%`(下の「報告のある枠だけを並べる」) |
 | `tokens` / `tokens.session` | **現セッション**のトークン、`989k`(Claude は、そのセッションの subagents / workflows も含む) |
 | `tokens.session.today` | **現セッションの当日分**トークン(Claudeのみ)、`68k` |
 | `tokens.all` | **当日の全セッション合計**トークン、`12.7M/d`(`/d`=当日合計) |
@@ -185,6 +186,20 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 | `age` | データの経過時間、`42s` / `5m` / `1h` / `3d` |
 
 `tokens` 系はどのスコープも**課金対象トークン**(input + cache write + cache read + output)で、`cost` と同じ分母です(v0.5.0 以降。以前の `tokens.all` / `tokens.session.today` は cache read を除いた「新規トークン」でした)。`*.session.today` はClaudeのみです(tacho は Codex の現セッションの当日分を集計しないため、Codex では `--`)。
+
+`limits` は、報告のある枠だけを並べます。`5h.pct` や `wk.pct` は、ツールがその枠を報告していないと `--` になります。`limits` なら、報告の無い枠は場所を取らず、報告が戻れば自動で現れます。
+
+| 書き方 | 両方の枠があるとき | 週次だけのとき | 枠が無いとき |
+|---|---|---|---|
+| `{claude.limits}` | `5h 76% wk 59%` | `wk 59%` | `--` |
+| `{claude.limits.bar.pct:4}` | `5h ███░ 76% wk ██░░ 59%` | `wk ██░░ 59%` | `--` |
+| `{claude.limits.first}`(一番短い枠だけ) | `5h 76%` | `wk 59%` | `--` |
+| `{claude.limits.rest}`(残りの枠) | ` · wk 59%` | (空) | (空) |
+
+- 後ろに `pct` / `bar` / `dial` / `moon` / `resets` を `.` でつなぐと、枠ごとにその順で並べます(例: `{claude.limits.dial.pct.resets}`)。何も書かなければ `pct` です。`:幅` は `bar` に効きます
+- `limits.rest` は枠ごとに前へ ` · ` を付けるので、`{claude.limits.first.bar.pct:6}{claude.limits.rest}` のように、間を空けずに続けて書きます
+- 値の無い枠と、リセット時刻を過ぎた枠は、`5h --` のように名前と `--` だけになります
+- statusline の Claude の枠には、以前の呼び出しで受け取った枠も入ります。Claude Code が送ってこなくなった枠も、リセット時刻までは前の値で並びます
 
 欠損値は `--` で表示されます。リセット時刻を過ぎた 5h / 週次の枠(終わった周期の値)も、パーセントとリセット時刻は `--`、ゲージとダイヤルはデータ無しの表示になります。観測が古い枠(観測がツールの stale 閾値より前か、ツールの行が stale のとき)の値は薄く表示し、枠ごとに `⚠` を 1 つ付けます(例: `41%⚠`)。`⚠` はテンプレートにあるその枠の最初のパーセントの後ろに付き、パーセントが無いときは最初のゲージかダイヤルの後ろに付きます。行が stale で、テンプレートにそのツールの `stale`(`{claude.stale}` / `{codex.stale}`)があるときは、その印に任せて、値には `⚠` を付けず、色も通常の使用率の色のままにします。5h / 週次のパーセントとゲージは既定で**残量**(残り割合)を表示し、色分けは使用率基準(使用 <50% 緑 / ≥50% 黄 / ≥80% 赤)です。`tacho config set limits.display used` で**使用率**表示に切り替えられます(ゲージは使うほど増え、色分けはそのまま。`remaining` で既定の残量表示に戻ります)。`ctx` はコンテキストの使用率のままです。`--no-color` または `NO_COLOR` で無効化できます。
 

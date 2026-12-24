@@ -188,8 +188,9 @@ func IsLimitMetric(metric string) bool {
 	return metric == MetricLimit5h || metric == MetricLimitWeekly
 }
 
-// windowShort is the compact window tag shown when the menu bar falls back to
-// a window other than the configured one ("wk" matches the one-shot CLI).
+// windowShort is the compact window name the one-shot CLI and {tool.limits}
+// show, and the menu bar when it falls back to a window other than the
+// configured one.
 func windowShort(window string) string {
 	if window == schema.WindowWeekly {
 		return "wk"
