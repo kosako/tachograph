@@ -79,6 +79,11 @@ func totalLine(ts string, n, last int) string {
 		ts, codexUnits(n), codexUnits(last)) + "\n"
 }
 
+// bareTotalLine is a token_count that tells only the total.
+func bareTotalLine(ts string, n int) string {
+	return strings.Replace(totalLine(ts, n, 0), `"last_token_usage"`, `"other"`, 1)
+}
+
 // responseLines is one response as Codex 0.153 and later write it.
 func responseLines(ts, thread, response string, n, total int) string {
 	return recordLine(ts, thread, response, "", n) + totalLine(ts, total, n)
@@ -221,6 +226,119 @@ func TestCodexDaysCountsEachResponseOnce(t *testing.T) {
 				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
 				totalLine(codexAt(0, "00:11:00.000"), 7, 2)}},
 			used{0: a(7)}},
+		{"its first total, with only the last response recorded", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "r3", 2, 7)}},
+			used{0: a(7)}},
+		{"its first total, with only the last response not recorded", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				recordLine(codexAt(0, "00:11:00.000"), codexThread, "r1", "", 5) +
+				totalLine(codexAt(0, "00:12:00.000"), 7, 2)}},
+			used{0: a(7)}},
+		{"a total that grew, with the last response told again", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				totalLine(codexAt(0, "00:11:00.000"), 8, 8) + totalLine(codexAt(0, "00:12:00.000"), 9, 8) +
+				recordLine(codexAt(0, "00:13:00.000"), codexThread, "r3", "", 2) + totalLine(codexAt(0, "00:13:00.000"), 11, 8)}},
+			used{0: a(11)}},
+		{"taken back, then a larger response", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				totalLine(codexAt(0, "00:11:00.000"), 1, 1) + totalLine(codexAt(0, "00:12:00.000"), 3, 2) +
+				totalLine(codexAt(0, "00:13:00.000"), 9, 8)}},
+			used{0: a(11)}},
+		{"a fork taken back to where it started", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, spawned) +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				totalLine(codexAt(0, "00:11:00.000"), 4, 1) +
+				totalLine(codexAt(0, "00:12:00.000"), 8, 5)}},
+			used{0: a(6)}},
+		{"its parent's total, told again and again after its first record", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, spawned) +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				recordLine(codexAt(0, "00:11:00.000"), codexThread, "r1", "", 4) +
+				totalLine(codexAt(0, "00:11:00.000"), 3, 2) + totalLine(codexAt(0, "00:12:00.000"), 3, 2) +
+				totalLine(codexAt(0, "00:13:00.000"), 7, 4)}},
+			used{0: a(4)}},
+		{"records of two responses, then their totals", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				recordLine(codexAt(0, "00:11:00.000"), codexThread, "r1", "", 1) + recordLine(codexAt(0, "00:11:00.000"), codexThread, "r2", "", 2) +
+				totalLine(codexAt(0, "00:12:00.000"), 1, 1) + totalLine(codexAt(0, "00:12:00.000"), 3, 2)}},
+			used{0: a(3)}},
+		{"responses the total leaves out, not named", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				totalLine(codexAt(0, "00:11:00.000"), 4, 4) +
+				recordLine(codexAt(0, "00:12:00.000"), codexThread, "", "", 1) + totalLine(codexAt(0, "00:12:00.000"), 4, 0) +
+				recordLine(codexAt(0, "00:13:00.000"), codexThread, "", "", 2) + totalLine(codexAt(0, "00:13:00.000"), 4, 0)}},
+			used{0: a(7)}},
+		{"a response the total leaves out, one it holds, and one not recorded", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				recordLine(codexAt(0, "00:11:00.000"), codexThread, "r1", "", 1) + recordLine(codexAt(0, "00:12:00.000"), codexThread, "r2", "", 2) +
+				totalLine(codexAt(0, "00:13:00.000"), 6, 4)}},
+			used{0: a(7)}},
+		{"a total that grew by less than the response recorded", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				totalLine(codexAt(0, "00:11:00.000"), 4, 4) +
+				recordLine(codexAt(0, "00:12:00.000"), codexThread, "r2", "", 5) + totalLine(codexAt(0, "00:12:00.000"), 6, 5)}},
+			used{0: a(9)}},
+		{"totals alone, taken back", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				bareTotalLine(codexAt(0, "00:11:00.000"), 5) +
+				bareTotalLine(codexAt(0, "00:12:00.000"), 3) + bareTotalLine(codexAt(0, "00:13:00.000"), 4)}},
+			used{0: a(6)}},
+		{"a response as large as one the total left out before", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				recordLine(codexAt(0, "00:11:00.000"), codexThread, "r1", "", 2) +
+				totalLine(codexAt(0, "00:12:00.000"), 3, 3) + totalLine(codexAt(0, "00:13:00.000"), 5, 2)}},
+			used{0: a(7)}},
+		{"totals alone, told again from the start", []rollout{
+			{1, codexThread, metaLine(codexAt(1, "10:00:00.000"), codexThread, "") +
+				turnLine(codexAt(1, "10:00:01.000"), "gpt-a") + bareTotalLine(codexAt(1, "10:01:00.000"), 5)},
+			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				bareTotalLine(codexAt(0, "00:10:01.000"), 1) + bareTotalLine(codexAt(0, "00:10:01.000"), 3) +
+				bareTotalLine(codexAt(0, "00:10:01.000"), 5) + bareTotalLine(codexAt(0, "00:11:00.000"), 6)}},
+			used{0: a(1), 1: a(5)}},
+		{"taken back in another rollout, by a total without a time", []rollout{
+			{1, codexThread, metaLine(codexAt(1, "10:00:00.000"), codexThread, "") +
+				turnLine(codexAt(1, "10:00:01.000"), "gpt-a") +
+				totalLine(codexAt(1, "10:01:00.000"), 1, 1) + totalLine(codexAt(1, "10:02:00.000"), 3, 2)},
+			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				totalLine("", 2, 1) + totalLine(codexAt(0, "00:12:00.000"), 4, 2)}},
+			used{0: a(3), 1: a(3)}},
+		{"its own recorded response, in a turn that could be its parent's", []rollout{{0, codexThread,
+			metaLine(copiedAt, codexThread, forked) +
+				startLine(copiedAt, copiedAt) + contextLine(copiedAt, "gpt-a") +
+				responseLines(copiedAt, codexThread, "r1", 3, 3) + endLine(copiedAt, copiedAt)}},
+			used{0: a(3)}},
+		{"a rollout without times, older than one of the same day", []rollout{
+			{1, codexThread, metaLine("", codexThread, "") + contextLine("", "gpt-a") + totalLine("", 1, 1)},
+			{1, codexThread, metaLine(codexAt(1, "22:00:00.000"), codexThread, "") +
+				turnLine(codexAt(1, "22:00:01.000"), "gpt-a") + totalLine(codexAt(1, "22:01:00.000"), 3, 2)},
+			{0, codexThread, metaLine(codexAt(0, "00:01:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:01:01.000"), "gpt-a") + totalLine(codexAt(0, "00:02:00.000"), 7, 4)}},
+			used{0: a(4), 1: a(3)}},
+		{"a clock set back between a record and its total", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "r1", 1, 1) +
+				recordLine(codexAt(0, "00:12:00.000"), codexThread, "r2", "", 2) + totalLine(codexAt(0, "00:05:00.000"), 3, 2) +
+				totalLine(codexAt(0, "00:06:00.000"), 7, 4)}},
+			used{0: a(7)}},
+		{"its parent's turn, with a record that doesn't name the thread", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, forked) +
+				startLine(copiedAt, codexAt(1, "10:00:01.000")) + contextLine(copiedAt, "gpt-a") +
+				responseLines(copiedAt, "", "p1", 2, 2) + endLine(copiedAt, codexAt(1, "10:01:01.000"))}},
+			used{}},
 		{"another thread's total, and no turn yet", []rollout{{0, codexThread,
 			metaLine(codexAt(0, "00:10:00.000"), codexThread, spawned) +
 				totalLine(codexAt(0, "00:14:00.000"), 7, 2)}},
@@ -423,8 +541,8 @@ func TestCodexDaysCountsEachResponseOnce(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			now, today := daysClock()
-			for _, r := range tc.rollouts {
-				name := "rollout-" + today.AddDate(0, 0, -r.back).Format("2006-01-02") + "T01-00-00-" + r.id + ".jsonl"
+			for i, r := range tc.rollouts {
+				name := "rollout-" + today.AddDate(0, 0, -r.back).Format("2006-01-02") + fmt.Sprintf("T%02d-00-00-", i+1) + r.id + ".jsonl"
 				mod := today.Add(time.Hour)
 				if !strings.Contains(r.text, today.Format("2006-01-02")) {
 					mod = today.AddDate(0, 0, -r.back).Add(20 * time.Hour)

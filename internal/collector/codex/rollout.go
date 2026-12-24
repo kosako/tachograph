@@ -516,12 +516,25 @@ func (e Event) Turn() *Turn {
 	return &p
 }
 
+// TurnID is a turn's id; empty if it isn't text, which leaves the rest of its
+// event readable.
+type TurnID string
+
+func (id *TurnID) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) != nil {
+		s = ""
+	}
+	*id = TurnID(s)
+	return nil
+}
+
 // Turn is the payload of a task_started, task_complete, or turn_aborted event.
 // Its times, in Unix seconds, are the turn's own, unlike the envelope's: in a
 // rollout with another thread's lines, that is when they were copied.
 type Turn struct {
 	Type        string `json:"type"`
-	TurnID      string `json:"turn_id"`
+	TurnID      TurnID `json:"turn_id"`
 	StartedAt   *int64 `json:"started_at"`
 	CompletedAt *int64 `json:"completed_at"`
 }
@@ -677,7 +690,7 @@ func creditsBalance(v any) (balance float64, ok bool) {
 type TurnContext struct {
 	CWD    string `json:"cwd"`
 	Model  string `json:"model"`
-	TurnID string `json:"turn_id"`
+	TurnID TurnID `json:"turn_id"`
 }
 
 // SessionID returns the session UUID embedded in a rollout filename

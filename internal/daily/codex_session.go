@@ -16,17 +16,65 @@ import (
 // usage, from a token_usage_record, or the cumulative total after one, from a
 // token_count.
 type codexUse struct {
-	ts     time.Time
-	src    string // the rollout it is in
-	model  string // current then, as far as the rollout tells
+	ts     time.Time // it counts on this day
+	order  time.Time // its place among the thread's: never before the one above it in its rollout
+	src    string    // the rollout it is in
+	model  string    // current then, as far as the rollout tells
 	usage  codex.TokenUsage
+	goesOn bool // its rollout goes on from another's history
+	copied bool // from another thread's rollout: counted there
+
+	// Of a record only:
 	record bool
-	id     string // the response's, for a record
+	id     string // the response's
+	named  bool   // it names its thread
 
 	// Of a total only:
-	before  *codex.TokenUsage // what it was before the response it came with, if told
-	start   bool              // the rollout's first, going on from another history's
-	counted bool              // its growth isn't this thread's, or a record has it
+	last    *codex.TokenUsage // the response's it came with, if told
+	undated bool              // nothing in the rollout tells a time: its order is a guess
+}
+
+// before is what a total was before the response it came with: that much at
+// least, if the total doesn't tell the response's usage.
+func (e codexUse) before() codex.TokenUsage {
+	if e.last == nil {
+		return e.usage
+	}
+	return minus(e.usage, *e.last)
+}
+
+// cameWith reports whether a total came with a response of this usage.
+func (e codexUse) cameWith(r codex.TokenUsage) bool {
+	return e.last != nil && sameResponse(*e.last, r)
+}
+
+func sameResponse(a, b codex.TokenUsage) bool {
+	return a.InputTokens == b.InputTokens && a.OutputTokens == b.OutputTokens
+}
+
+// unrecorded is how much of what a total grew by isn't among the responses
+// recorded and not yet found in one. Not all of those have to be in it: totals
+// leave out some, which compact the conversation. The latest ones are if they
+// add up to it, with or without the response it came with, or else only that
+// one is.
+func (e codexUse) unrecorded(grown codex.TokenUsage, recorded []codex.TokenUsage) codex.TokenUsage {
+	var sum codex.TokenUsage
+	for _, r := range slices.Backward(recorded) {
+		sum = plus(sum, r)
+		if sameResponse(sum, grown) {
+			return codex.TokenUsage{}
+		}
+		if rest := minus(grown, sum); e.cameWith(rest) {
+			return rest
+		}
+	}
+	if !slices.ContainsFunc(recorded, e.cameWith) {
+		return grown
+	}
+	if grown.TotalTokens < e.last.TotalTokens {
+		return codex.TokenUsage{}
+	}
+	return minus(grown, *e.last)
 }
 
 // codexUses is what one rollout, or all those of a thread, say was used.
@@ -51,18 +99,17 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 	defer f.Close()
 	thread, _ := codex.SessionID(filepath.Base(file.Path))
 	var (
-		uses     codexUses
-		meta     *codex.SessionMeta
-		made     time.Time          // when the thread was made
-		turn     *bool              // whether the last turn started is this thread's own
-		ctx      *codex.TurnContext // the last one
-		unknown  int                // the totals from here on: not known yet whose they are
-		recorded []codex.TokenUsage // the responses recorded since the total last changed
-		total    *codex.TokenUsage  // the last one
+		uses    codexUses
+		meta    *codex.SessionMeta
+		made    time.Time          // when the thread was made
+		turn    *bool              // whether the last turn started is this thread's own
+		ctx     *codex.TurnContext // the last one
+		unknown int                // the uses from here on: not known yet whose they are
 	)
 	add := func(e codexUse, timestamp string) {
 		e.ts, _ = time.Parse(time.RFC3339Nano, timestamp)
 		e.src = file.Name()
+		e.goesOn = meta.Continues()
 		if e.model == "" && ctx != nil {
 			e.model = ctx.Model
 		}
@@ -70,7 +117,7 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 	}
 	settle := func(own bool) {
 		for i := unknown; i < len(uses) && !own; i++ {
-			uses[i].counted = true
+			uses[i].copied = uses[i].copied || !uses[i].named // naming its thread tells better
 		}
 		unknown = len(uses)
 	}
@@ -90,34 +137,21 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 		}
 		ev, _ := codex.ParseEvent(raw)
 		if rec := ev.UsageRecord(); rec != nil {
-			recorded = append(recorded, *rec.Usage)
-			if thread != "" && rec.ThreadID != "" && rec.ThreadID != thread {
-				return // copied: its own thread's rollout has it, on its day
-			}
-			add(codexUse{record: true, id: rec.ResponseID, usage: *rec.Usage, model: rec.Model}, ev.Timestamp)
+			named := rec.ThreadID != "" && thread != ""
+			add(codexUse{
+				record: true, id: rec.ResponseID, usage: *rec.Usage, model: rec.Model,
+				named: named, copied: named && rec.ThreadID != thread,
+			}, ev.Timestamp)
 		} else if tc := ev.TokenCount(); tc != nil {
 			if tc.Info == nil || tc.Info.TotalTokenUsage == nil {
 				return
 			}
-			e := codexUse{usage: *tc.Info.TotalTokenUsage, start: total == nil && meta.Continues()}
-			grown := e.usage.TotalTokens
-			if total != nil {
-				grown -= total.TotalTokens
-			}
-			last := tc.Info.LastTokenUsage
-			if last != nil {
+			e := codexUse{usage: *tc.Info.TotalTokenUsage, last: tc.Info.LastTokenUsage}
+			if e.last != nil {
 				// After a compaction no response came with it, and last's own
 				// total is the size of what is left of the conversation.
-				used := *last
-				used.TotalTokens = used.InputTokens + used.OutputTokens
-				before := minus(e.usage, used)
-				e.before = &before
+				e.last.TotalTokens = e.last.InputTokens + e.last.OutputTokens
 			}
-			e.counted = accounted(recorded, last, grown)
-			if grown != 0 {
-				recorded = nil
-			}
-			total = &e.usage
 			add(e, ev.Timestamp)
 		} else if c := ev.TurnContext(); c != nil {
 			if meta.Continues() && turn == nil && ctx == nil {
@@ -157,26 +191,12 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 	return uses.dated(file), nil
 }
 
-// accounted reports whether the responses recorded since the total before
-// account for what this one grew by: the last response is among them, or they
-// add up to it. One that a total leaves out, which compacted the conversation,
-// doesn't account for the next, of a response that wasn't recorded.
-func accounted(recorded []codex.TokenUsage, last *codex.TokenUsage, grown int64) bool {
-	var sum int64
-	for _, r := range slices.Backward(recorded) {
-		sum += r.TotalTokens
-		if sum == grown || last != nil && r.InputTokens == last.InputTokens && r.OutputTokens == last.OutputTokens {
-			return true
-		}
-	}
-	return false
-}
-
 // dated gives the lines without a readable time that of the one before them
 // or, for the first ones, after them. Without any the usage can't be split
 // across days, so it goes to the session's start day, which its directory
 // tells.
 func (u codexUses) dated(file codex.RolloutFile) codexUses {
+	var order time.Time
 	first := slices.IndexFunc(u, func(e codexUse) bool { return !e.ts.IsZero() })
 	var ts time.Time
 	if first >= 0 {
@@ -188,9 +208,13 @@ func (u codexUses) dated(file codex.RolloutFile) codexUses {
 	}
 	for i := range u {
 		if u[i].ts.IsZero() {
-			u[i].ts = ts
+			u[i].ts, u[i].undated = ts, first < 0
 		}
 		ts = u[i].ts
+		if ts.After(order) {
+			order = ts
+		}
+		u[i].order = order
 	}
 	return u
 }
@@ -228,58 +252,80 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 	// A thread's rollouts can repeat its responses and totals: each counts
 	// where it was first. A thread resumed into another rollout carries its
 	// total over, so that one's growth starts from the total the thread had, or
-	// from the last one it repeats. One that starts below that takes the thread
-	// back to an earlier point, and what was used before stays used: the
-	// response the total came with is counted from there.
+	// from the last one it repeats. One that starts from an earlier point takes
+	// the thread back to it, and what was used before stays used: the response
+	// the total came with is counted from there. What was recorded is counted
+	// from the record, and the totals for the rest of what they grew by.
 	u.sort()
 	type progress struct {
-		total   codex.TokenUsage
-		repeats bool // nothing new in this rollout so far
+		total codex.TokenUsage
+		begun bool // it has told a total
+		fresh bool // and one that no rollout had before
 	}
 	files := map[string]*progress{}
 	responses := map[string]bool{}
-	totals := map[codex.TokenUsage]bool{}
-	var thread codex.TokenUsage
-	var model string // inherited by what comes before a rollout's first turn_context
-	for _, e := range u {
+	totals := map[codex.TokenUsage]bool{{}: true} // the thread has been at
+	var (
+		total    codex.TokenUsage   // the last new one
+		recorded []codex.TokenUsage // the responses not yet found in a total
+		model    string             // inherited by what comes before a rollout's first turn_context
+	)
+	for i, e := range u {
 		if e.model != "" {
 			model = e.model
 		}
-		if e.record {
-			if e.id == "" || !responses[e.id] {
-				add(e.ts, model, e.usage)
-			}
-			responses[e.id] = true
-			continue
-		}
 		p := files[e.src]
 		if p == nil {
-			p = &progress{thread, true}
-			if e.start && e.before != nil {
-				p.total = *e.before
-			}
+			p = &progress{}
 			files[e.src] = p
 		}
-		from := e.usage // what the total is known to start from, at the most
-		if e.before != nil {
-			from = *e.before
+		if e.record {
+			if e.id != "" && responses[e.id] {
+				continue
+			}
+			responses[e.id] = true
+			recorded = append(recorded, e.usage)
+			if !e.copied {
+				add(e.ts, model, e.usage)
+			}
+			continue
 		}
-		back := from.TotalTokens < p.total.TotalTokens
-		if (back || p.repeats) && totals[e.usage] {
+		before := e.before()
+		if !p.begun {
+			p.total, p.begun = total, true
+			if e.goesOn {
+				if u[i+1:].cameNext(e.usage, recorded) {
+					before = e.usage // what the other history had come to, told again
+				}
+				p.total = before
+				totals[before] = true
+			}
+		}
+		// The last response's usage can be told again with a total that grew by
+		// another's: if that is larger, only a point the thread was at before
+		// tells that it was taken back.
+		back := e.usage.TotalTokens < p.total.TotalTokens ||
+			before.TotalTokens < p.total.TotalTokens && totals[before]
+		if (back || !p.fresh) && totals[e.usage] {
 			p.total = e.usage
 			continue
 		}
 		if back {
-			if e.before == nil && p.repeats {
+			if (e.last == nil || e.undated) && !p.fresh {
 				continue // not known to be new
 			}
-			p.total = from
+			p.total = before
 		}
-		if !e.counted {
-			add(e.ts, model, minus(e.usage, p.total))
+		grown := minus(e.usage, p.total)
+		if !e.copied {
+			add(e.ts, model, e.unrecorded(grown, recorded))
 		}
-		p.total, p.repeats = e.usage, false
-		thread = e.usage
+		if i := slices.IndexFunc(recorded, e.cameWith); i >= 0 {
+			recorded = recorded[i+1:]
+		} else if grown.TotalTokens != 0 {
+			recorded = nil
+		}
+		p.total, total, p.fresh = e.usage, e.usage, true
 		totals[e.usage] = true
 	}
 
@@ -290,13 +336,20 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 	return out
 }
 
+// cameNext reports whether the next total in u other than this one came with
+// one of the responses recorded.
+func (u codexUses) cameNext(total codex.TokenUsage, recorded []codex.TokenUsage) bool {
+	i := slices.IndexFunc(u, func(e codexUse) bool { return !e.record && e.usage != total })
+	return i >= 0 && slices.ContainsFunc(recorded, u[i].cameWith)
+}
+
 // sort restores emission order across a thread's rollouts: by timestamp, and at
 // the same time in their files' path order, not the order they were merged in,
 // which depends on the window: so every window breaks such a tie alike (#436).
 // A file's own keep their order.
 func (u codexUses) sort() {
 	slices.SortStableFunc(u, func(a, b codexUse) int {
-		if c := a.ts.Compare(b.ts); c != 0 {
+		if c := a.order.Compare(b.order); c != 0 {
 			return c
 		}
 		return strings.Compare(a.src, b.src)

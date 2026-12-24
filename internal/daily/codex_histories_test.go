@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -18,28 +21,33 @@ type codexHistory struct {
 	kinds string // of each response, see write
 	text  strings.Builder
 	total int
+	last  int
 }
 
 // write adds response i's lines, written at ts: "t" has only a total, as before
-// Codex recorded responses, "r" a record and a total, "c" a record that the
-// total leaves out, and "C" that and the unchanged total again, as after a
-// compaction. No two sets of responses add up to the same.
+// Codex recorded responses, "r" a record and a total, "f" those with the total
+// before told again in between, "c" a record that the total leaves out, and "C"
+// that and the unchanged total again, as after a compaction. No two sets of
+// responses add up to the same.
 func (h *codexHistory) write(ts, thread string, i int) {
 	n, id := 1<<i, fmt.Sprintf("r%d", i)
+	if h.kinds[i] != 't' {
+		h.text.WriteString(recordLine(ts, thread, id, "", n))
+	}
 	switch h.kinds[i] {
-	case 't':
-		h.total += n
-		h.text.WriteString(totalLine(ts, h.total, n))
-	case 'r':
-		h.total += n
-		h.text.WriteString(responseLines(ts, thread, id, n, h.total))
-	case 'c':
-		h.text.WriteString(recordLine(ts, thread, id, "", n))
 	case 'C':
-		h.text.WriteString(recordLine(ts, thread, id, "", n))
+		h.last = 0
 		if h.total > 0 {
 			h.text.WriteString(strings.Replace(totalLine(ts, h.total, 0), `"total_tokens":0}`, `"total_tokens":76431}`, 1))
 		}
+	case 'f':
+		if h.total > 0 {
+			h.text.WriteString(totalLine(ts, h.total, h.last))
+		}
+		fallthrough
+	case 't', 'r':
+		h.total, h.last = h.total+n, n
+		h.text.WriteString(totalLine(ts, h.total, n))
 	}
 }
 
@@ -89,7 +97,7 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 	}
 	// again writes the first j responses once more.
 	again := func(h *codexHistory, at func(int) string, thread string, j int) string {
-		h.total = 0
+		h.total, h.last = 0, 0
 		h.writeAll(at, thread, 0, j)
 		return h.take()
 	}
@@ -163,22 +171,32 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 		}
 	}
 
-	undated := func(what string) func(string) string {
-		return func(text string) string {
-			lines := strings.SplitAfter(text, "\n")
-			for i, l := range lines {
-				if strings.Contains(l, what) {
-					lines[i] = strings.Replace(l, `{"timestamp":"`, `{"timestamp":"?`, 1)
-				}
+	// The responses' usage: as many units as write says, or of one size each,
+	// told apart by what they are made of.
+	units := func(n int) codex.TokenUsage {
+		return codex.TokenUsage{InputTokens: int64(1000 * n), CachedInputTokens: int64(400 * n), OutputTokens: int64(100 * n), TotalTokens: int64(1100 * n)}
+	}
+	alike := func(n int) (sum codex.TokenUsage) {
+		for i := range int64(responses) {
+			if n>>i&1 == 1 {
+				sum = plus(sum, codex.TokenUsage{InputTokens: 1000 * (i + 1), CachedInputTokens: 400 * (i + 1), OutputTokens: 9000 - 1000*i, TotalTokens: 10_000})
 			}
-			return strings.Join(lines, "")
 		}
+		return sum
 	}
+	usage := regexp.MustCompile(`{"input_tokens":(\d+)000,"cached_input_tokens":\d+,"output_tokens":\d+,"total_tokens":\d{4}}`)
+	toAlike := func(text string) string {
+		return usage.ReplaceAllStringFunc(text, func(s string) string {
+			n, _ := strconv.Atoi(usage.FindStringSubmatch(s)[1])
+			u := alike(n)
+			return fmt.Sprintf(`{"input_tokens":%d,"cached_input_tokens":%d,"output_tokens":%d,"total_tokens":%d}`,
+				u.InputTokens, u.CachedInputTokens, u.OutputTokens, u.TotalTokens)
+		})
+	}
+
 	prices := pricing.Table{"gpt-a": {In: 2, Out: 10, CacheRead: 0.5}, "gpt-b": {In: 20, Out: 100, CacheRead: 5}}
-	used := func(n int, model string) Totals {
-		return Totals{Tokens: int64(1100 * n), Cost: prices[model].CodexCost(int64(1000*n), int64(400*n), int64(100*n))}
-	}
 	same := func(a, b Totals) bool { return a.Tokens == b.Tokens && math.Abs(a.Cost-b.Cost) < 1e-12 }
+	last, this := dayKeyBack(today, 1), dayKeyBack(today, 0)
 
 	var texts sync.Map // by path
 	prev := openRollout
@@ -187,14 +205,15 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 		text, _ := texts.Load(f.Path)
 		return io.NopCloser(strings.NewReader(text.(string))), nil
 	}
-	// days reads the rollouts, the last first, as CodexDays does.
-	days := func(t *testing.T, way string, rollouts []rollout, lose func(string) string, window map[string]bool) map[string]Totals {
+	// days reads the rollouts, the last first, as CodexDays does, for both days
+	// and for today alone.
+	days := func(t *testing.T, way string, rollouts []rollout) (both, alone map[string]Totals) {
 		threads := map[string]codexUses{}
 		for i := len(rollouts) - 1; i >= 0; i-- {
 			r := rollouts[i]
 			f := codex.RolloutFile{Day: codex.DayDir("", today.AddDate(0, 0, -r.back))}
 			f.Path = fmt.Sprintf("%s/%s/rollout-2026-01-01T0%d-00-00-%s.jsonl", way, f.Day, i, r.id)
-			texts.Store(f.Path, lose(r.text))
+			texts.Store(f.Path, r.text)
 			u, err := codexRolloutUses(f)
 			if err != nil {
 				t.Fatal(err)
@@ -202,51 +221,85 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 			id, _ := codex.SessionID(f.Path[strings.LastIndex(f.Path, "/")+1:])
 			threads[id] = append(threads[id], u...)
 		}
-		got := map[string]Totals{}
-		for _, u := range threads {
-			for day, used := range u.byDay(window, prices) {
-				acc := got[day]
-				acc.add(used)
-				got[day] = acc
+		sum := func(window map[string]bool) map[string]Totals {
+			got := map[string]Totals{}
+			for _, u := range threads {
+				for day, used := range u.byDay(window, prices) {
+					acc := got[day]
+					acc.add(used)
+					got[day] = acc
+				}
 			}
+			return got
 		}
-		return got
+		return sum(map[string]bool{last: true, this: true}), sum(map[string]bool{this: true})
+	}
+	// undated is the rollouts without the times of the lines that hold what,
+	// of all of them or the one.
+	undated := func(rollouts []rollout, what string, one int) []rollout {
+		out := slices.Clone(rollouts)
+		for i := range out {
+			lines := strings.SplitAfter(out[i].text, "\n")
+			for k, l := range lines {
+				if strings.Contains(l, what) && (one < 0 || one == i) {
+					lines[k] = strings.Replace(l, `{"timestamp":"`, `{"timestamp":"?`, 1)
+				}
+			}
+			out[i].text = strings.Join(lines, "")
+		}
+		return out
 	}
 
-	last, this := dayKeyBack(today, 1), dayKeyBack(today, 0)
 	for name, way := range ways {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			for n := range 1 << (2 * responses) {
-				var kinds string
-				for i := range responses {
-					kinds += string("trcC"[n>>(2*i)&3])
-				}
+			for n := range 5 * 5 * 5 {
+				kinds := string([]byte{"trfcC"[n%5], "trfcC"[n/5%5], "trfcC"[n/25]})
 				for k := 1; k < responses; k++ {
 					for j := range k + 1 {
 						rollouts := way(&codexHistory{kinds: kinds}, k, j)
 						if rollouts == nil {
 							continue
 						}
-						what := fmt.Sprintf("%s, %d and then the rest from %d", kinds, k, j)
-						before, after := used(1<<k-1, "gpt-a"), used(1<<responses-1<<k, "gpt-b")
-						all := func(text string) string { return text }
-						got := days(t, name, rollouts, all, map[string]bool{last: true, this: true})
-						if !same(got[last], before) || !same(got[this], after) {
-							t.Errorf("%s: %+v, want %+v and %+v", what, got, before, after)
-						}
-						if got := days(t, name, rollouts, all, map[string]bool{this: true}); !same(got[this], after) || len(got) > 1 {
-							t.Errorf("%s: today alone %+v, want %+v", what, got, after)
-						}
-						// Without their times the day isn't sure, only the sum.
-						both := before
-						both.add(after)
-						for _, what2 := range []string{"token_usage_record", "token_count", "token_"} {
-							got := days(t, name, rollouts, undated(what2), map[string]bool{last: true, this: true})
-							sum := got[last]
-							sum.add(got[this])
-							if !same(sum, both) {
-								t.Errorf("%s, no times of %s: %+v, want %+v in all", what, what2, got, both)
+						for size, of := range map[string]func(int) codex.TokenUsage{"units": units, "alike": alike} {
+							what := fmt.Sprintf("%s, %d and then the rest from %d, %s", kinds, k, j, size)
+							rollouts := slices.Clone(rollouts)
+							for i := range rollouts {
+								if size == "alike" {
+									rollouts[i].text = toAlike(rollouts[i].text)
+								}
+							}
+							used := func(n int, model string) Totals {
+								u := of(n)
+								return Totals{Tokens: u.TotalTokens, Cost: prices[model].CodexCost(u.InputTokens, u.CachedInputTokens, u.OutputTokens)}
+							}
+							before, after := used(1<<k-1, "gpt-a"), used(1<<responses-1<<k, "gpt-b")
+							got, alone := days(t, name, rollouts)
+							if !same(got[last], before) || !same(got[this], after) {
+								t.Errorf("%s: %+v, want %+v and %+v", what, got, before, after)
+							}
+							if !same(alone[this], after) || len(alone) > 1 {
+								t.Errorf("%s: today alone %+v, want %+v", what, alone, after)
+							}
+							if size == "alike" || j < k {
+								continue
+							}
+							// Without their times the day isn't sure, only the sum.
+							both := before
+							both.add(after)
+							for _, lost := range []struct {
+								what string
+								one  int
+							}{{"token_usage_record", -1}, {"token_count", -1}, {"token_", 0}, {"token_", 1}, {"token_", 2}} {
+								if lost.one >= len(rollouts) {
+									continue
+								}
+								got, _ := days(t, name, undated(rollouts, lost.what, lost.one))
+								sum := got[last]
+								sum.add(got[this])
+								if !same(sum, both) {
+									t.Errorf("%s, no times of %v: %+v, want %+v in all", what, lost, got, both)
+								}
 							}
 						}
 					}
