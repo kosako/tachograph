@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -104,29 +105,48 @@ func TestStatusWithModels(t *testing.T) {
 	}
 }
 
-// A tool whose day has no usage has no models, and one whose totals are
-// unknown has no entry: a log that can't be read may hold any (#585).
+// A tool whose day has no usage has no models. One that is there but whose day
+// can't be scanned has no entry: a log that can't be read may hold any (#585).
 func TestStatusWithModelsNoneAndUnknown(t *testing.T) {
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
 	clearClaudeBackendEnv(t)
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
-	root := t.TempDir()
-	writeClaudeMessage(t, root, now.AddDate(0, 0, -2), 100)
-	opts := Options{ClaudeRoot: root, CodexRoot: t.TempDir(), Now: now}
+	claudeRoot, codexRoot := t.TempDir(), t.TempDir()
+	writeClaudeMessage(t, claudeRoot, now.AddDate(0, 0, -2), 100)
+	day := func(d time.Time) string {
+		return filepath.Join(codexRoot, "sessions", d.Format("2006"), d.Format("01"), d.Format("02"))
+	}
+	before := now.AddDate(0, 0, -2)
+	writeLog(t, filepath.Join(day(before), "rollout-2026-12-22T12-00-00-019e5933-2289-7e72-88fd-cdcdcdcdcdcd.jsonl"), before,
+		fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5,"total_tokens":5}}}}`, before.UTC().Format(time.RFC3339)))
+	opts := Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now}
 
-	s, got := StatusWithModels(opts)
-	if want := map[string][]ModelRow{schema.ToolClaudeCode: {}}; !s.Tools[0].Available || s.Tools[1].Available || !reflect.DeepEqual(got, want) {
-		t.Errorf("models = %#v, want %#v (no usage today, and no Codex)", got, want)
+	_, got := StatusWithModels(opts)
+	if want := map[string][]ModelRow{schema.ToolClaudeCode: {}, schema.ToolCodex: {}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("models = %#v, want %#v (no usage today)", got, want)
 	}
 
-	// A projects tree that is a file can't be listed, on any OS.
-	if err := os.RemoveAll(filepath.Join(root, "projects")); err != nil {
+	// The two scans fail as in TestStatusKeepsClaudeDailyNullWhenDayScanFails
+	// and its Codex counterpart, while the sessions still show.
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges, and a plain file where a directory goes reads as missing")
+	}
+	nested := filepath.Join(claudeRoot, "projects", "p", "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeLog(t, filepath.Join(root, "projects"), now, "not a directory")
-	s, got = StatusWithModels(opts)
+	if err := os.Symlink(filepath.Join(claudeRoot, "gone"), filepath.Join(nested, "broken.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	writeLog(t, day(now), now, "not a directory")
+	s, got := StatusWithModels(opts)
+	for _, tool := range s.Tools {
+		if !tool.Available || tool.Error != nil || tool.Daily != nil {
+			t.Fatalf("%s = %+v, want it available, without an error, and its daily unknown", tool.Tool, tool)
+		}
+	}
 	if len(got) != 0 {
-		t.Errorf("models = %#v, want no entry for a tool whose logs can't be read (%+v)", got, s.Tools[0])
+		t.Errorf("models = %#v, want no entry for a tool whose day can't be scanned", got)
 	}
 }
