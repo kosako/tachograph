@@ -97,9 +97,9 @@ func runSetup(args []string) int {
 	// otherwise overwrite the original backup with tacho's own merged output and
 	// lose the user's pre-tacho statusLine. Keep the first .bak, and when a
 	// later run drops something the user put in the statusLine since, keep that
-	// in a backup of its own (#586). The settings
-	// and the backup are written atomically, so an interrupted write can't
-	// leave a truncated settings.json behind (#194 L-02), and get 0600. A
+	// in a backup of its own (#586). The settings and the backups are written
+	// atomically, so an interrupted write can't leave a truncated settings.json
+	// behind (#194 L-02), and get 0600. A
 	// .bak that can't be checked, or isn't a regular file itself (a directory,
 	// or a link of any kind, checked without following it), is no backup to
 	// keep: stop rather than write settings.json with the original statusLine

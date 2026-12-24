@@ -277,6 +277,33 @@ func TestSetupWritesThroughSymlinkedSettings(t *testing.T) {
 	if b, _ := os.ReadFile(bak); !bytes.Equal(b, original) {
 		t.Errorf(".bak = %s, want the original settings", b)
 	}
+
+	// The backup of a statusLine edited since goes there too, and the link is
+	// kept again (#586).
+	swap(t, &backupNow, func() time.Time { return time.Date(2026, 12, 24, 1, 2, 3, 0, time.UTC) })
+	edited := `{"statusLine":{"type":"command","command":"my-line.sh"}}`
+	if err := os.WriteFile(target, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+	if code != 0 {
+		t.Fatalf("--write again returned %d", code)
+	}
+	if dest, err := os.Readlink(settings); err != nil || dest != target {
+		t.Errorf("settings.json now %q, %v; want the link to %s kept", dest, err, target)
+	}
+	merged, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirFiles(t, dir), map[string]string{
+		"settings.json": string(merged), "settings.json.bak": string(original), "settings.json.20261224T010203Z.bak": edited,
+	}; string(merged) == edited || !maps.Equal(got, want) {
+		t.Errorf("files next to the link = %v\nwant %v, with the target written", got, want)
+	}
+	if got := dirFiles(t, dotfiles); len(got) != 1 {
+		t.Errorf("files next to the target = %v, want settings.json alone", got)
+	}
 }
 
 func requirePerm(t *testing.T, path string, want os.FileMode) {
