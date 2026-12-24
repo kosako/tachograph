@@ -110,9 +110,13 @@ codex  gpt-5.5        ⚠6h   ctx 13%  5h █░░░░░░░  7% ↻06/13 
 一番簡単なのは tacho に設定させることです:
 
 ```sh
-tacho setup claude --write   # ~/.claude/settings.json にマージ(statusLine だけ置き換え、他の設定は保持。.bak が無ければ作成)
+tacho setup claude --write   # ~/.claude/settings.json にマージ(statusLine の type と command だけ書き換え、他は保持。.bak が無ければ作成)
 tacho setup claude           # 貼り付け用スニペットを表示するだけ(自動編集しない)
 ```
+
+`--write` は、既にある `statusLine` の `type` と `command` だけを書き換えます。`padding` や `refreshInterval` など、ほかの項目はそのまま残ります。`command` に自分で足した引数や、自作のスクリプトは引き継ぎません。
+
+空でない既存の `settings.json` は、最初に `settings.json.bak` へ退避します。この退避は、やり直しても上書きしません。やり直しで書き換わる `statusLine` が tacho の書いた形でないとき(`command` に引数を足した、別のプログラムに替えたなど)は、書き換える前の `settings.json` を、同じフォルダに `settings.json.<UTC の YYYYmmddTHHMMSSZ>.bak` として残し、その場所を表示します。引数は、そのファイルから書き戻してください。tacho のパスだけが変わるときと、`settings.json.bak` と内容が同じときは、新しい退避を作りません。退避に失敗したときと、同じ名前のファイルが既にあるときは、`settings.json` を書き換えずに止まります。
 
 空でない既存の `settings.json` を書き換えるとき、`--write` の退避先 `settings.json.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、指す先に関わらず `settings.json` を書き換えずに止まります。退避のつもりのリンクが `settings.json` 自身を指していると、元の内容が残らないためです。退避先を別の場所へ動かしてから実行し直してください。
 
