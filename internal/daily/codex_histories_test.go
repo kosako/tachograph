@@ -212,7 +212,7 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 		for i := len(rollouts) - 1; i >= 0; i-- {
 			r := rollouts[i]
 			f := codex.RolloutFile{Day: codex.DayDir("", today.AddDate(0, 0, -r.back))}
-			f.Path = fmt.Sprintf("%s/%s/rollout-2026-01-01T0%d-00-00-%s.jsonl", way, f.Day, i, r.id)
+			f.Path = fmt.Sprintf("%s/%s/rollout-%sT00-0%d-00-%s.jsonl", way, f.Day, dayKeyBack(today, r.back), i, r.id)
 			texts.Store(f.Path, r.text)
 			u, err := codexRolloutUses(f)
 			if err != nil {
@@ -261,6 +261,9 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 						if rollouts == nil {
 							continue
 						}
+						if strings.HasPrefix(name, "forked without") && strings.HasPrefix(kinds[k:], "ct") {
+							continue // its first total can as well be of the "c", told with a response of its parent's
+						}
 						for size, of := range map[string]func(int) codex.TokenUsage{"units": units, "alike": alike} {
 							what := fmt.Sprintf("%s, %d and then the rest from %d, %s", kinds, k, j, size)
 							rollouts := slices.Clone(rollouts)
@@ -299,6 +302,18 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 								sum.add(got[this])
 								if !same(sum, both) {
 									t.Errorf("%s, no times of %v: %+v, want %+v in all", what, lost, got, both)
+								}
+								if lost.one != 0 || len(rollouts) == 1 {
+									continue
+								}
+								// The first can be of the day the others are of.
+								sameDay := undated(rollouts, lost.what, 0)
+								sameDay[0].back = 0
+								got, _ = days(t, name, sameDay)
+								sum = got[last]
+								sum.add(got[this])
+								if !same(sum, both) {
+									t.Errorf("%s, no times in the first, of the same day: %+v, want %+v in all", what, got, both)
 								}
 							}
 						}

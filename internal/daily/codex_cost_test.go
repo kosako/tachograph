@@ -22,7 +22,7 @@ func TestCodexDayCostBillsCachedInputOnce(t *testing.T) {
 	_, today := daysClock()
 	day := map[string]bool{DayKey(today): true}
 	for name, u := range map[string]codexUses{
-		"record": {{ts: today, record: true, id: "r", usage: minus(last, before), model: "gpt-a"}},
+		"record": {{ts: today, record: true, id: responseID{response: "r"}, usage: minus(last, before), model: "gpt-a"}},
 		"totals": {
 			{ts: today.Add(-time.Hour), order: today.Add(-time.Hour), usage: before, model: "gpt-a", src: "a"},
 			{ts: today, order: today, usage: last, model: "gpt-a", src: "a"},

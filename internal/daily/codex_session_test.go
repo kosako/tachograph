@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kosako/tachograph/internal/collector/codex"
 	"github.com/kosako/tachograph/internal/pricing"
 )
 
@@ -327,6 +328,34 @@ func TestCodexDaysCountsEachResponseOnce(t *testing.T) {
 			{0, codexThread, metaLine(codexAt(0, "00:01:00.000"), codexThread, "") +
 				turnLine(codexAt(0, "00:01:01.000"), "gpt-a") + totalLine(codexAt(0, "00:02:00.000"), 7, 4)}},
 			used{0: a(4), 1: a(3)}},
+		{"a rollout with a record but no times, older than one of the same day", []rollout{
+			{0, codexThread, metaLine("", codexThread, "") + contextLine("", "gpt-a") + responseLines("", codexThread, "r1", 1, 1)},
+			{0, codexThread, metaLine(codexAt(0, "22:00:00.000"), codexThread, "") +
+				turnLine(codexAt(0, "22:00:01.000"), "gpt-a") + responseLines(codexAt(0, "22:01:00.000"), codexThread, "r2", 2, 3)}},
+			used{0: a(3)}},
+		{"its parent's response and its own with the same id", []rollout{{0, codexThread,
+			metaLine(copiedAt, codexThread, forked) +
+				startLine(copiedAt, codexAt(1, "10:00:01.000")) + contextLine(copiedAt, "gpt-a") +
+				responseLines(copiedAt, codexParent, "r1", 1, 1) + endLine(copiedAt, codexAt(1, "10:01:01.000")) +
+				turnLine(codexAt(0, "00:11:00.000"), "gpt-a") +
+				recordLine(codexAt(0, "00:12:00.000"), codexThread, "r1", "", 2) + totalLine(codexAt(0, "00:12:00.000"), 1, 0)}},
+			used{0: a(2)}},
+		{"a fork's first total, told with a response of its parent's", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, forked) + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				recordLine(codexAt(0, "00:11:00.000"), codexThread, "f1", "", 4) + totalLine(codexAt(0, "00:11:00.000"), 7, 2)}},
+			used{0: a(4)}},
+		{"a fork's first total, with no record but its parent's", []rollout{{0, codexThread,
+			metaLine(copiedAt, codexThread, forked) +
+				startLine(copiedAt, codexAt(1, "10:00:01.000")) + contextLine(copiedAt, "gpt-a") +
+				recordLine(copiedAt, codexParent, "p1", "", 2) + endLine(copiedAt, codexAt(1, "10:01:01.000")) +
+				turnLine(codexAt(0, "00:11:00.000"), "gpt-a") + totalLine(codexAt(0, "00:12:00.000"), 7, 1)}},
+			used{0: a(1)}},
+		{"a fork taken back to where it started, its own and its parent's total told again", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, forked) + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "f1", 1, 11) + totalLine(codexAt(0, "00:11:01.000"), 11, 1) +
+				turnLine(codexAt(0, "00:12:00.000"), "gpt-a") + recordLine(codexAt(0, "00:13:00.000"), codexThread, "f2", "", 2) +
+				totalLine(codexAt(0, "00:13:00.000"), 10, 5) + totalLine(codexAt(0, "00:13:00.000"), 12, 2)}},
+			used{0: a(3)}},
 		{"a clock set back between a record and its total", []rollout{{0, codexThread,
 			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") +
 				turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
@@ -569,5 +598,25 @@ func TestCodexDaysCountsEachResponseOnce(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Usage without any time is of the time its rollout's name tells, if that is of
+// the day whose directory holds it, and else of the end of that day.
+func TestCodexUsesDatedByTheRollout(t *testing.T) {
+	_, today := daysClock()
+	end := DayStartFrom(today, 1).Add(-time.Nanosecond)
+	for name, want := range map[string]time.Time{
+		"rollout-" + today.Format("2006-01-02") + "T21-04-05-" + codexThread + ".jsonl":                   today.Add(21*time.Hour + 4*time.Minute + 5*time.Second),
+		"rollout-" + today.AddDate(0, 0, -1).Format("2006-01-02") + "T21-04-05-" + codexThread + ".jsonl": end,
+		"rollout-" + codexThread + ".jsonl": end,
+	} {
+		day := codex.DayDir("", today)
+		u := codexUses{{}, {}}.dated(codex.RolloutFile{Path: filepath.Join(day, name), Day: day})
+		for _, e := range u {
+			if !e.ts.Equal(want) || !e.order.Equal(want) {
+				t.Errorf("%s: %v, in the place of %v, want %v", name, e.ts, e.order, want)
+			}
+		}
 	}
 }

@@ -87,19 +87,32 @@ func (f RolloutFile) places() []string {
 	return []string{name, archived, name + compressedExt, archived + compressedExt}
 }
 
+// startLayout is how a rollout's name tells when it was started, in local time:
+// rollout-<start time>-<thread id>.jsonl.
+const startLayout = "2006-01-02T15-04-05"
+
+// Started is when the rollout was started, as its name tells.
+func (f RolloutFile) Started() (time.Time, bool) {
+	name, ok := strings.CutPrefix(filepath.Base(f.Path), "rollout-")
+	if !ok || len(name) < len(startLayout) {
+		return time.Time{}, false
+	}
+	at, err := time.ParseInLocation(startLayout, name[:len(startLayout)], time.Local)
+	return at, err == nil
+}
+
 // archivedFrom is the day directory under sessions that held the archived
 // rollout name, which its name tells: rollout-<start time>-<thread id>.jsonl,
 // or with _<rollout id> after the thread's. It is "" for another name: Codex
 // archives no such file.
 func archivedFrom(sessions, name string) string {
-	const layout = "2006-01-02T15-04-05"
 	name = strings.TrimSuffix(strings.TrimSuffix(name, compressedExt), ".jsonl")
 	name, ok := strings.CutPrefix(name, "rollout-")
-	if !ok || len(name) <= len(layout) || name[len(layout)] != '-' {
+	if !ok || len(name) <= len(startLayout) || name[len(startLayout)] != '-' {
 		return ""
 	}
-	start, err := time.Parse(layout, name[:len(layout)])
-	thread, rollout, two := strings.Cut(name[len(layout)+1:], "_")
+	start, err := time.Parse(startLayout, name[:len(startLayout)])
+	thread, rollout, two := strings.Cut(name[len(startLayout)+1:], "_")
 	if err != nil || !isUUID(thread) || two && !isUUID(rollout) {
 		return ""
 	}

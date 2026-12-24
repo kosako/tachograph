@@ -26,13 +26,16 @@ type codexUse struct {
 
 	// Of a record only:
 	record bool
-	id     string // the response's
-	named  bool   // it names its thread
+	id     responseID
+	named  bool // it names its thread
 
 	// Of a total only:
-	last    *codex.TokenUsage // the response's it came with, if told
-	undated bool              // nothing in the rollout tells a time: its order is a guess
+	last *codex.TokenUsage // the response's it came with, if told
 }
+
+// responseID tells a response from the others: two threads' can have the same
+// id.
+type responseID struct{ thread, response string }
 
 // before is what a total was before the response it came with: that much at
 // least, if the total doesn't tell the response's usage.
@@ -137,11 +140,11 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 		}
 		ev, _ := codex.ParseEvent(raw)
 		if rec := ev.UsageRecord(); rec != nil {
-			named := rec.ThreadID != "" && thread != ""
-			add(codexUse{
-				record: true, id: rec.ResponseID, usage: *rec.Usage, model: rec.Model,
-				named: named, copied: named && rec.ThreadID != thread,
-			}, ev.Timestamp)
+			e := codexUse{record: true, id: responseID{thread, rec.ResponseID}, usage: *rec.Usage, model: rec.Model}
+			if rec.ThreadID != "" && thread != "" {
+				e.id.thread, e.named, e.copied = rec.ThreadID, true, rec.ThreadID != thread
+			}
+			add(e, ev.Timestamp)
 		} else if tc := ev.TokenCount(); tc != nil {
 			if tc.Info == nil || tc.Info.TotalTokenUsage == nil {
 				return
@@ -194,7 +197,8 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 // dated gives the lines without a readable time that of the one before them
 // or, for the first ones, after them. Without any the usage can't be split
 // across days, so it goes to the session's start day, which its directory
-// tells.
+// tells, at the time its name tells: before what a rollout the thread was
+// resumed into that day holds.
 func (u codexUses) dated(file codex.RolloutFile) codexUses {
 	var order time.Time
 	first := slices.IndexFunc(u, func(e codexUse) bool { return !e.ts.IsZero() })
@@ -203,12 +207,15 @@ func (u codexUses) dated(file codex.RolloutFile) codexUses {
 		ts = u[first].ts
 	} else if day, ok := dayOfDir(file.Day); ok {
 		ts = DayStartFrom(day, 1).Add(-time.Nanosecond)
+		if at, ok := file.Started(); ok && DayKey(at) == DayKey(ts) {
+			ts = at
+		}
 	} else {
 		return nil
 	}
 	for i := range u {
 		if u[i].ts.IsZero() {
-			u[i].ts, u[i].undated = ts, first < 0
+			u[i].ts = ts
 		}
 		ts = u[i].ts
 		if ts.After(order) {
@@ -259,11 +266,12 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 	u.sort()
 	type progress struct {
 		total codex.TokenUsage
+		told  bool // it has told a response of its own
 		begun bool // it has told a total
 		fresh bool // and one that no rollout had before
 	}
 	files := map[string]*progress{}
-	responses := map[string]bool{}
+	responses := map[responseID]bool{}
 	totals := map[codex.TokenUsage]bool{{}: true} // the thread has been at
 	var (
 		total    codex.TokenUsage   // the last new one
@@ -280,13 +288,14 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 			files[e.src] = p
 		}
 		if e.record {
-			if e.id != "" && responses[e.id] {
+			if e.id.response != "" && responses[e.id] {
 				continue
 			}
 			responses[e.id] = true
 			recorded = append(recorded, e.usage)
 			if !e.copied {
 				add(e.ts, model, e.usage)
+				p.told = true
 			}
 			continue
 		}
@@ -294,8 +303,12 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 		if !p.begun {
 			p.total, p.begun = total, true
 			if e.goesOn {
-				if u[i+1:].cameNext(e.usage, recorded) {
-					before = e.usage // what the other history had come to, told again
+				// It can hold no more than the other history's and what was
+				// recorded, told with a response of that history's: one that
+				// no record tells of, or the next total is the recorded one's.
+				unknown := p.told && !totals[before] && !slices.ContainsFunc(recorded, e.cameWith)
+				if unknown || u[i+1:].cameNext(e.usage, recorded) {
+					before = e.usage
 				}
 				p.total = before
 				totals[before] = true
@@ -311,7 +324,7 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 			continue
 		}
 		if back {
-			if (e.last == nil || e.undated) && !p.fresh {
+			if e.last == nil && !p.fresh {
 				continue // not known to be new
 			}
 			p.total = before

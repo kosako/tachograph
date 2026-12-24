@@ -226,13 +226,13 @@ func TestCodexDaysSameHoweverLongTheWindow(t *testing.T) {
 			{1, 20, [][]any{model("gpt-b"), total(1, 20, 100_000)}},
 			{0, 1, [][]any{total(0, 1, 150_000)}},
 		}, 50_000, 0.5},
-		// Without timestamps it is of its day's end, after the later one.
+		// Without timestamps it is of the time its name tells.
 		{"resumed the day of the one without timestamps", []rollout{
 			{10, 20, [][]any{model("gpt-a"), noTime(100_000)}},
 			{10, 22, [][]any{model("gpt-b"), total(10, 22, 150_000)}},
 			{1, 20, [][]any{total(1, 20, 150_000)}},
 			{0, 1, [][]any{total(0, 1, 200_000)}},
-		}, 50_000, 0.05},
+		}, 50_000, 0.5},
 		{"a smaller total last", []rollout{
 			{10, 20, [][]any{model("gpt-b"), total(10, 20, 150_000)}},
 			{10, 22, [][]any{model("gpt-a"), total(10, 22, 100_000)}},
