@@ -521,6 +521,7 @@ func (e Event) Turn() *Turn {
 // rollout with another thread's lines, that is when they were copied.
 type Turn struct {
 	Type        string `json:"type"`
+	TurnID      string `json:"turn_id"`
 	StartedAt   *int64 `json:"started_at"`
 	CompletedAt *int64 `json:"completed_at"`
 }
@@ -674,8 +675,9 @@ func creditsBalance(v any) (balance float64, ok bool) {
 
 // TurnContext is a turn_context event's payload (emitted at turn start).
 type TurnContext struct {
-	CWD   string `json:"cwd"`
-	Model string `json:"model"`
+	CWD    string `json:"cwd"`
+	Model  string `json:"model"`
+	TurnID string `json:"turn_id"`
 }
 
 // SessionID returns the session UUID embedded in a rollout filename

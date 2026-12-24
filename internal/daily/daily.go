@@ -17,7 +17,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"time"
 
 	"github.com/kosako/tachograph/internal/agentpath"
@@ -539,7 +538,7 @@ func CodexTotals(root string, now time.Time, prices pricing.Table) (Totals, erro
 // CODEX_HOME or ~/.codex. A thread contributes what each response used, on the
 // day it was recorded, and from the time before Codex recorded that, the
 // growth of its cumulative total_token_usage within the day (see
-// codexRolloutUsage). Rollouts live in their session's START-day directory
+// codexRolloutUses). Rollouts live in their session's START-day directory
 // however long the session runs (#133, #188), so candidates come from file
 // mtime, not the directory date: only a file modified since the window
 // opened can hold growth inside it. Compressed and archived rollouts count as
@@ -587,26 +586,38 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// By thread id (the UUID in the rollout filename), so that one kept in
 	// several rollouts, resumed or reverted, is counted once. Files without a
 	// parseable id can't be told to belong together and count as-is.
-	threads := map[string]*codexUsage{}
+	threadOf := func(f codex.RolloutFile) string {
+		if id, ok := codex.SessionID(filepath.Base(f.Path)); ok {
+			return id
+		}
+		return f.Name()
+	}
+	rollouts := map[string]int{}
+	for _, f := range files {
+		rollouts[threadOf(f)]++
+	}
+
+	// What a thread used is added up once all its rollouts are read. Nearly
+	// every thread has just one: its lines aren't held any longer than that.
+	out := map[string]Totals{}
+	count := func(u codexUses) {
+		for day, used := range u.byDay(window, prices) {
+			acc := out[day]
+			acc.add(used)
+			out[day] = acc
+		}
+	}
+	threads := map[string]codexUses{} // of those in several rollouts
 	read := func(f codex.RolloutFile) error {
-		u, err := codexRolloutUsage(f)
+		u, err := codexRolloutUses(f)
 		if err != nil {
 			return err // unknown totals; callers keep daily null, not 0
 		}
-		if len(u.totals) == 0 && len(u.records) == 0 {
-			return nil
+		if thread := threadOf(f); rollouts[thread] > 1 {
+			threads[thread] = append(threads[thread], u...)
+		} else {
+			count(u)
 		}
-		key, ok := codex.SessionID(filepath.Base(f.Path))
-		if !ok {
-			key = f.Name()
-		}
-		t := threads[key]
-		if t == nil {
-			t = &codexUsage{}
-			threads[key] = t
-		}
-		t.totals = append(t.totals, u.totals...)
-		t.records = append(t.records, u.records...)
 		return nil
 	}
 	var old, bases, compressed []codex.RolloutFile
@@ -682,8 +693,7 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// files sharing an id used in the window matter, so only those are read: a
 	// rollout written since the window opened may hold nothing of it.
 	for _, f := range bases {
-		id, ok := codex.SessionID(filepath.Base(f.Path))
-		if !ok || threads[id] == nil || !threads[id].usedIn(from, to) {
+		if !threads[threadOf(f)].usedIn(from, to) {
 			continue
 		}
 		if err := read(f); err != nil && !errors.Is(err, codex.ErrNoRollout) {
@@ -691,29 +701,10 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 		}
 	}
 
-	out := map[string]Totals{}
-	for _, t := range threads {
-		for day, used := range t.byDay(window, prices) {
-			acc := out[day]
-			acc.add(used)
-			out[day] = acc
-		}
+	for _, u := range threads {
+		count(u)
 	}
 	return out, nil
-}
-
-// sortCodexTC restores emission order across a thread's rollouts: by
-// timestamp, and at the same time in their files' path order, not the order
-// they were merged in, which depends on the window: so every window breaks
-// such a tie alike (#436). A file's own keep their order.
-func sortCodexTC(events []codexTC) {
-	sort.SliceStable(events, func(i, j int) bool {
-		a, b := events[i], events[j]
-		if !a.ts.Equal(b.ts) {
-			return a.ts.Before(b.ts)
-		}
-		return a.src < b.src
-	})
 }
 
 func plus(a, b codex.TokenUsage) codex.TokenUsage {

@@ -21,12 +21,12 @@ func TestCodexDayCostBillsCachedInputOnce(t *testing.T) {
 
 	_, today := daysClock()
 	day := map[string]bool{DayKey(today): true}
-	for name, u := range map[string]codexUsage{
-		"record": {records: []codexRecord{{ts: today, id: "r", usage: minus(last, before), model: "gpt-a"}}},
-		"totals": {totals: []codexTC{
+	for name, u := range map[string]codexUses{
+		"record": {{ts: today, record: true, id: "r", usage: minus(last, before), model: "gpt-a"}},
+		"totals": {
 			{ts: today.Add(-time.Hour), usage: before, model: "gpt-a", src: "a"},
 			{ts: today, usage: last, model: "gpt-a", src: "a"},
-		}},
+		},
 	} {
 		if got := u.byDay(day, prices)[DayKey(today)]; got.Cost != want || got.Tokens != 1_100_000 {
 			t.Errorf("%s: %+v, want $%v for 1.1M tokens", name, got, want)
