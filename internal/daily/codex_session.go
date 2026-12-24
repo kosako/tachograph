@@ -266,7 +266,6 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 	u.sort()
 	type progress struct {
 		total codex.TokenUsage
-		told  bool // it has told a response of its own
 		begun bool // it has told a total
 		fresh bool // and one that no rollout had before
 	}
@@ -276,8 +275,10 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 	var (
 		total    codex.TokenUsage   // the last new one
 		recorded []codex.TokenUsage // the responses not yet found in a total
+		told     bool               // whether one was the thread's own
 		model    string             // inherited by what comes before a rollout's first turn_context
 	)
+	goesOn := len(u) > 0 && u[0].goesOn // from another history, whose total it hasn't told yet
 	for i, e := range u {
 		if e.model != "" {
 			model = e.model
@@ -295,24 +296,28 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 			recorded = append(recorded, e.usage)
 			if !e.copied {
 				add(e.ts, model, e.usage)
-				p.told = true
+				told = true
 			}
 			continue
 		}
-		before := e.before()
 		if !p.begun {
 			p.total, p.begun = total, true
-			if e.goesOn {
-				// It can hold no more than the other history's and what was
-				// recorded, told with a response of that history's: one that
-				// no record tells of, or the next total is the recorded one's.
-				unknown := p.told && !totals[before] && !slices.ContainsFunc(recorded, e.cameWith)
-				if unknown || u[i+1:].cameNext(e.usage, recorded) {
-					before = e.usage
-				}
-				p.total = before
-				totals[before] = true
+		}
+		before := e.before()
+		if n := len(recorded); n > 0 {
+			// The last recorded tells its response, if the total came with the
+			// usage of an earlier one.
+			prior := minus(e.usage, recorded[n-1])
+			if totals[prior] || told && !totals[before] {
+				before = prior
 			}
+		}
+		if goesOn {
+			if u[i+1:].cameNext(e.usage, recorded) {
+				before = e.usage // what the other history had come to, told again
+			}
+			p.total, total, goesOn = before, before, false
+			totals[before] = true
 		}
 		// The last response's usage can be told again with a total that grew by
 		// another's: if that is larger, only a point the thread was at before
@@ -349,11 +354,13 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 	return out
 }
 
-// cameNext reports whether the next total in u other than this one came with
-// one of the responses recorded.
+// cameNext reports whether the next total in u other than this one is one of
+// the responses recorded more.
 func (u codexUses) cameNext(total codex.TokenUsage, recorded []codex.TokenUsage) bool {
 	i := slices.IndexFunc(u, func(e codexUse) bool { return !e.record && e.usage != total })
-	return i >= 0 && slices.ContainsFunc(recorded, u[i].cameWith)
+	return i >= 0 && slices.ContainsFunc(recorded, func(r codex.TokenUsage) bool {
+		return sameResponse(r, minus(u[i].usage, total))
+	})
 }
 
 // sort restores emission order across a thread's rollouts: by timestamp, and at

@@ -344,6 +344,44 @@ func TestCodexDaysCountsEachResponseOnce(t *testing.T) {
 			metaLine(codexAt(0, "00:10:00.000"), codexThread, forked) + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
 				recordLine(codexAt(0, "00:11:00.000"), codexThread, "f1", "", 4) + totalLine(codexAt(0, "00:11:00.000"), 7, 2)}},
 			used{0: a(4)}},
+		{"a fork whose first total is told with a response of its parent's, resumed", []rollout{
+			{1, codexThread, metaLine(codexAt(1, "10:00:00.000"), codexThread, forked) + turnLine(codexAt(1, "10:00:01.000"), "gpt-a") +
+				recordLine(codexAt(1, "10:01:00.000"), codexThread, "f1", "", 4) + totalLine(codexAt(1, "10:01:00.000"), 7, 2)},
+			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "f2", 1, 8)}},
+			used{0: a(1), 1: a(4)}},
+		{"a fork resumed after its parent's total was told again", []rollout{
+			{1, codexThread, metaLine(codexAt(1, "10:00:00.000"), codexThread, forked) + turnLine(codexAt(1, "10:00:01.000"), "gpt-a") +
+				recordLine(codexAt(1, "10:01:00.000"), codexThread, "f1", "", 4) + totalLine(codexAt(1, "10:01:00.000"), 3, 2)},
+			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				totalLine(codexAt(0, "00:11:00.000"), 7, 4)}},
+			used{1: a(4)}},
+		{"a thread taken back, its next total told with a response before", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "r1", 3, 3) + responseLines(codexAt(0, "00:12:00.000"), codexThread, "r2", 1, 4) +
+				turnLine(codexAt(0, "00:13:00.000"), "gpt-a") + recordLine(codexAt(0, "00:14:00.000"), codexThread, "r3", "", 2) +
+				totalLine(codexAt(0, "00:14:00.000"), 5, 3)}},
+			used{0: a(6)}},
+		{"the same, as large as if it went on from another total", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "r1", 1, 1) + responseLines(codexAt(0, "00:12:00.000"), codexThread, "r2", 2, 3) +
+				responseLines(codexAt(0, "00:13:00.000"), codexThread, "r3", 3, 6) +
+				turnLine(codexAt(0, "00:14:00.000"), "gpt-a") + recordLine(codexAt(0, "00:15:00.000"), codexThread, "r4", "", 5) +
+				totalLine(codexAt(0, "00:15:00.000"), 8, 2)}},
+			used{0: a(11)}},
+		{"a fork's second total told with its first response, then taken back to where it started", []rollout{{0, codexThread,
+			metaLine(codexAt(0, "00:10:00.000"), codexThread, forked) + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "f1", 1, 11) +
+				recordLine(codexAt(0, "00:12:00.000"), codexThread, "f2", "", 2) + totalLine(codexAt(0, "00:12:00.000"), 13, 1) +
+				turnLine(codexAt(0, "00:13:00.000"), "gpt-a") + recordLine(codexAt(0, "00:14:00.000"), codexThread, "f3", "", 3) +
+				totalLine(codexAt(0, "00:14:00.000"), 10, 5) + totalLine(codexAt(0, "00:14:00.000"), 13, 3)}},
+			used{0: a(6)}},
+		{"a fork resumed before it told a total", []rollout{
+			{1, codexThread, metaLine(codexAt(1, "10:00:00.000"), codexThread, forked) + turnLine(codexAt(1, "10:00:01.000"), "gpt-a") +
+				recordLine(codexAt(1, "10:01:00.000"), codexThread, "f1", "", 4)},
+			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "f2", 1, 4)}},
+			used{0: a(1), 1: a(4)}},
 		{"a fork's first total, with no record but its parent's", []rollout{{0, codexThread,
 			metaLine(copiedAt, codexThread, forked) +
 				startLine(copiedAt, codexAt(1, "10:00:01.000")) + contextLine(copiedAt, "gpt-a") +
