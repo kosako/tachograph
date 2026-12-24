@@ -93,7 +93,7 @@ func TestAdvisorCallsCountInEveryTotal(t *testing.T) {
 			t.Errorf("%s = %d tokens $%v, want %d $%v", name, got.Tokens, got.Cost, advisedTokens, cost)
 		}
 	}
-	got, err := ClaudeTotals(root, now, prices)
+	got, _, err := ClaudeTotals(root, now, prices)
 	if err != nil {
 		t.Fatal(err)
 	}

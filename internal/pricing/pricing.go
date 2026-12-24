@@ -277,27 +277,34 @@ func canonical(model string) string {
 // Bedrock provider prefix stripped, so a Bedrock-hosted model still prices like
 // its first-party form when no provider-specific key exists.
 func (t Table) For(model string) (Rate, bool) {
-	if r, ok := t.match(model); ok {
-		return r, true
+	key, ok := t.Key(model)
+	if !ok {
+		return Rate{}, false
+	}
+	return t[key], true
+}
+
+// Key returns the key of the row For prices a model id by, and whether there
+// is one.
+func (t Table) Key(model string) (string, bool) {
+	if key, ok := t.match(model); ok {
+		return key, true
 	}
 	if c := canonical(model); c != model {
 		return t.match(c)
 	}
-	return Rate{}, false
+	return "", false
 }
 
-// match does a single longest-prefix lookup against the table.
-func (t Table) match(model string) (Rate, bool) {
+// match does a single longest-prefix lookup against the table's keys.
+func (t Table) match(model string) (string, bool) {
 	best := ""
 	for key := range t {
 		if keyMatches(model, key) && len(key) > len(best) {
 			best = key
 		}
 	}
-	if best == "" {
-		return Rate{}, false
-	}
-	return t[best], true
+	return best, best != ""
 }
 
 // keyMatches reports whether key is a prefix of model that doesn't stop in

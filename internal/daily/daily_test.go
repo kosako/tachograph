@@ -617,7 +617,7 @@ func TestEmptyRoots(t *testing.T) {
 // tests, which all operate on readable roots.
 func mustClaudeTotals(t *testing.T, root string, now time.Time, prices pricing.Table) Totals {
 	t.Helper()
-	tot, err := ClaudeTotals(root, now, prices)
+	tot, _, err := ClaudeTotals(root, now, prices)
 	if err != nil {
 		t.Fatalf("ClaudeTotals(%q) error: %v", root, err)
 	}
@@ -626,7 +626,7 @@ func mustClaudeTotals(t *testing.T, root string, now time.Time, prices pricing.T
 
 func mustCodexTotals(t *testing.T, root string, now time.Time, prices pricing.Table) Totals {
 	t.Helper()
-	tot, err := CodexTotals(root, now, prices)
+	tot, _, err := CodexTotals(root, now, prices)
 	if err != nil {
 		t.Fatalf("CodexTotals(%q) error: %v", root, err)
 	}
@@ -635,7 +635,7 @@ func mustCodexTotals(t *testing.T, root string, now time.Time, prices pricing.Ta
 
 func TestClaudeTotalsZeroWhenProjectsMissing(t *testing.T) {
 	now := time.Now()
-	tot, err := ClaudeTotals(t.TempDir(), now, noPrices)
+	tot, _, err := ClaudeTotals(t.TempDir(), now, noPrices)
 	if err != nil {
 		t.Fatalf("ClaudeTotals error: %v (a missing projects dir is a real zero, not unknown)", err)
 	}
@@ -654,7 +654,7 @@ func TestClaudeTotalsErrorWhenProjectsUnreadable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "projects"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ClaudeTotals(root, time.Now(), noPrices); err == nil {
+	if _, _, err := ClaudeTotals(root, time.Now(), noPrices); err == nil {
 		t.Fatal("ClaudeTotals error = nil, want error for unreadable projects dir")
 	}
 }
@@ -670,7 +670,7 @@ func TestCodexTotalsErrorWhenDayDirUnreadable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(monthDir, now.Format("02")), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CodexTotals(root, now, noPrices); err == nil {
+	if _, _, err := CodexTotals(root, now, noPrices); err == nil {
 		t.Fatal("CodexTotals error = nil, want error for unreadable day dir")
 	}
 }
@@ -689,7 +689,7 @@ func TestClaudeTotalsErrorWhenTranscriptUnreadable(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "gone"), filepath.Join(root, "projects", "p", "broken.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ClaudeTotals(root, now, noPrices); err == nil {
+	if _, _, err := ClaudeTotals(root, now, noPrices); err == nil {
 		t.Fatal("ClaudeTotals error = nil, want error when one transcript can't be read")
 	}
 }
@@ -713,7 +713,7 @@ func TestClaudeTotalsReadsThroughALinkedTranscript(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ClaudeTotals(root, now, noPrices)
+	got, _, err := ClaudeTotals(root, now, noPrices)
 	if err != nil || got.Tokens != 135 {
 		t.Errorf("ClaudeTotals = %+v, %v, want 135 tokens from the linked transcript", got, err)
 	}
@@ -739,7 +739,7 @@ func TestClaudeTotalsErrorWhenATranscriptLinkLeadsToADirectory(t *testing.T) {
 	if err := os.Symlink(old, filepath.Join(root, "projects", "p", "dir.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ClaudeTotals(root, now, noPrices); err == nil {
+	if got, _, err := ClaudeTotals(root, now, noPrices); err == nil {
 		t.Errorf("ClaudeTotals = %+v, nil; want an error for a link to a directory", got)
 	}
 }
@@ -757,7 +757,7 @@ func TestCodexTotalsErrorWhenRolloutUnreadable(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "gone"), filepath.Join(dayDir, "broken.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CodexTotals(root, now, noPrices); err == nil {
+	if _, _, err := CodexTotals(root, now, noPrices); err == nil {
 		t.Fatal("CodexTotals error = nil, want error when one rollout can't be read")
 	}
 }

@@ -249,8 +249,9 @@ func (u codexUses) usedIn(from, to time.Time) bool {
 
 // byDay sums a thread's usage per local calendar day, for the days in window.
 // It goes through everything the thread's rollouts hold, the days before the
-// window too, so that a day's figure doesn't depend on the window (#435).
-func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[string]Totals {
+// window too, so that a day's figure doesn't depend on the window (#435). The
+// models used on those days are added to models.
+func (u codexUses) byDay(window map[string]bool, prices pricing.Table, models Models) map[string]Totals {
 	days := map[string]*codexDay{}
 	add := func(ts time.Time, model string, used codex.TokenUsage) {
 		key := DayKey(ts)
@@ -357,6 +358,9 @@ func (u codexUses) byDay(window map[string]bool, prices pricing.Table) map[strin
 	out := map[string]Totals{}
 	for key, d := range days {
 		out[key] = d.totals(prices)
+		for model, s := range d.byModel {
+			models.add(model, max(s.TotalTokens, s.InputTokens, s.OutputTokens))
+		}
 	}
 	return out
 }

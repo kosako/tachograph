@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kosako/tachograph/internal/core"
 	"github.com/kosako/tachograph/internal/schema"
 )
 
@@ -190,6 +191,66 @@ func TestReportToolStatus(t *testing.T) {
 	}
 }
 
+// doctor lists the models behind today's totals with the price table's row for
+// each, and tells no use today, totals that are unknown, and a model without a
+// row or an id apart. A tool that isn't found is left out, and no control
+// character of a log reaches the terminal (#585).
+func TestReportModels(t *testing.T) {
+	const head = "models used today (→ the price table row used for the cost):\n"
+	claude := schema.Tool{Tool: schema.ToolClaudeCode, Available: true}
+	codex := schema.Tool{Tool: schema.ToolCodex, Available: true}
+	for _, c := range []struct {
+		name   string
+		tools  []schema.Tool
+		models map[string][]core.ModelRow
+		want   string
+	}{
+		{"both", []schema.Tool{claude, codex}, map[string][]core.ModelRow{
+			schema.ToolClaudeCode: {{Model: "claude-opus-5-6", Row: "claude-opus-5-6"}, {Model: "claude-opus-5-7", Row: "claude-opus"}},
+			schema.ToolCodex:      {{}, {Model: "gpt-6.4-astra"}},
+		}, "  Claude:  claude-opus-5-6 → claude-opus-5-6\n" +
+			"           claude-opus-5-7 → claude-opus\n" +
+			"  Codex:   (the log names no model) → no row — its tokens are counted, but not its cost\n" +
+			"           gpt-6.4-astra → no row — its tokens are counted, but not its cost\n"},
+		{"none today, and unknown", []schema.Tool{claude, codex}, map[string][]core.ModelRow{schema.ToolClaudeCode: {}},
+			"  Claude:  none\n  Codex:   unknown — today's totals can't be counted\n"},
+		{"one not found", []schema.Tool{{Tool: schema.ToolClaudeCode}, codex}, map[string][]core.ModelRow{schema.ToolCodex: {{Model: "gpt-5.5", Row: "gpt-5.5"}}},
+			"  Codex:   gpt-5.5 → gpt-5.5\n"},
+		{"neither found", []schema.Tool{{Tool: schema.ToolClaudeCode}, {Tool: schema.ToolCodex}}, nil, "  none\n"},
+		{"control characters", []schema.Tool{codex}, map[string][]core.ModelRow{schema.ToolCodex: {{Model: "a\x1b[31m\nb", Row: "a\x1b"}, {Model: "\x1b"}}},
+			"  Codex:   a[31mb → a\n           (the log names no model) → no row — its tokens are counted, but not its cost\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if out := capture(t, &os.Stdout, func() { reportModels(c.tools, c.models) }); out != head+c.want {
+				t.Errorf("reportModels = %q\nwant           %q", out, head+c.want)
+			}
+		})
+	}
+}
+
+// Logs that can't be read leave the models unknown, not doctor's exit code or
+// its other sections (#585).
+func TestRunDoctorUnreadableLogs(t *testing.T) {
+	isolateSwiftBar(t)
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "TACHO_CONFIG_DIR", "TACHO_CACHE_DIR", "PATH"} {
+		t.Setenv(name, t.TempDir())
+	}
+	for _, tree := range []string{filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects"), filepath.Join(os.Getenv("CODEX_HOME"), "sessions")} {
+		if err := os.WriteFile(tree, []byte("not a directory"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var code int
+	out := capture(t, &os.Stdout, func() { code = runDoctor(nil) })
+	if code != 0 {
+		t.Errorf("runDoctor = %d, want 0", code)
+	}
+	_, after, ok := strings.Cut(out, "\nmodels used today (")
+	if !ok || strings.Contains(after, "none\n") || !strings.Contains(after, "\nClaude Code statusLine (") {
+		t.Errorf("doctor output = %q, want the models unknown and the statusLine section after them", out)
+	}
+}
+
 // A whole doctor run, isolated from the machine (data, config, cache,
 // SwiftBar, PATH, Go), reports every section and the data sources it was
 // pointed at (#445).
@@ -226,6 +287,7 @@ func TestRunDoctorReportsEverySection(t *testing.T) {
 		"\nintegrations:\n",
 		"\ncurrent status:\n",
 		"Codex:   not found — ",
+		"\nmodels used today (",
 		"\nClaude Code statusLine (",
 		"not configured — run `tacho setup claude --write`",
 	} {

@@ -750,9 +750,48 @@ func isRegularFile(path string) bool {
 
 func reportCurrentStatus(now time.Time) {
 	fmt.Println("current status:")
-	s := core.Status(core.Options{Now: now, NoCache: true})
+	s, models := core.StatusWithModels(core.Options{Now: now})
 	for _, t := range s.Tools {
 		reportToolStatus(t, now)
+	}
+	fmt.Println()
+	reportModels(s.Tools, models)
+}
+
+// reportModels lists the models behind today's totals, each with the row of
+// the price table its cost comes from: the only place that tells a model the
+// table has no row for, or one an older row matches (#585). Whether the row is
+// the right one is left to the reader: a family's is right for some.
+func reportModels(tools []schema.Tool, models map[string][]core.ModelRow) {
+	fmt.Println("models used today (→ the price table row used for the cost):")
+	found := false
+	for _, t := range tools {
+		if !t.Available {
+			continue
+		}
+		found = true
+		label := doctorToolName(t.Tool) + ":"
+		rows, known := models[t.Tool]
+		switch {
+		case !known:
+			fmt.Printf("  %-8s unknown — today's totals can't be counted\n", label)
+		case len(rows) == 0:
+			fmt.Printf("  %-8s none\n", label)
+		}
+		for _, r := range rows {
+			model, row := render.DisplayText(r.Model), render.DisplayText(r.Row)
+			if model == "" {
+				model = "(the log names no model)"
+			}
+			if r.Row == "" {
+				row = "no row — its tokens are counted, but not its cost"
+			}
+			fmt.Printf("  %-8s %s → %s\n", label, model, row)
+			label = ""
+		}
+	}
+	if !found {
+		fmt.Println("  none")
 	}
 }
 

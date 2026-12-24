@@ -2,7 +2,9 @@
 package core
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -31,11 +33,26 @@ func Status(opts Options) schema.Status {
 	if s, ok := cachedStatus(opts); ok {
 		return s
 	}
-	s := assemble(opts)
+	s, _ := assemble(opts)
 	if !opts.NoCache {
 		_ = cache.WriteStatus(&s, Roots(opts)) // serving the live result matters more than caching it
 	}
 	return s
+}
+
+// ModelRow is a model used today and the row of the price table its use is
+// priced by, by its key; "" when none matches the model, whose use is then in
+// the day's tokens but not in its cost.
+type ModelRow struct{ Model, Row string }
+
+// StatusWithModels is a Status assembled from the logs, whatever the cache
+// holds, with the models behind each tool's daily totals, sorted by id. A tool
+// whose totals are unknown has no entry (#585).
+func StatusWithModels(opts Options) (schema.Status, map[string][]ModelRow) {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	return assemble(opts)
 }
 
 // cachedStatus is the TTL cache's document, when opts lets it be read and it
@@ -68,17 +85,33 @@ func Roots(opts Options) map[string]string {
 	return roots
 }
 
-func assemble(opts Options) schema.Status {
+func assemble(opts Options) (schema.Status, map[string][]ModelRow) {
 	prices := pricing.Load()
 	claudeT := claudeTool(opts)
 	codexT := codexTool(opts, prices)
-	claudeDaily, claudeDailyErr := daily.ClaudeTotals(opts.ClaudeRoot, opts.Now, prices)
+	claudeDaily, claudeModels, claudeDailyErr := daily.ClaudeTotals(opts.ClaudeRoot, opts.Now, prices)
 	addDaily(&claudeT, claudeDaily, claudeDailyErr)
-	codexDaily, codexDailyErr := daily.CodexTotals(opts.CodexRoot, opts.Now, prices)
+	codexDaily, codexModels, codexDailyErr := daily.CodexTotals(opts.CodexRoot, opts.Now, prices)
 	addDaily(&codexT, codexDaily, codexDailyErr)
 	AddSessionTree(&claudeT, opts.Now, prices)
 	AddProjections(&claudeT, opts.Now)
-	return newStatus(opts, claudeT, codexT)
+	rows := map[string][]ModelRow{}
+	if claudeT.Daily != nil {
+		rows[claudeT.Tool] = modelRows(claudeModels, prices)
+	}
+	if codexT.Daily != nil {
+		rows[codexT.Tool] = modelRows(codexModels, prices)
+	}
+	return newStatus(opts, claudeT, codexT), rows
+}
+
+func modelRows(models daily.Models, prices pricing.Table) []ModelRow {
+	rows := []ModelRow{}
+	for _, model := range slices.Sorted(maps.Keys(models)) {
+		key, _ := prices.Key(model)
+		rows = append(rows, ModelRow{Model: model, Row: key})
+	}
+	return rows
 }
 
 // newStatus is the document of the two tools' rows, generated at opts.Now.

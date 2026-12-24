@@ -224,7 +224,7 @@ func TestCodexDaysWhateverTheHistory(t *testing.T) {
 		sum := func(window map[string]bool) map[string]Totals {
 			got := map[string]Totals{}
 			for _, u := range threads {
-				for day, used := range u.byDay(window, prices) {
+				for day, used := range u.byDay(window, prices, nil) {
 					acc := got[day]
 					acc.add(used)
 					got[day] = acc
