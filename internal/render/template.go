@@ -13,8 +13,10 @@ import (
 )
 
 // DefaultTemplate is the statusline rendering used when the user has no
-// statusline.tmpl. Kept to one line and modest width.
-const DefaultTemplate = "{claude.model} {claude.effort}{claude.stale}ctx {claude.ctx} · 5h {claude.5h.bar:6} {claude.5h.pct} {claude.5h.resets} · wk {claude.wk.pct} · codex {codex.stale}5h {codex.5h.pct} wk {codex.wk.pct}"
+// statusline.tmpl. Kept to one line and modest width. It shows the windows the
+// tools report (limits), so that one a tool doesn't have now leaves no "--"
+// and one that comes back shows up again (#587).
+const DefaultTemplate = "{claude.model} {claude.effort}{claude.stale}ctx {claude.ctx} · {claude.limits.first.bar.pct.resets:6}{claude.limits.rest} · codex {codex.stale}{codex.limits}"
 
 // Missing is rendered for placeholders whose value is absent.
 const Missing = "--"

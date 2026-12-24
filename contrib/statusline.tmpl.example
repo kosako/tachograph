@@ -12,20 +12,20 @@
 # Placeholders are {tool.field[:width]}, tool = claude | codex. Full field list
 # is in the README ("ステータスラインのカスタマイズ" / "Customizing the status line").
 
-# bar — default: context + 5h gauge + weekly, both tools
-# {claude.model} {claude.effort}{claude.stale}ctx {claude.ctx} · 5h {claude.5h.bar:6} {claude.5h.pct} {claude.5h.resets} · wk {claude.wk.pct} · codex {codex.stale}5h {codex.5h.pct} wk {codex.wk.pct}
+# bar — default: context + rate limits (a gauge for the shortest window), both tools
+# {claude.model} {claude.effort}{claude.stale}ctx {claude.ctx} · {claude.limits.first.bar.pct.resets:6}{claude.limits.rest} · codex {codex.stale}{codex.limits}
 
-# minimal — model + 5h/weekly percentages only
-# {claude.model} {claude.effort}5h {claude.5h.pct} · wk {claude.wk.pct}
+# minimal — model + rate-limit percentages only
+# {claude.model} {claude.effort}{claude.limits.first}{claude.limits.rest}
 
 # dial — compact single-character dials (○◔◑◕●)
-# {claude.model} {claude.effort}ctx {claude.ctx} · 5h {claude.5h.dial} {claude.5h.pct} {claude.5h.resets} · wk {claude.wk.dial} · codex {codex.5h.dial}{codex.wk.dial}
+# {claude.model} {claude.effort}ctx {claude.ctx} · {claude.limits.first.dial.pct.resets}{claude.limits.rest.dial} · codex {codex.limits.dial}
 
 # moon — moon-phase dials (🌑🌒🌓🌔🌕)
-# {claude.model} {claude.effort}5h {claude.5h.moon} {claude.5h.pct} · wk {claude.wk.moon} · codex {codex.5h.moon}{codex.wk.moon}
+# {claude.model} {claude.effort}{claude.limits.first.moon.pct}{claude.limits.rest.moon} · codex {codex.limits.moon}
 
-# cost — model + context + 5h + this session's tokens/cost
-# {claude.model} {claude.effort}ctx {claude.ctx} · 5h {claude.5h.pct} · {claude.tokens} {claude.cost}
+# cost — model + context + the shortest rate limit + this session's tokens/cost
+# {claude.model} {claude.effort}ctx {claude.ctx} · {claude.limits.first} · {claude.tokens} {claude.cost}
 
-# cwd — working directory + model + context + 5h gauge
-# {claude.cwd} · {claude.model} {claude.effort}ctx {claude.ctx} · 5h {claude.5h.bar:6} {claude.5h.pct}
+# cwd — working directory + model + context + the shortest rate limit's gauge
+# {claude.cwd} · {claude.model} {claude.effort}ctx {claude.ctx} · {claude.limits.first.bar.pct:6}
