@@ -442,6 +442,32 @@ func TestTemplateLimitsMarkOldWindowOnce(t *testing.T) {
 			t.Errorf("%s = %q, want %q", tmpl, got, want)
 		}
 	}
+	// Codex can report two windows of one length. Each has its own mark, the
+	// one without a value none, and {codex.wk} is the first of them.
+	left, stale := 41.2, limitsTool()
+	stale.Tool, stale.Stale = schema.ToolCodex, true
+	weekly := stale.Limits[1]
+	valueless := weekly
+	valueless.UsedPct = nil
+	other := weekly
+	other.UsedPct = &left
+	*other.UsedPct = 70
+	for _, c := range []struct {
+		limits     []schema.Limit
+		tmpl, want string
+	}{
+		{[]schema.Limit{valueless, weekly}, "{codex.limits.first}{codex.limits.rest}", "wk -- · wk 59%⚠"},
+		{[]schema.Limit{valueless, weekly}, "{codex.limits}", "wk -- wk 59%⚠"},
+		{[]schema.Limit{valueless, weekly}, "{codex.wk} {codex.limits.rest.dial}", "--  · wk ◑⚠"},
+		{[]schema.Limit{weekly, other}, "{codex.limits.dial.pct}", "wk ◑ 59%⚠ wk ◔ 30%⚠"},
+		{[]schema.Limit{weekly, other}, "{codex.wk} {codex.limits}", "59%⚠ wk 59% wk 30%⚠"},
+		{[]schema.Limit{weekly, other}, "{codex.limits} {codex.wk}", "wk 59%⚠ wk 30%⚠ 59%"},
+	} {
+		stale.Limits = c.limits
+		if got := Template(c.tmpl, schema.Status{Tools: []schema.Tool{stale}}, now, plain); got != c.want {
+			t.Errorf("two weekly windows: %s = %q, want %q", c.tmpl, got, c.want)
+		}
+	}
 	// A reset time never carries the mark, alone or first.
 	if got := Template("{claude.limits.rest.resets}", s, now, plain); strings.Contains(got, "⚠") {
 		t.Errorf("resets = %q, want no mark", got)

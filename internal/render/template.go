@@ -90,11 +90,12 @@ func Template(tmpl string, s schema.Status, now time.Time, st Style) string {
 
 // shownMarks is what a template shows for one tool that decides where an old
 // window's ⚠ goes (see limitValue): whether it shows the row's own stale mark
-// ({tool.stale}), and per window (schema.Limit's Window) the value that carries
-// the window's one ⚠.
+// ({tool.stale}), and per window (its index in the tool's Limits: two can have
+// the same length, and so the same name) the value that carries the window's
+// one ⚠.
 type shownMarks struct {
 	row     bool
-	carrier map[string]carrier
+	carrier map[int]carrier
 }
 
 // carrier is the value that carries a window's ⚠: the window's first
@@ -124,9 +125,9 @@ func shownMarksOf(tmpl string, tools map[string]*schema.Tool) map[string]shownMa
 			m.row = true
 		}
 		windows, fields, _ := limitPath(tool, parts[1:])
-		for _, l := range windows {
+		for _, w := range windows {
 			for j, field := range fields {
-				m.add(l.Window, field, position{placeholder: i, field: j})
+				m.add(w, field, position{placeholder: i, field: j})
 			}
 		}
 		marks[parts[0]] = m
@@ -136,7 +137,7 @@ func shownMarksOf(tmpl string, tools map[string]*schema.Tool) map[string]shownMa
 
 // add notes that the template shows field of window at a position after the
 // ones added before.
-func (m *shownMarks) add(window, field string, at position) {
+func (m *shownMarks) add(window int, field string, at position) {
 	pct := field == "pct"
 	if !pct && field != "bar" && field != "dial" && field != "moon" {
 		return
@@ -145,7 +146,7 @@ func (m *shownMarks) add(window, field string, at position) {
 		return
 	}
 	if m.carrier == nil {
-		m.carrier = map[string]carrier{}
+		m.carrier = map[int]carrier{}
 	}
 	m.carrier[window] = carrier{at: at, pct: pct}
 }
@@ -326,18 +327,19 @@ func effortShort(level string) string {
 	}
 }
 
-// limitPath reads the path of a placeholder that shows limits: the windows of
-// t it is about, shortest first as t lists them, and the fields it shows of
-// each. ok is false for any other path.
+// limitPath reads the path of a placeholder that shows limits: the windows it
+// is about, as indexes into t.Limits (shortest first, as t lists them), and
+// the fields it shows of each. ok is false for any other path.
 //
-//	5h, wk            that window, or none when t doesn't report it; one field
+//	5h, wk            the first window of that name, or none when t doesn't
+//	                  report one; one field
 //	limits            every window t reports
 //	limits.first      only the shortest of them
 //	limits.rest       the others
 //
 // The fields follow (pct bar dial moon resets), and pct is the one shown when
 // there are none.
-func limitPath(t *schema.Tool, path []string) (windows []schema.Limit, fields []string, ok bool) {
+func limitPath(t *schema.Tool, path []string) (windows []int, fields []string, ok bool) {
 	fields = path[1:]
 	switch path[0] {
 	case "5h", "wk":
@@ -346,11 +348,13 @@ func limitPath(t *schema.Tool, path []string) (windows []schema.Limit, fields []
 			name = schema.WindowWeekly
 		}
 		if i := slices.IndexFunc(t.Limits, func(l schema.Limit) bool { return l.Window == name }); i >= 0 {
-			windows = t.Limits[i : i+1]
+			windows = []int{i}
 		}
 		fields = fields[:min(len(fields), 1)]
 	case "limits":
-		windows = t.Limits
+		for i := range t.Limits {
+			windows = append(windows, i)
+		}
 		if len(fields) > 0 && (fields[0] == "first" || fields[0] == "rest") {
 			n := min(len(windows), 1)
 			if fields[0] == "first" {
@@ -385,7 +389,7 @@ func hasCurrentUse(l schema.Limit, now time.Time) bool {
 // doesn't report the window or it has no current use.
 func resolveLimit(t *schema.Tool, path []string, width int, now time.Time, st Style, marks shownMarks, index int) string {
 	windows, fields, _ := limitPath(t, path)
-	if len(windows) == 0 || !hasCurrentUse(windows[0], now) {
+	if len(windows) == 0 || !hasCurrentUse(t.Limits[windows[0]], now) {
 		switch fields[0] {
 		case "bar":
 			return BarMissing(width) // keep alignment even when absent
@@ -415,25 +419,25 @@ func resolveLimits(t *schema.Tool, path []string, width int, now time.Time, st S
 		return Missing
 	}
 	var b strings.Builder
-	for i, l := range windows {
+	for i, w := range windows {
 		if rest {
 			b.WriteString(" · ")
 		} else if i > 0 {
 			b.WriteByte(' ')
 		}
-		b.WriteString(windowShort(l.Window))
-		if !hasCurrentUse(l, now) {
+		b.WriteString(windowShort(t.Limits[w].Window))
+		if !hasCurrentUse(t.Limits[w], now) {
 			b.WriteString(" " + Missing)
 			continue
 		}
 		for j, field := range fields {
-			b.WriteString(" " + limitValue(t, l, field, width, now, st, marks, position{placeholder: index, field: j}))
+			b.WriteString(" " + limitValue(t, w, field, width, now, st, marks, position{placeholder: index, field: j}))
 		}
 	}
 	return b.String()
 }
 
-// limitValue renders a field of l, one of t's windows with current use, at a
+// limitValue renders a field of t.Limits[window], which has current use, at a
 // position in the template. An old reading — the window was observed longer
 // ago than t's stale threshold, or t's row is stale — is dimmed instead of
 // colored by pressure, and the window carries one ⚠: after its first
@@ -441,9 +445,10 @@ func resolveLimits(t *schema.Tool, path []string, width int, now time.Time, st S
 // no percentage for it (see shownMarks). A stale row whose template shows
 // {tool.stale} is left to that mark: its values keep their pressure colors
 // and get no ⚠, as before, so the two don't repeat each other (#374).
-func limitValue(t *schema.Tool, l schema.Limit, field string, width int, now time.Time, st Style, marks shownMarks, at position) string {
+func limitValue(t *schema.Tool, window int, field string, width int, now time.Time, st Style, marks shownMarks, at position) string {
 	// Limits display headroom or use per st.Limits; colors always follow
 	// used pressure.
+	l := t.Limits[window]
 	used := *l.UsedPct
 	shown := LimitPct(used, st.Limits)
 	paint := func(s string) string { return st.paintPct(used, s) }
@@ -454,7 +459,7 @@ func limitValue(t *schema.Tool, l schema.Limit, field string, width int, now tim
 	mark := ""
 	if old {
 		paint = st.dim
-		if c, ok := marks.carrier[l.Window]; ok && c.at == at {
+		if c, ok := marks.carrier[window]; ok && c.at == at {
 			mark = staleSymbol
 		}
 	}

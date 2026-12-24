@@ -295,6 +295,9 @@ again once the tool reports it.
   precedes it, as in `{claude.limits.first.bar.pct:6}{claude.limits.rest}`.
 - A window with no value, or whose reset time has passed, reads just its name
   and `--`, as in `5h --`.
+- In the status line, Claude's windows include the ones an earlier call
+  received: one Claude Code no longer sends stays, with its last value, until
+  its reset time.
 
 Every `tokens` scope counts **billable tokens** (input + cache writes + cache
 reads + output), the same denominator as `cost` (since v0.5.0; before that,
