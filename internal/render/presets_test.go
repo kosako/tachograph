@@ -66,8 +66,8 @@ func TestPresetNamesMatchCatalog(t *testing.T) {
 	}
 }
 
-// With both windows, the presets render what they did when each named its two
-// windows: the default bar and the others letter for letter, colors and the
+// With current values in both windows, the presets render what they did when
+// each named its two windows: the default bar and the others letter for letter, colors and the
 // marks of old readings included. Only dial's and moon's Codex dials gained
 // the windows' names, without which one dial alone couldn't be told (#587).
 func TestPresetsWithBothWindowsUnchanged(t *testing.T) {
@@ -110,11 +110,15 @@ func TestPresetsWithBothWindowsUnchanged(t *testing.T) {
 }
 
 // The presets show the windows each tool reports and nothing for the ones it
-// doesn't: no empty gauge, and "--" only when there is none at all (#587).
+// doesn't: no empty gauge, and "--" only when there is none at all, or after
+// the name of one without a current value (#587).
 func TestPresetsShowReportedWindows(t *testing.T) {
 	setLocal(t, resetZone)
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
 	both := limitsTool().Limits
+	passed := both[0]
+	passedAt := now.Add(-time.Minute).Format(time.RFC3339)
+	passed.ResetsAt = &passedAt
 	for _, c := range []struct {
 		name          string
 		claude, codex []schema.Limit
@@ -143,6 +147,14 @@ func TestPresetsShowReportedWindows(t *testing.T) {
 			"moon":    "Fable 5 ⚡xhi 5h 🌔 76% · codex --",
 			"cost":    "Fable 5 ⚡xhi ctx 8% · 5h 76% · 989k $0.05",
 			"cwd":     "project · Fable 5 ⚡xhi ctx 8% · 5h █████░ 76%",
+		}},
+		{"5h past its reset", []schema.Limit{passed, both[1]}, []schema.Limit{passed, both[1]}, map[string]string{
+			"bar":     "Fable 5 ⚡xhi ctx 8% · 5h -- · wk 59% · codex 5h -- wk 59%",
+			"minimal": "Fable 5 ⚡xhi 5h -- · wk 59%",
+			"dial":    "Fable 5 ⚡xhi ctx 8% · 5h -- · wk ◑ · codex 5h -- wk ◑",
+			"moon":    "Fable 5 ⚡xhi 5h -- · wk 🌓 · codex 5h -- wk 🌓",
+			"cost":    "Fable 5 ⚡xhi ctx 8% · 5h -- · 989k $0.05",
+			"cwd":     "project · Fable 5 ⚡xhi ctx 8% · 5h --",
 		}},
 		{"none", nil, nil, map[string]string{
 			"bar":     "Fable 5 ⚡xhi ctx 8% · -- · codex --",
