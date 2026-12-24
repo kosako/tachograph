@@ -14,33 +14,33 @@ type Preset struct {
 var Presets = []Preset{
 	{
 		Name:     "bar",
-		Desc:     "default — context + 5h gauge + weekly, both tools",
+		Desc:     "default — context + rate limits (a gauge for the shortest window), both tools",
 		Template: DefaultTemplate,
 	},
 	{
 		Name:     "minimal",
-		Desc:     "model + 5h/weekly percentages only",
-		Template: "{claude.model} {claude.effort}5h {claude.5h.pct} · wk {claude.wk.pct}",
+		Desc:     "model + rate-limit percentages only",
+		Template: "{claude.model} {claude.effort}{claude.limits.first}{claude.limits.rest}",
 	},
 	{
 		Name:     "dial",
 		Desc:     "compact single-character dials (○◔◑◕●)",
-		Template: "{claude.model} {claude.effort}ctx {claude.ctx} · 5h {claude.5h.dial} {claude.5h.pct} {claude.5h.resets} · wk {claude.wk.dial} · codex {codex.5h.dial}{codex.wk.dial}",
+		Template: "{claude.model} {claude.effort}ctx {claude.ctx} · {claude.limits.first.dial.pct.resets}{claude.limits.rest.dial} · codex {codex.limits.dial}",
 	},
 	{
 		Name:     "moon",
 		Desc:     "moon-phase dials (🌑🌒🌓🌔🌕)",
-		Template: "{claude.model} {claude.effort}5h {claude.5h.moon} {claude.5h.pct} · wk {claude.wk.moon} · codex {codex.5h.moon}{codex.wk.moon}",
+		Template: "{claude.model} {claude.effort}{claude.limits.first.moon.pct}{claude.limits.rest.moon} · codex {codex.limits.moon}",
 	},
 	{
 		Name:     "cost",
-		Desc:     "model + context + 5h + this session's tokens/cost",
-		Template: "{claude.model} {claude.effort}ctx {claude.ctx} · 5h {claude.5h.pct} · {claude.tokens} {claude.cost}",
+		Desc:     "model + context + the shortest rate limit + this session's tokens/cost",
+		Template: "{claude.model} {claude.effort}ctx {claude.ctx} · {claude.limits.first} · {claude.tokens} {claude.cost}",
 	},
 	{
 		Name:     "cwd",
-		Desc:     "working directory + model + context + 5h gauge",
-		Template: "{claude.cwd} · {claude.model} {claude.effort}ctx {claude.ctx} · 5h {claude.5h.bar:6} {claude.5h.pct}",
+		Desc:     "working directory + model + context + the shortest rate limit's gauge",
+		Template: "{claude.cwd} · {claude.model} {claude.effort}ctx {claude.ctx} · {claude.limits.first.bar.pct:6}",
 	},
 }
 

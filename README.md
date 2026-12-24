@@ -153,12 +153,14 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 
 | プリセット | 用途 | 例 |
 |---|---|---|
-| `bar` | デフォルト。コンテキスト+5hゲージ+週次(Codex の 5h/週次も併記) | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻06/12 · wk 41% · …` |
-| `minimal` | モデル+5h/週次の%だけ | `Fable 5 5h 24% · wk 41%` |
-| `dial` | 1文字ダイヤルでコンパクト(`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻06/12 · wk ◑ · codex ◔◑` |
-| `moon` | 月齢ダイヤル(`🌑🌒🌓🌔🌕`) | `Fable 5 5h 🌒 24% · wk 🌓 · codex 🌒🌓` |
-| `cost` | モデル+コンテキスト+5h+現セッションのトークン/コスト | `Fable 5 ctx 8% · 5h 24% · 989k $0.05` |
-| `cwd` | 作業ディレクトリ+モデル+コンテキスト+5hゲージ | `myproj · Fable 5 ctx 8% · 5h █░░░░░ 24%` |
+| `bar` | デフォルト。コンテキスト+レートリミット(一番短い枠はゲージつき。Codex の枠も併記) | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻06/12 · wk 41% · …` |
+| `minimal` | モデル+レートリミットの%だけ | `Fable 5 5h 24% · wk 41%` |
+| `dial` | 1文字ダイヤルでコンパクト(`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻06/12 · wk ◑ · codex 5h ◔ wk ◑` |
+| `moon` | 月齢ダイヤル(`🌑🌒🌓🌔🌕`) | `Fable 5 5h 🌒 24% · wk 🌓 · codex 5h 🌒 wk 🌓` |
+| `cost` | モデル+コンテキスト+一番短い枠のリミット+現セッションのトークン/コスト | `Fable 5 ctx 8% · 5h 24% · 989k $0.05` |
+| `cwd` | 作業ディレクトリ+モデル+コンテキスト+一番短い枠のゲージ | `myproj · Fable 5 ctx 8% · 5h █░░░░░ 24%` |
+
+どのプリセットも、ツールが報告している枠だけを表示します。例は 5h と週次の両方があるときの表示です。週次だけのときは、`minimal` なら `Fable 5 wk 41%` になり、5h の報告が戻れば 5h も表示します。以前の版で書き込んだ `statusline.tmpl` は書き換えません。新しい表示に替えるには、`tacho config statusline-preset` で選び直してください。
 
 手で組みたい場合は [`contrib/statusline.tmpl.example`](contrib/statusline.tmpl.example) を `~/.config/tachograph/statusline.tmpl` にコピーし、好きな1行のコメントを外してください(`#` で始まる行と空行は無視され、最初の有効行がテンプレートになります)。
 

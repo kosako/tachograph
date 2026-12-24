@@ -257,12 +257,18 @@ tacho config statusline-preset moon      # pick one; writes statusline.tmpl (rep
 
 | Preset | For | Example |
 |---|---|---|
-| `bar` | default — context + 5h gauge + weekly, plus Codex's 5h/weekly | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻06/12 · wk 41% · …` |
-| `minimal` | model + 5h/weekly percentages only | `Fable 5 5h 24% · wk 41%` |
-| `dial` | compact single-char dials (`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻06/12 · wk ◑ · codex ◔◑` |
-| `moon` | moon-phase dials (`🌑🌒🌓🌔🌕`) | `Fable 5 5h 🌒 24% · wk 🌓 · codex 🌒🌓` |
-| `cost` | model + context + 5h + this session's tokens/cost | `Fable 5 ctx 8% · 5h 24% · 989k $0.05` |
-| `cwd` | working dir + model + context + 5h gauge | `myproj · Fable 5 ctx 8% · 5h █░░░░░ 24%` |
+| `bar` | default — context + rate limits (a gauge for the shortest window), plus Codex's | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻06/12 · wk 41% · …` |
+| `minimal` | model + rate-limit percentages only | `Fable 5 5h 24% · wk 41%` |
+| `dial` | compact single-char dials (`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻06/12 · wk ◑ · codex 5h ◔ wk ◑` |
+| `moon` | moon-phase dials (`🌑🌒🌓🌔🌕`) | `Fable 5 5h 🌒 24% · wk 🌓 · codex 5h 🌒 wk 🌓` |
+| `cost` | model + context + the shortest rate limit + this session's tokens/cost | `Fable 5 ctx 8% · 5h 24% · 989k $0.05` |
+| `cwd` | working dir + model + context + the shortest rate limit's gauge | `myproj · Fable 5 ctx 8% · 5h █░░░░░ 24%` |
+
+Every preset shows only the windows the tool reports; the examples are for both
+5h and weekly. With weekly alone, `minimal` reads `Fable 5 wk 41%`, and 5h shows
+up again once the tool reports it. A `statusline.tmpl` written by an earlier
+version is left as it is; pick the preset again with
+`tacho config statusline-preset` to get the new form.
 
 To hand-roll one, copy [`contrib/statusline.tmpl.example`](contrib/statusline.tmpl.example)
 to `~/.config/tachograph/statusline.tmpl` and uncomment the line you want
