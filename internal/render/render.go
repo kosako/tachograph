@@ -340,11 +340,8 @@ func ctxPct(s *schema.Session, st Style) string {
 // "⚠3h", as in the SwiftBar dropdown — unless t's whole line is stale, whose
 // head already carries the mark (#374).
 func limitPart(t schema.Tool, l schema.Limit, now time.Time, st Style) string {
-	label := l.Window
-	if label == schema.WindowWeekly {
-		label = "wk"
-	}
-	if l.UsedPct == nil || schema.ResetPassed(l, now) {
+	label := windowShort(l.Window)
+	if !hasCurrentUse(l, now) {
 		return label + " --%"
 	}
 	old := !t.Stale && schema.ObservedStale(t.Tool, l, now)

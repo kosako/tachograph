@@ -292,6 +292,165 @@ func TestTemplateStaleRowMarkedOnce(t *testing.T) {
 	}
 }
 
+// {tool.limits} shows the windows the tool reports, whatever they are, each
+// under its name, and says nothing about one it doesn't report (#587).
+func TestTemplateLimits(t *testing.T) {
+	setLocal(t, resetZone)
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
+	both := limitsTool().Limits // 5h: 76% left ↻10:00, weekly: 59% left ↻06/14
+	fiveHour, weekly := both[0], both[1]
+	day := weekly
+	day.Window = "24h"
+	unknown := fiveHour
+	unknown.UsedPct = nil
+	passed := fiveHour
+	passedAt := now.Add(-time.Minute).Format(time.RFC3339)
+	passed.ResetsAt = &passedAt
+	noReset := fiveHour
+	noReset.ResetsAt = nil
+
+	for _, c := range []struct {
+		name   string
+		limits []schema.Limit
+		want   map[string]string
+	}{
+		{"both", both, map[string]string{
+			"{claude.limits}":                                          "5h 76% wk 59%",
+			"{claude.limits.pct}":                                      "5h 76% wk 59%",
+			"{claude.limits.dial}":                                     "5h ◕ wk ◑",
+			"{claude.limits.moon}":                                     "5h 🌔 wk 🌓",
+			"{claude.limits.bar:4}":                                    "5h ███░ wk ██░░",
+			"{claude.limits.bar}":                                      "5h ██████░░ wk █████░░░",
+			"{claude.limits.resets}":                                   "5h ↻10:00 wk ↻06/14",
+			"{claude.limits.bar.pct.resets:4}":                         "5h ███░ 76% ↻10:00 wk ██░░ 59% ↻06/14",
+			"{claude.limits.resets.pct}":                               "5h ↻10:00 76% wk ↻06/14 59%",
+			"{claude.limits.first}":                                    "5h 76%",
+			"{claude.limits.first.dial.pct}":                           "5h ◕ 76%",
+			"{claude.limits.rest}":                                     " · wk 59%",
+			"{claude.limits.rest.dial}":                                " · wk ◑",
+			"{claude.limits.first}{claude.limits.rest}":                "5h 76% · wk 59%",
+			"{codex.limits}|{codex.limits.first}|{codex.limits.rest}|": "--|--||", // unavailable
+		}},
+		{"weekly only", []schema.Limit{weekly}, map[string]string{
+			"{claude.limits}": "wk 59%",
+			"{claude.limits.first.bar.pct.resets:4}{claude.limits.rest}": "wk ██░░ 59% ↻06/14",
+		}},
+		{"5h only", []schema.Limit{fiveHour}, map[string]string{
+			"{claude.limits}": "5h 76%",
+			"{claude.limits.first}{claude.limits.rest}|": "5h 76%|",
+		}},
+		{"another window", []schema.Limit{fiveHour, day, weekly}, map[string]string{
+			"{claude.limits}":      "5h 76% 24h 59% wk 59%",
+			"{claude.limits.rest}": " · 24h 59% · wk 59%",
+		}},
+		{"none", nil, map[string]string{
+			"{claude.limits}":                                      "--",
+			"{claude.limits.bar.pct.resets:4}":                     "--",
+			"{claude.limits.first.dial}{claude.limits.rest.dial}|": "--|",
+		}},
+		{"use unknown", []schema.Limit{unknown, weekly}, map[string]string{
+			"{claude.limits.bar.pct.resets:4}": "5h -- wk ██░░ 59% ↻06/14",
+			"{claude.limits.first}":            "5h --",
+		}},
+		{"reset passed", []schema.Limit{passed, weekly}, map[string]string{
+			"{claude.limits.dial}": "5h -- wk ◑",
+			"{claude.limits.first.bar.pct.resets}{claude.limits.rest}": "5h -- · wk 59%",
+		}},
+		{"no reset time", []schema.Limit{noReset}, map[string]string{
+			"{claude.limits.pct.resets}": "5h 76% --",
+		}},
+	} {
+		s := testStatus()
+		s.Tools[0].Limits = c.limits
+		for tmpl, want := range c.want {
+			if got := Template(tmpl, s, now, plain); got != want {
+				t.Errorf("%s: %s = %q, want %q", c.name, tmpl, got, want)
+			}
+		}
+	}
+
+	// What isn't a field there reads as any unknown field does.
+	for _, tmpl := range []string{
+		"{claude.limits.x}", "{claude.limits.pct.x}", "{claude.limits.x.pct}", "{claude.limits.}", "{claude.limits.5h}",
+		"{claude.limits.rest.x}", "{claude.limits.first.rest}", "{claude.limits.pct.first}", "{claude.limit}",
+	} {
+		if got := Template(tmpl, testStatus(), now, plain); got != Missing {
+			t.Errorf("%s = %q, want %q", tmpl, got, Missing)
+		}
+	}
+}
+
+// A window reads the same through {tool.limits} as through its own
+// placeholders: the display setting, the colors, the dimmed old reading and
+// its ⚠ (#587).
+func TestTemplateLimitsMatchWindowPlaceholders(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
+	old := now.Add(-3 * time.Hour).Format(time.RFC3339)
+	for _, used := range []float64{0, 23.5, 59, 85, 100} {
+		for _, status := range []struct {
+			name string
+			edit func(*schema.Tool)
+		}{
+			{"fresh", func(*schema.Tool) {}},
+			{"old window", func(t *schema.Tool) { t.Limits[1].ObservedAt = &old }},
+			{"stale row", func(t *schema.Tool) { t.Stale = true; t.CollectedAt = &old }},
+		} {
+			s := testStatus()
+			s.Tools[0].Limits[0].UsedPct = &used
+			status.edit(&s.Tools[0])
+			for _, st := range []Style{plain, {Color: true}, {Color: true, Limits: LimitUsed}} {
+				for limits, windows := range map[string]string{
+					"{claude.limits}":                                   "5h {claude.5h.pct} wk {claude.wk.pct}",
+					"{claude.limits.dial.moon}":                         "5h {claude.5h.dial} {claude.5h.moon} wk {claude.wk.dial} {claude.wk.moon}",
+					"{claude.limits.bar.pct.resets:6}":                  "5h {claude.5h.bar:6} {claude.5h.pct} {claude.5h.resets} wk {claude.wk.bar:6} {claude.wk.pct} {claude.wk.resets}",
+					"{claude.stale}{claude.limits}":                     "{claude.stale}5h {claude.5h.pct} wk {claude.wk.pct}",
+					"{claude.limits.first.bar.pct}{claude.limits.rest}": "5h {claude.5h.bar} {claude.5h.pct} · wk {claude.wk.pct}",
+				} {
+					if got, want := Template(limits, s, now, st), Template(windows, s, now, st); got != want {
+						t.Errorf("%s, %v%% used: %s = %q, want %q as %s", status.name, used, limits, got, want, windows)
+					}
+				}
+			}
+		}
+	}
+}
+
+// An old window carries one ⚠ however the template shows it: through
+// {tool.limits}, its own placeholders, or both (#587).
+func TestTemplateLimitsMarkOldWindowOnce(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
+	old := now.Add(-3 * time.Hour).Format(time.RFC3339)
+	s := testStatus()
+	s.Tools[0].Limits[1].ObservedAt = &old // weekly, 59% left
+	for tmpl, want := range map[string]string{
+		"{claude.limits}":                                     "5h 76% wk 59%⚠",
+		"{claude.limits.dial.pct}":                            "5h ◕ 76% wk ◑ 59%⚠",
+		"{claude.limits.pct.dial}":                            "5h 76% ◕ wk 59%⚠ ◑",
+		"{claude.limits.dial.moon}":                           "5h ◕ 🌔 wk ◑⚠ 🌓",
+		"{claude.limits.pct.pct}":                             "5h 76% 76% wk 59%⚠ 59%",
+		"{claude.limits} {claude.limits}":                     "5h 76% wk 59%⚠ 5h 76% wk 59%",
+		"{claude.limits.dial} {claude.wk.pct}":                "5h ◕ wk ◑ 59%⚠",
+		"{claude.wk.dial} {claude.limits}":                    "◑ 5h 76% wk 59%⚠",
+		"{claude.wk.pct} {claude.limits}":                     "59%⚠ 5h 76% wk 59%",
+		"{claude.limits.first} {claude.wk.dial}":              "5h 76% ◑⚠",
+		"{claude.limits.first}{claude.limits.rest.dial}":      "5h 76% · wk ◑⚠",
+		"{claude.limits.x} {claude.limits.pct.x} {claude.wk}": "-- -- 59%⚠", // shows nothing, so carries nothing
+		"{claude.wk.x.pct} {claude.wk}":                       "-- 59%⚠",
+		"{codex.limits} {claude.limits.rest}":                 "--  · wk 59%⚠",
+	} {
+		if got := Template(tmpl, s, now, plain); got != want {
+			t.Errorf("%s = %q, want %q", tmpl, got, want)
+		}
+	}
+	// A reset time never carries the mark, alone or first.
+	if got := Template("{claude.limits.rest.resets}", s, now, plain); strings.Contains(got, "⚠") {
+		t.Errorf("resets = %q, want no mark", got)
+	}
+	if got := Template("{claude.limits.rest.resets.dial}", s, now, plain); !strings.HasSuffix(got, " ◑⚠") || strings.Count(got, "⚠") != 1 {
+		t.Errorf("resets + dial = %q, want the mark on the dial only", got)
+	}
+}
+
 // Every preset that shows Codex marks an old Codex reading — through
 // {codex.stale} or on the values — and the default bar marks it once (#374).
 func TestPresetsMarkOldCodex(t *testing.T) {
