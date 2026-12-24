@@ -190,6 +190,11 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 	}
 	if meta.Continues() {
 		settle(turn == nil && ctx != nil || turn != nil && *turn)
+		if len(uses) == 0 {
+			// What it goes on from counts for its thread all the same: the next
+			// rollout may not tell.
+			add(codexUse{record: true, copied: true}, "")
+		}
 	}
 	return uses.dated(file), nil
 }
@@ -235,9 +240,10 @@ func dayOfDir(dir string) (time.Time, bool) {
 	return DayStart(noon), err == nil
 }
 
-// usedIn reports whether the usage holds anything of the window [from, to).
+// usedIn reports whether the usage holds anything of the thread's own in the
+// window [from, to).
 func (u codexUses) usedIn(from, to time.Time) bool {
-	return slices.ContainsFunc(u, func(e codexUse) bool { return !e.ts.Before(from) && e.ts.Before(to) })
+	return slices.ContainsFunc(u, func(e codexUse) bool { return !e.copied && !e.ts.Before(from) && e.ts.Before(to) })
 }
 
 // byDay sums a thread's usage per local calendar day, for the days in window.

@@ -346,6 +346,7 @@ func TestCodexDaysDamagedCompressedRolloutIsUnknown(t *testing.T) {
 			{"before the window, its session resumed on the last day", &storedRollout{1, 1, id, codexSessionAt([2]any{at(1), 150})}, 6, 1, true},
 			{"before the window, a response of its session recorded in it", &storedRollout{0, 0, id, recordLine(at(0), id, "resp-1", "gpt-5.5", 1)}, 6, 0, true},
 			{"before the window, its session resumed after it", &storedRollout{0, 0, id, codexSessionAt([2]any{at(0), 150})}, 6, 1, false},
+			{"before the window, its session gone on with but not used", &storedRollout{0, 0, id, metaLine(at(0), id, `,"forked_from_id":"`+other+`"`)}, 6, 0, false},
 			{"before the window, as all its session used", &storedRollout{9, 0, id, codexSessionAt([2]any{at(9), 150})}, 6, 0, false},
 		} {
 			root := t.TempDir()
