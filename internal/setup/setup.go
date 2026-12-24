@@ -278,11 +278,8 @@ func isCommand(s string) bool {
 	if shellWord(exe) != word || !filepath.IsAbs(exe) {
 		return false
 	}
-	switch strings.ToLower(filepath.Base(exe)) {
-	case "tacho", "tacho.exe":
-		return true
-	}
-	return false
+	name := filepath.Base(exe)
+	return name == "tacho" || name == "tacho.exe"
 }
 
 // unquoteExe undoes quoteExe. A word quoteExe didn't write comes back as some

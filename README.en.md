@@ -161,7 +161,7 @@ old, the line is stale and shows no session tokens either.
 The easiest way is to let tacho do it:
 
 ```sh
-tacho setup claude --write   # merge into ~/.claude/settings.json (sets only statusLine's type and command, keeps the rest; writes a .bak unless one exists)
+tacho setup claude --write   # merge into ~/.claude/settings.json (sets only statusLine's type and command, keeps the rest; backs up as described below)
 tacho setup claude           # just print the snippet to paste (no file edits)
 ```
 

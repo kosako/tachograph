@@ -231,7 +231,7 @@ func TestIsCommand(t *testing.T) {
 		`"/x y/"tacho statusline`, `"/x y" "/tacho" statusline`, "\"/x \\\ny/tacho\" statusline", `" statusline`, `"" statusline`,
 		"./tools/tacho statusline", "tools/tacho statusline", "../tacho statusline", `"./my tools/tacho" statusline`, `"my tools/tacho" statusline`,
 		" " + root + "/x/tacho statusline", root + "/x/tacho statusline\n", root + "/x/tacho statusline --no-color", root + "/x/tacho  statusline",
-		"tacho.exe statusline", root + "/x/mytacho statusline", root + "/x/tacho/run statusline", root + "/x/tacho.sh statusline", "node /x/tacho.js statusline",
+		"tacho.exe statusline", root + "/x/TACHO statusline", root + "/x/Tacho.exe statusline", root + "/x/mytacho statusline", root + "/x/tacho/run statusline", root + "/x/tacho.sh statusline", "node /x/tacho.js statusline",
 	} {
 		if isCommand(s) {
 			t.Errorf("isCommand(%q) = true, want false: setup doesn't write it", s)

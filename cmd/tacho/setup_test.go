@@ -56,9 +56,13 @@ func TestSetupWriteBackupNotClobberedOnRerun(t *testing.T) {
 func TestSetupClaudeWriteKeepsALaterStatusLine(t *testing.T) {
 	const (
 		first = `{"theme":"dark"}`
-		self  = "/opt/node/v24/bin/tacho"
 		timed = "settings.json.20261224T010203Z.bak"
 	)
+	root := "" // of an absolute path
+	if runtime.GOOS == "windows" {
+		root = "C:"
+	}
+	self := root + "/opt/node/v24/bin/tacho"
 	for _, c := range []struct {
 		name       string
 		statusLine string // "" for none
@@ -67,14 +71,16 @@ func TestSetupClaudeWriteKeepsALaterStatusLine(t *testing.T) {
 	}{
 		{"none", "", `{"type":"command","command":"SELF","padding":0}`, false},
 		{"as setup writes it", `{"type":"command","command":"SELF","padding":0}`, `{"type":"command","command":"SELF","padding":0}`, false},
-		{"only the path is another", `{"type":"command","command":"/opt/node/v22/bin/tacho statusline","padding":0}`,
+		{"only the path is another", `{"type":"command","command":"ROOT/opt/node/v22/bin/tacho statusline","padding":0}`,
 			`{"type":"command","command":"SELF","padding":0}`, false},
-		{"a quoted path", `{"type":"command","command":"\"/Users/My Name/bin/tacho\" statusline","padding":0}`,
+		{"a quoted path", `{"type":"command","command":"\"ROOT/Users/My Name/bin/tacho\" statusline","padding":0}`,
 			`{"type":"command","command":"SELF","padding":0}`, false},
 		{"the bare command", `{"type":"command","command":"tacho statusline"}`, `{"type":"command","command":"SELF"}`, false},
 		{"fields added", `{"type":"command","command":"SELF","padding":2,"refreshInterval":30,"x":{"b":[1.50,null],"a":"<&>"}}`,
 			`{"type":"command","command":"SELF","padding":2,"refreshInterval":30,"x":{"b":[1.50,null],"a":"<&>"}}`, false},
 		{"no command", `{"padding":2}`, `{"padding":2,"type":"command","command":"SELF"}`, false},
+		{"a program whose name differs in case", `{"type":"command","command":"ROOT/opt/bin/TACHO statusline"}`,
+			`{"type":"command","command":"SELF"}`, true},
 		{"arguments added", `{"type":"command","command":"SELF --template 'TOP-SECRET'","padding":2,"refreshInterval":30}`,
 			`{"type":"command","command":"SELF","padding":2,"refreshInterval":30}`, true},
 		{"another program", `{"command":"TOKEN=TOP-SECRET ~/bin/line.sh","type":"command","padding":1}`,
@@ -111,7 +117,7 @@ func TestSetupClaudeWriteKeepsALaterStatusLine(t *testing.T) {
 				t.Fatal(err)
 			}
 			write()
-			fill := func(s string) string { return strings.ReplaceAll(s, "SELF", self+" statusline") }
+			fill := func(s string) string { return strings.NewReplacer("SELF", self+" statusline", "ROOT", root).Replace(s) }
 			edited := `{"theme":"light"}`
 			if c.statusLine != "" {
 				edited = `{"statusLine":` + fill(c.statusLine) + `,"theme":"light"}`
@@ -276,14 +282,16 @@ func TestSetupClaudeWriteStopsWhenABackupAppears(t *testing.T) {
 // settings with it: --write stops. One that is a second name of the .bak's
 // file doesn't, as writing it leaves the .bak alone (#586).
 func TestSetupClaudeWriteStopsOnALinkToTheBackup(t *testing.T) {
-	const original = `{"statusLine":{"type":"command","command":"my-line.sh"}}`
+	const settingsOf = `{"statusLine":{"type":"command","command":"my-line.sh"}}`
 	for _, c := range []struct {
-		name string
-		link func(t *testing.T, target, link string)
-		code int
+		name     string
+		original string
+		link     func(t *testing.T, target, link string)
+		code     int
 	}{
-		{"a symlink", symlinkOrSkip, 1},
-		{"a hard link", func(t *testing.T, target, link string) {
+		{"a symlink", settingsOf, symlinkOrSkip, 1},
+		{"a symlink to an empty one", "", symlinkOrSkip, 1},
+		{"a hard link", settingsOf, func(t *testing.T, target, link string) {
 			if err := os.Link(target, link); err != nil {
 				t.Skip("no hard links:", err)
 			}
@@ -293,7 +301,7 @@ func TestSetupClaudeWriteStopsOnALinkToTheBackup(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", dir)
 			settings := filepath.Join(dir, "settings.json")
-			if err := os.WriteFile(settings+".bak", []byte(original), 0o600); err != nil {
+			if err := os.WriteFile(settings+".bak", []byte(c.original), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			c.link(t, settings+".bak", settings)
@@ -305,7 +313,7 @@ func TestSetupClaudeWriteStopsOnALinkToTheBackup(t *testing.T) {
 				t.Errorf("exit %d, stderr %q; want %d", code, stderr, c.code)
 			}
 			got := dirFiles(t, dir)
-			if got["settings.json.bak"] != original || len(got) != 2 || (got["settings.json"] == original) != (c.code == 1) {
+			if got["settings.json.bak"] != c.original || len(got) != 2 || (got["settings.json"] == c.original) != (c.code == 1) {
 				t.Errorf("files = %v, want the backup kept, and settings.json written unless it leads there", got)
 			}
 		})

@@ -100,15 +100,22 @@ func runSetup(args []string) int {
 	// in a backup of its own (#586). The settings and the backups are written
 	// atomically, so an interrupted write can't leave a truncated settings.json
 	// behind (#194 L-02), and get 0600; a backup never replaces a file, not even
-	// one made since it was looked for. A
-	// .bak that can't be checked, or isn't a regular file itself (a directory,
-	// or a link of any kind, checked without following it), is no backup to
-	// keep: stop rather than write settings.json with the original statusLine
-	// kept nowhere (#440). A link that leads to settings.json would otherwise
-	// pass for the backup and be rewritten along with it (#551), and so would
-	// the file settings.json itself is a link to.
-	if bak := path + ".bak"; len(existing) > 0 {
-		switch info, err := os.Lstat(bak); {
+	// one made since it was looked for. A .bak that can't be checked, or isn't a
+	// regular file itself (a directory, or a link of any kind, checked without
+	// following it), is no backup to keep: stop rather than write settings.json
+	// with the original statusLine kept nowhere (#440). A link that leads to
+	// settings.json would otherwise pass for the backup and be rewritten along
+	// with it (#551). So would the .bak that settings.json itself is a link to,
+	// whatever it holds.
+	bak := path + ".bak"
+	info, err := os.Lstat(bak)
+	if err == nil && linksTo(path, info) {
+		fmt.Fprintln(os.Stderr, "tacho: "+path+" is a link to its own backup "+bak+"; make it a file or a link to another one and re-run")
+		fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
+		return 1
+	}
+	if len(existing) > 0 {
+		switch {
 		case os.IsNotExist(err):
 			if backup == setup.BackupNone {
 				break
@@ -125,10 +132,6 @@ func runSetup(args []string) int {
 			return 1
 		case !info.Mode().IsRegular():
 			fmt.Fprintln(os.Stderr, "tacho: the backup "+bak+" is not a regular file; move it aside and re-run")
-			fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
-			return 1
-		case linksTo(path, info):
-			fmt.Fprintln(os.Stderr, "tacho: "+path+" is a link to its own backup "+bak+"; make it a file or a link to another one and re-run")
 			fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
 			return 1
 		case backup == setup.BackupDropped:

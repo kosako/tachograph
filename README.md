@@ -110,7 +110,7 @@ codex  gpt-5.5        ⚠6h   ctx 13%  5h █░░░░░░░  7% ↻06/13 
 一番簡単なのは tacho に設定させることです:
 
 ```sh
-tacho setup claude --write   # ~/.claude/settings.json にマージ(statusLine の type と command だけ書き換え、他は保持。.bak が無ければ作成)
+tacho setup claude --write   # ~/.claude/settings.json にマージ(statusLine の type と command だけ書き換え、他は保持。退避は下の説明のとおり)
 tacho setup claude           # 貼り付け用スニペットを表示するだけ(自動編集しない)
 ```
 
