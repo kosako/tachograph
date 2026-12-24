@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +48,312 @@ func TestSetupWriteBackupNotClobberedOnRerun(t *testing.T) {
 	}
 }
 
+// Re-running --write keeps what the user put in the statusLine since: its other
+// fields stay as they are, and when the merge drops a command setup didn't
+// write, or anything else it can't tell to be its own, the settings are first
+// kept in a backup of their own, 0600. The first .bak stays the first one, and
+// nothing printed shows the old command, which may hold a secret (#586).
+func TestSetupClaudeWriteKeepsALaterStatusLine(t *testing.T) {
+	const (
+		first = `{"theme":"dark"}`
+		timed = "settings.json.20261224T010203Z.bak"
+	)
+	root := "" // of an absolute path
+	if runtime.GOOS == "windows" {
+		root = "C:"
+	}
+	self := root + "/opt/node/v24/bin/tacho"
+	for _, c := range []struct {
+		name       string
+		statusLine string // "" for none
+		want       string // the statusLine after --write
+		backedUp   bool
+	}{
+		{"none", "", `{"type":"command","command":"SELF","padding":0}`, false},
+		{"as setup writes it", `{"type":"command","command":"SELF","padding":0}`, `{"type":"command","command":"SELF","padding":0}`, false},
+		{"only the path is another", `{"type":"command","command":"ROOT/opt/node/v22/bin/tacho statusline","padding":0}`,
+			`{"type":"command","command":"SELF","padding":0}`, false},
+		{"a quoted path", `{"type":"command","command":"\"ROOT/Users/My Name/bin/tacho\" statusline","padding":0}`,
+			`{"type":"command","command":"SELF","padding":0}`, false},
+		{"the bare command", `{"type":"command","command":"tacho statusline"}`, `{"type":"command","command":"SELF"}`, false},
+		{"fields added", `{"type":"command","command":"SELF","padding":2,"refreshInterval":30,"x":{"b":[1.50,null],"a":"<&>"}}`,
+			`{"type":"command","command":"SELF","padding":2,"refreshInterval":30,"x":{"b":[1.50,null],"a":"<&>"}}`, false},
+		{"no command", `{"padding":2}`, `{"padding":2,"type":"command","command":"SELF"}`, false},
+		{"a program whose name differs in case", `{"type":"command","command":"ROOT/opt/bin/TACHO statusline"}`,
+			`{"type":"command","command":"SELF"}`, true},
+		{"arguments added", `{"type":"command","command":"SELF --template 'TOP-SECRET'","padding":2,"refreshInterval":30}`,
+			`{"type":"command","command":"SELF","padding":2,"refreshInterval":30}`, true},
+		{"another program", `{"command":"TOKEN=TOP-SECRET ~/bin/line.sh","type":"command","padding":1}`,
+			`{"command":"SELF","type":"command","padding":1}`, true},
+		{"another type", `{"type":"TOP-SECRET","command":"SELF"}`, `{"type":"command","command":"SELF"}`, true},
+		{"a command that is no string", `{"type":"command","command":["TOP-SECRET"]}`, `{"type":"command","command":"SELF"}`, true},
+		{"a string", `"TOP-SECRET"`, `{"type":"command","command":"SELF","padding":0}`, true},
+		{"an array", `["TOP-SECRET"]`, `{"type":"command","command":"SELF","padding":0}`, true},
+		{"null", `null`, `{"type":"command","command":"SELF","padding":0}`, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			t.Setenv("PATH", "")
+			swap(t, &resolveExe, func() string { return self })
+			now := time.Date(2026, 12, 24, 10, 2, 3, 0, time.FixedZone("JST", 9*60*60))
+			swap(t, &backupNow, func() time.Time { now = now.Add(time.Second); return now.Add(-time.Second) })
+			settings := filepath.Join(dir, "settings.json")
+			write := func() {
+				t.Helper()
+				var code int
+				out := capture(t, &os.Stderr, func() {
+					capturedOut := capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+					if strings.Contains(capturedOut, "TOP-SECRET") {
+						t.Errorf("stdout shows the old statusLine: %q", capturedOut)
+					}
+				})
+				if code != 0 || out != "" {
+					t.Fatalf("--write returned %d, stderr %q", code, out)
+				}
+			}
+
+			if err := os.WriteFile(settings, []byte(first), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			write()
+			fill := func(s string) string { return strings.NewReplacer("SELF", self+" statusline", "ROOT", root).Replace(s) }
+			edited := `{"theme":"light"}`
+			if c.statusLine != "" {
+				edited = `{"statusLine":` + fill(c.statusLine) + `,"theme":"light"}`
+			}
+			if err := os.WriteFile(settings, []byte(edited), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			write()
+			after, err := os.ReadFile(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got bytes.Buffer
+			if err := json.Compact(&got, after); err != nil {
+				t.Fatal(err)
+			}
+			want := `{"statusLine":` + strings.NewReplacer("<", `\u003c`, "&", `\u0026`, ">", `\u003e`).Replace(fill(c.want)) + `,"theme":"light"}`
+			if got.String() != want {
+				t.Errorf("settings.json = %s\nwant            %s", got.String(), want)
+			}
+
+			// Again, with nothing changed since: the same file, no backup.
+			write()
+			if b, _ := os.ReadFile(settings); !bytes.Equal(b, after) {
+				t.Errorf("settings.json changed on the next run: %s\nwas %s", b, after)
+			}
+			wantFiles := map[string]string{"settings.json": string(after), "settings.json.bak": first}
+			if c.backedUp {
+				wantFiles[timed] = edited
+				requirePerm(t, filepath.Join(dir, timed), 0o600)
+			}
+			if got := dirFiles(t, dir); !maps.Equal(got, wantFiles) {
+				t.Errorf("files = %v\nwant    %v", got, wantFiles)
+			}
+		})
+	}
+}
+
+// The backup of a later statusLine is made only when the settings aren't kept
+// already, and when it can't be made (the name is taken, the write fails) or
+// the first one can't be read to tell, settings.json stays as it was (#586).
+func TestSetupClaudeWriteLaterBackup(t *testing.T) {
+	const (
+		edited = `{"statusLine":{"type":"command","command":"/opt/tacho statusline --no-color"}}`
+		timed  = "settings.json.20261224T010203Z.bak"
+	)
+	for _, c := range []struct {
+		name  string
+		files map[string]string // beside settings.json
+		fail  bool
+		want  string // in stderr; "" for success
+	}{
+		{"kept in .bak already", map[string]string{"settings.json.bak": edited}, false, ""},
+		{"the name is taken", map[string]string{"settings.json.bak": "{}", timed: "EARLIER"}, false, "could not write backup"},
+		{"the write fails", map[string]string{"settings.json.bak": "{}"}, true, "could not write backup: disk full"},
+		{"the first can't be read", map[string]string{"settings.json.bak": "{}"}, false, "cannot read the backup"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			swap(t, &resolveExe, func() string { return "/opt/tacho" })
+			if c.name == "the first can't be read" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("permission bits don't make it unreadable")
+			}
+			swap(t, &backupNow, func() time.Time { return time.Date(2026, 12, 24, 1, 2, 3, 0, time.UTC) })
+			if c.fail {
+				failBackup(t)
+			}
+			want := maps.Clone(c.files)
+			want["settings.json"] = edited
+			for name, s := range want {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bak := filepath.Join(dir, "settings.json.bak")
+			if strings.HasPrefix(c.want, "cannot read") {
+				if err := os.Chmod(bak, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var code int
+			stderr := capture(t, &os.Stderr, func() {
+				capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+			})
+			if err := os.Chmod(bak, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got := dirFiles(t, dir)
+			if c.want == "" {
+				if code != 0 || got["settings.json"] == edited {
+					t.Errorf("exit %d, settings.json = %s; want it written", code, got["settings.json"])
+				}
+				delete(got, "settings.json")
+				delete(want, "settings.json")
+			} else if code != 1 || !strings.Contains(stderr, c.want) || !strings.Contains(stderr, "leaving "+filepath.Join(dir, "settings.json")+" untouched") {
+				t.Errorf("exit %d, stderr %q; want 1 and %q", code, stderr, c.want)
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("files = %v\nwant    %v", got, want)
+			}
+		})
+	}
+}
+
+// Settings that --write made itself hold nothing from before it: running it
+// again, from another path too, changes no number of backups (#586).
+func TestSetupClaudeWriteMakesNoBackupOfItsOwn(t *testing.T) {
+	for name, first := range map[string]*string{"no file": nil, "an empty file": new(string)} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			t.Setenv("PATH", "")
+			if first != nil {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(*first), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, exe := range []string{"v22", "v22", "v24"} {
+				exe = filepath.Join(dir, exe, "tacho") // absolute on every OS
+				swap(t, &resolveExe, func() string { return exe })
+				var code int
+				capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+				got := dirFiles(t, dir)
+				if want, _ := json.Marshal(setup.Command(false, exe)); code != 0 || len(got) != 1 || !strings.Contains(got["settings.json"], string(want)) {
+					t.Errorf("exit %d, files = %v; want settings.json alone, running %s", code, got, exe)
+				}
+			}
+		})
+	}
+}
+
+// The first backup never replaces a file either: one that appears after
+// --write looked for it stays, and so does settings.json (#586).
+func TestSetupClaudeWriteStopsWhenABackupAppears(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	want := map[string]string{"settings.json": `{"theme":"dark"}`, "settings.json.bak": "EARLIER"}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(want["settings.json"]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := writeBackup
+	swap(t, &writeBackup, func(path string, content []byte, perm os.FileMode) error {
+		if err := os.WriteFile(filepath.Join(dir, "settings.json.bak"), []byte("EARLIER"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return write(path, content, perm)
+	})
+	var code int
+	stderr := capture(t, &os.Stderr, func() {
+		capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+	})
+	if code != 1 || !strings.Contains(stderr, "could not write backup") || !strings.Contains(stderr, "untouched") {
+		t.Errorf("exit %d, stderr %q; want 1 and the backup failure", code, stderr)
+	}
+	if got := dirFiles(t, dir); !maps.Equal(got, want) {
+		t.Errorf("files = %v\nwant    %v", got, want)
+	}
+}
+
+// A settings.json that is a link to its own .bak would take the first
+// settings with it: --write stops. One that is a second name of the .bak's
+// file doesn't, as writing it leaves the .bak alone (#586).
+func TestSetupClaudeWriteStopsOnALinkToTheBackup(t *testing.T) {
+	const settingsOf = `{"statusLine":{"type":"command","command":"my-line.sh"}}`
+	for _, c := range []struct {
+		name     string
+		original string
+		link     func(t *testing.T, target, link string)
+		code     int
+	}{
+		{"a symlink", settingsOf, symlinkOrSkip, 1},
+		{"a symlink to an empty one", "", symlinkOrSkip, 1},
+		{"a symlink to one that is a symlink", "", func(t *testing.T, target, link string) {
+			elsewhere := filepath.Join(t.TempDir(), "elsewhere.json")
+			if err := os.Rename(target, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOrSkip(t, elsewhere, target)
+			symlinkOrSkip(t, target, link)
+		}, 1},
+		{"a hard link", settingsOf, func(t *testing.T, target, link string) {
+			if err := os.Link(target, link); err != nil {
+				t.Skip("no hard links:", err)
+			}
+		}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			settings := filepath.Join(dir, "settings.json")
+			if err := os.WriteFile(settings+".bak", []byte(c.original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c.link(t, settings+".bak", settings)
+			var code int
+			stderr := capture(t, &os.Stderr, func() {
+				capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+			})
+			if code != c.code || (code == 1) != strings.Contains(stderr, "is a link to its own backup") {
+				t.Errorf("exit %d, stderr %q; want %d", code, stderr, c.code)
+			}
+			got := dirFiles(t, dir)
+			if got["settings.json.bak"] != c.original || len(got) != 2 || (got["settings.json"] == c.original) != (c.code == 1) {
+				t.Errorf("files = %v, want the backup kept, and settings.json written unless it leads there", got)
+			}
+		})
+	}
+}
+
+// swap sets *v to x for the rest of the test.
+func swap[T any](t *testing.T, v *T, x T) {
+	t.Helper()
+	orig := *v
+	*v = x
+	t.Cleanup(func() { *v = orig })
+}
+
+// dirFiles is the content of every file in dir, by name.
+func dirFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[e.Name()] = string(b)
+	}
+	return files
+}
+
 // A settings.json linked into place from a dotfiles repository is written
 // through the link: the file it leads to gets the statusLine and keeps the
 // other settings, the link stays, and the backup of the old settings is a
@@ -79,6 +387,33 @@ func TestSetupWritesThroughSymlinkedSettings(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(bak); !bytes.Equal(b, original) {
 		t.Errorf(".bak = %s, want the original settings", b)
+	}
+
+	// The backup of a statusLine edited since goes there too, and the link is
+	// kept again (#586).
+	swap(t, &backupNow, func() time.Time { return time.Date(2026, 12, 24, 1, 2, 3, 0, time.UTC) })
+	edited := `{"statusLine":{"type":"command","command":"my-line.sh"}}`
+	if err := os.WriteFile(target, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+	if code != 0 {
+		t.Fatalf("--write again returned %d", code)
+	}
+	if dest, err := os.Readlink(settings); err != nil || dest != target {
+		t.Errorf("settings.json now %q, %v; want the link to %s kept", dest, err, target)
+	}
+	merged, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dirFiles(t, dir), map[string]string{
+		"settings.json": string(merged), "settings.json.bak": string(original), "settings.json.20261224T010203Z.bak": edited,
+	}; string(merged) == edited || !maps.Equal(got, want) {
+		t.Errorf("files next to the link = %v\nwant %v, with the target written", got, want)
+	}
+	if got := dirFiles(t, dotfiles); len(got) != 1 {
+		t.Errorf("files next to the target = %v, want settings.json alone", got)
 	}
 }
 
@@ -843,9 +1178,9 @@ func TestSetupSwiftBarWriteKeepsEarlierBackups(t *testing.T) {
 	origExe := resolveExe
 	resolveExe = func() string { return "/opt/tools/tacho" }
 	t.Cleanup(func() { resolveExe = origExe })
-	origNow := swiftBarBackupNow
-	swiftBarBackupNow = func() time.Time { return time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC) }
-	t.Cleanup(func() { swiftBarBackupNow = origNow })
+	origNow := backupNow
+	backupNow = func() time.Time { return time.Date(2026, 12, 1, 2, 3, 4, 0, time.UTC) }
+	t.Cleanup(func() { backupNow = origNow })
 	plugin := filepath.Join(*setting, "tacho.30s.sh")
 	first := []byte("#!/bin/bash\nexport TACHO_APPEARANCE=light\nexec tacho swiftbar\n")
 	second := []byte("#!/bin/bash\nexport TACHO_SWIFTBAR_TEXT=1\nexec tacho swiftbar\n")

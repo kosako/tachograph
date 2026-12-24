@@ -161,15 +161,34 @@ old, the line is stale and shows no session tokens either.
 The easiest way is to let tacho do it:
 
 ```sh
-tacho setup claude --write   # merge into ~/.claude/settings.json (keeps other keys, replaces statusLine; writes a .bak unless one exists)
+tacho setup claude --write   # merge into ~/.claude/settings.json (sets only statusLine's type and command, keeps the rest; backs up as described below)
 tacho setup claude           # just print the snippet to paste (no file edits)
 ```
+
+In a `statusLine` you already have, `--write` sets only `type` and `command`;
+its other fields, such as `padding` and `refreshInterval`, stay as they are.
+Arguments you added to `command`, or a script of your own there, are not
+carried over.
+
+A non-empty `settings.json` is first backed up to `settings.json.bak`, which
+later runs never overwrite; one whose `statusLine` is already in the form tacho
+writes needs no such backup, and gets none. When a later run replaces a
+`statusLine` that isn't in that form (arguments added to `command`, another
+program, a relative path, and so on), or drops one of two entries of the same
+name, it first keeps `settings.json` as it was in
+`settings.json.<UTC YYYYmmddTHHMMSSZ>.bak` in the same folder, and prints where
+that is; copy your arguments back from there. No new backup is made when only
+tacho's path changes, or when `settings.json.bak` already holds the same
+content. If the backup can't be written, or a file by that name exists,
+`--write` stops without touching `settings.json`.
 
 When `--write` replaces a non-empty `settings.json` and its backup
 `settings.json.bak` isn't a regular file (a symlink, wherever it points, or a
 directory), it stops without touching `settings.json`: a
 link meant as the backup that points at `settings.json` itself would keep
-nothing of the original. Move it aside and run it again.
+nothing of the original. Move it aside and run it again. It also stops when
+`settings.json` is itself a link to `settings.json.bak`, which writing would
+overwrite.
 
 It uses a bare `tacho statusline` when the `tacho` on your PATH is this very
 binary, or bakes in the resolved absolute path otherwise (not on PATH, or a

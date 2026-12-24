@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,7 +21,7 @@ import (
 
 const setupUsage = `usage:
   tacho setup claude            print the statusLine snippet for Claude Code's settings.json
-  tacho setup claude --write    merge it into settings.json (backs up first)
+  tacho setup claude --write    merge it into settings.json (backs up when needed)
   tacho setup swiftbar          print a SwiftBar plugin that runs this tacho by absolute path
   tacho setup swiftbar --write  write it into SwiftBar's plugin folder (backs up first)
 
@@ -32,7 +33,8 @@ when that is set.
 // replace; tests make it fail to check that nothing is replaced then (#445).
 var writeBackup = atomicfile.Write
 
-var swiftBarBackupNow = time.Now
+// backupNow names the later backups (see timedBackup).
+var backupNow = time.Now
 
 func runSetup(args []string) int {
 	if len(args) > 0 && args[0] == "swiftbar" {
@@ -81,7 +83,7 @@ func runSetup(args []string) int {
 		fmt.Fprintln(os.Stderr, "tacho:", err)
 		return 1
 	}
-	merged, err := setup.MergeSettings(existing, command)
+	merged, backup, err := setup.MergeSettings(existing, command)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tacho:", err)
 		fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched; paste the snippet manually with `tacho setup claude`")
@@ -93,19 +95,33 @@ func runSetup(args []string) int {
 	}
 	// Back up only once: the merge is idempotent, so re-running --write would
 	// otherwise overwrite the original backup with tacho's own merged output and
-	// lose the user's pre-tacho statusLine. Keep the first .bak. The settings
-	// and the backup are written atomically, so an interrupted write can't
-	// leave a truncated settings.json behind (#194 L-02), and get 0600. A
-	// .bak that can't be checked, or isn't a regular file itself (a directory,
-	// or a link of any kind, checked without following it), is no backup to
-	// keep: stop rather than write settings.json with the original statusLine
-	// kept nowhere (#440). A link that leads to settings.json would otherwise
-	// pass for the backup and be rewritten along with it (#551).
-	if bak := path + ".bak"; len(existing) > 0 {
+	// lose the user's pre-tacho statusLine. Keep the first .bak, and when a
+	// later run drops something the user put in the statusLine since, keep that
+	// in a backup of its own (#586). The settings and the backups are written
+	// atomically, so an interrupted write can't leave a truncated settings.json
+	// behind (#194 L-02), and get 0600; a backup never replaces a file, not even
+	// one made since it was looked for. A .bak that can't be checked, or isn't a
+	// regular file itself (a directory, or a link of any kind, checked without
+	// following it), is no backup to keep: stop rather than write settings.json
+	// with the original statusLine kept nowhere (#440). A link that leads to
+	// settings.json would otherwise pass for the backup and be rewritten along
+	// with it (#551). So would the .bak that settings.json itself is a link to,
+	// directly or through another, whatever it holds.
+	bak := path + ".bak"
+	if linksTo(path, bak) {
+		fmt.Fprintln(os.Stderr, "tacho: "+path+" is a link to its own backup "+bak+"; make it a file or a link to another one and re-run")
+		fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
+		return 1
+	}
+	if len(existing) > 0 {
 		switch info, err := os.Lstat(bak); {
 		case os.IsNotExist(err):
-			if err := writeBackup(bak, existing, 0o600); err != nil {
+			if backup == setup.BackupNone {
+				break
+			}
+			if err := writeExclusiveBackup(bak, existing); err != nil {
 				fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
+				fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
 				return 1
 			}
 			fmt.Println("Backed up existing settings to " + bak)
@@ -117,6 +133,24 @@ func runSetup(args []string) int {
 			fmt.Fprintln(os.Stderr, "tacho: the backup "+bak+" is not a regular file; move it aside and re-run")
 			fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
 			return 1
+		case backup == setup.BackupDropped:
+			previous, err := os.ReadFile(bak)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "tacho: cannot read the backup:", err)
+				fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
+				return 1
+			}
+			if bytes.Equal(previous, existing) {
+				break // the settings as they are now are already kept
+			}
+			bak = timedBackup(path)
+			if err := writeExclusiveBackup(bak, existing); err != nil {
+				fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
+				fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
+				return 1
+			}
+			// Where it is, not what it was: a command may hold a secret.
+			fmt.Println("Backed up existing settings to " + bak + " (the statusLine replaced now is kept there)")
 		}
 	}
 	if err := atomicfile.WriteThrough(path, merged, 0o600); err != nil {
@@ -229,14 +263,14 @@ func runSetupSwiftBar(args []string) int {
 			if string(previous) == string(existing) {
 				bak = ""
 			} else {
-				bak = filepath.Join(cfgDir, "swiftbar-plugin."+swiftBarBackupNow().UTC().Format("20060102T150405Z")+".bak")
+				bak = timedBackup(filepath.Join(cfgDir, "swiftbar-plugin"))
 			}
 		} else if !os.IsNotExist(err) {
 			fmt.Fprintln(os.Stderr, "tacho: cannot check the backup:", err)
 			return 1
 		}
 		if bak != "" {
-			if err := writeExclusiveSwiftBarBackup(bak, existing); err != nil {
+			if err := writeExclusiveBackup(bak, existing); err != nil {
 				fmt.Fprintln(os.Stderr, "tacho: could not write backup:", err)
 				return 1
 			}
@@ -253,10 +287,32 @@ func runSetupSwiftBar(args []string) int {
 	return 0
 }
 
-// Link a complete temporary backup into place so an existing name cannot be
-// replaced, even if another setup run chose it at the same time.
-func writeExclusiveSwiftBarBackup(path string, content []byte) error {
-	temp, err := os.CreateTemp(filepath.Dir(path), ".swiftbar-plugin-*.tmp")
+// timedBackup is the name of a backup of path made now, when path's first
+// backup (path.bak) holds something else.
+func timedBackup(path string) string {
+	return path + "." + backupNow().UTC().Format("20060102T150405Z") + ".bak"
+}
+
+// linksTo reports whether path is a symlink that leads to the file other is or
+// leads to.
+func linksTo(path, other string) bool {
+	link, err := os.Lstat(path)
+	if err != nil || link.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	target, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(other)
+	return err == nil && os.SameFile(target, info)
+}
+
+// writeExclusiveBackup links a complete temporary backup into place so an
+// existing name cannot be replaced, even if another setup run chose it at the
+// same time.
+func writeExclusiveBackup(path string, content []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".tacho-backup-*.tmp")
 	if err != nil {
 		return err
 	}
