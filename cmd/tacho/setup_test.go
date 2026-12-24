@@ -291,6 +291,14 @@ func TestSetupClaudeWriteStopsOnALinkToTheBackup(t *testing.T) {
 	}{
 		{"a symlink", settingsOf, symlinkOrSkip, 1},
 		{"a symlink to an empty one", "", symlinkOrSkip, 1},
+		{"a symlink to one that is a symlink", "", func(t *testing.T, target, link string) {
+			elsewhere := filepath.Join(t.TempDir(), "elsewhere.json")
+			if err := os.Rename(target, elsewhere); err != nil {
+				t.Fatal(err)
+			}
+			symlinkOrSkip(t, elsewhere, target)
+			symlinkOrSkip(t, target, link)
+		}, 1},
 		{"a hard link", settingsOf, func(t *testing.T, target, link string) {
 			if err := os.Link(target, link); err != nil {
 				t.Skip("no hard links:", err)

@@ -21,7 +21,7 @@ import (
 
 const setupUsage = `usage:
   tacho setup claude            print the statusLine snippet for Claude Code's settings.json
-  tacho setup claude --write    merge it into settings.json (backs up first)
+  tacho setup claude --write    merge it into settings.json (backs up when needed)
   tacho setup swiftbar          print a SwiftBar plugin that runs this tacho by absolute path
   tacho setup swiftbar --write  write it into SwiftBar's plugin folder (backs up first)
 
@@ -106,16 +106,15 @@ func runSetup(args []string) int {
 	// with the original statusLine kept nowhere (#440). A link that leads to
 	// settings.json would otherwise pass for the backup and be rewritten along
 	// with it (#551). So would the .bak that settings.json itself is a link to,
-	// whatever it holds.
+	// directly or through another, whatever it holds.
 	bak := path + ".bak"
-	info, err := os.Lstat(bak)
-	if err == nil && linksTo(path, info) {
+	if linksTo(path, bak) {
 		fmt.Fprintln(os.Stderr, "tacho: "+path+" is a link to its own backup "+bak+"; make it a file or a link to another one and re-run")
 		fmt.Fprintln(os.Stderr, "tacho: leaving "+path+" untouched")
 		return 1
 	}
 	if len(existing) > 0 {
-		switch {
+		switch info, err := os.Lstat(bak); {
 		case os.IsNotExist(err):
 			if backup == setup.BackupNone {
 				break
@@ -294,13 +293,18 @@ func timedBackup(path string) string {
 	return path + "." + backupNow().UTC().Format("20060102T150405Z") + ".bak"
 }
 
-// linksTo reports whether path is a symlink that leads to the file info is of.
-func linksTo(path string, info os.FileInfo) bool {
+// linksTo reports whether path is a symlink that leads to the file other is or
+// leads to.
+func linksTo(path, other string) bool {
 	link, err := os.Lstat(path)
 	if err != nil || link.Mode()&os.ModeSymlink == 0 {
 		return false
 	}
 	target, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(other)
 	return err == nil && os.SameFile(target, info)
 }
 
