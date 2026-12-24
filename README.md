@@ -116,9 +116,9 @@ tacho setup claude           # 貼り付け用スニペットを表示するだ�
 
 `--write` は、既にある `statusLine` の `type` と `command` だけを書き換えます。`padding` や `refreshInterval` など、ほかの項目はそのまま残ります。`command` に自分で足した引数や、自作のスクリプトは引き継ぎません。
 
-空でない既存の `settings.json` は、最初に `settings.json.bak` へ退避します。この退避は、やり直しても上書きしません。やり直しで書き換わる `statusLine` が tacho の書いた形でないとき(`command` に引数を足した、別のプログラムに替えたなど)は、書き換える前の `settings.json` を、同じフォルダに `settings.json.<UTC の YYYYmmddTHHMMSSZ>.bak` として残し、その場所を表示します。引数は、そのファイルから書き戻してください。tacho のパスだけが変わるときと、`settings.json.bak` と内容が同じときは、新しい退避を作りません。退避に失敗したときと、同じ名前のファイルが既にあるときは、`settings.json` を書き換えずに止まります。
+空でない既存の `settings.json` は、最初に `settings.json.bak` へ退避します。この退避は、やり直しても上書きしません。退避が無くても、`statusLine` がすでに tacho の書いた形なら作りません。やり直しで tacho の書いていないものが消えるときは、書き換える前の `settings.json` を、同じフォルダに `settings.json.<UTC の YYYYmmddTHHMMSSZ>.bak` として残し、その場所を表示します。当たるのは、`command` に引数を足した、別のプログラムに替えた、相対パスで書いた、同じ名前の項目を 2 つ書いた、などの場合です。引数は、そのファイルから書き戻してください。tacho のパスだけが変わるときと、`settings.json.bak` と内容が同じときは、新しい退避を作りません。退避に失敗したときと、同じ名前のファイルが既にあるときは、`settings.json` を書き換えずに止まります。
 
-空でない既存の `settings.json` を書き換えるとき、`--write` の退避先 `settings.json.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、指す先に関わらず `settings.json` を書き換えずに止まります。退避のつもりのリンクが `settings.json` 自身を指していると、元の内容が残らないためです。退避先を別の場所へ動かしてから実行し直してください。
+空でない既存の `settings.json` を書き換えるとき、`--write` の退避先 `settings.json.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、指す先に関わらず `settings.json` を書き換えずに止まります。退避のつもりのリンクが `settings.json` 自身を指していると、元の内容が残らないためです。退避先を別の場所へ動かしてから実行し直してください。逆に、`settings.json` が `settings.json.bak` を指すリンクのときも、退避した内容を上書きしないように止まります。
 
 PATH 上の `tacho` が実行中のバイナリ自身であれば `tacho statusline`、そうでなければ(PATH 未通、または別のインストールが PATH にある場合)解決済みの絶対パスを自動で埋めます。npm で入れた場合も、statusLine の更新のたびに Node を起動しないよう、Node の版ごとのディレクトリにある実体の絶対パスを埋めます。Node の版を切り替えたり入れ直したりしたら `tacho setup claude --write` をやり直してください(statusLine が別の tacho を指したままだと `tacho doctor` が警告します)。手で書く場合は `~/.claude/settings.json`(`CLAUDE_CONFIG_DIR` を設定している場合はその下の `settings.json`。`--write` の書き込み先も同じ)に追加:
 

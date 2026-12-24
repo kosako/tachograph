@@ -112,6 +112,24 @@ func Snippet(command string) string {
 	return string(b)
 }
 
+// Backup is what to keep of the settings a merge replaces, in ascending order
+// of what tells it.
+type Backup int
+
+const (
+	// BackupFirst: they have no statusLine, so setup hasn't written them and
+	// nothing is dropped. They are worth keeping as the ones from before setup,
+	// unless an earlier run kept its own.
+	BackupFirst Backup = iota
+	// BackupNone: their statusLine is setup's own, and all that was added to
+	// them since is in the merge.
+	BackupNone
+	// BackupDropped: the merge drops something of them that setup didn't write
+	// (a command with arguments of its own, another program's, a statusLine of
+	// another shape, a member written twice), so it has to be kept somewhere.
+	BackupDropped
+)
+
 // MergeSettings returns existing settings with the statusLine pointed at
 // command, preserving every other top-level key. A statusLine that is an
 // object keeps the rest of its fields (padding, refreshInterval, …) as they
@@ -119,28 +137,38 @@ func Snippet(command string) string {
 // file). An existing file that isn't a JSON object is an error rather than
 // something we silently overwrite.
 //
-// dropped reports that the merge drops something of the old statusLine that
-// setup didn't write: a command with arguments of its own, another program's,
-// a value of another shape. The caller keeps the old settings then.
-func MergeSettings(existing []byte, command string) (merged []byte, dropped bool, err error) {
+// backup is what the caller keeps of existing before it writes merged.
+func MergeSettings(existing []byte, command string) (merged []byte, backup Backup, err error) {
 	obj := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(existing)) > 0 {
 		if err := json.Unmarshal(existing, &obj); err != nil {
-			return nil, false, fmt.Errorf("existing settings is not valid JSON: %w", err)
+			return nil, 0, fmt.Errorf("existing settings is not valid JSON: %w", err)
 		}
 		// A JSON null decodes into a nil map without an error; it is no more
 		// an object than an array is, and writing into it would panic (#319).
 		if obj == nil {
-			return nil, false, fmt.Errorf("existing settings is not a JSON object (null)")
+			return nil, 0, fmt.Errorf("existing settings is not a JSON object (null)")
+		}
+		// The map holds the last of the members of one name, as Claude Code
+		// reads them; the merge drops the ones before it.
+		if members, _ := objectFields(existing); len(members) > len(obj) {
+			backup = BackupDropped
 		}
 	}
 	old, ok := obj["statusLine"]
+	switch {
+	case !ok:
+	case dropsFrom(old, command):
+		backup = BackupDropped
+	default:
+		backup = max(backup, BackupNone)
+	}
 	obj["statusLine"] = mergeStatusLine(old, command)
 	out, err := json.MarshalIndent(obj, "", "  ")
 	if err != nil {
-		return nil, false, err
+		return nil, 0, err
 	}
-	return append(out, '\n'), ok && dropsFrom(old, command), nil
+	return append(out, '\n'), backup, nil
 }
 
 // mergeStatusLine is old with its type and command set to run command and its
@@ -233,17 +261,21 @@ func dropsFrom(old json.RawMessage, command string) bool {
 	return false
 }
 
-// isCommand reports whether s is a command as Command writes it for a tacho
-// at any path. It undoes Command and takes only what Command would write back
-// letter for letter, so nothing of s is read as a shell would: a command with
-// anything more or anything written another way isn't one.
+// isCommand reports whether s is a command as Command writes it: the bare one,
+// or that of a tacho at any absolute path (a relative one is somebody's own).
+// It undoes Command and takes only what Command would write back letter for
+// letter, so nothing of s is read as a shell would: a command with anything
+// more or anything written another way isn't one.
 func isCommand(s string) bool {
+	if s == Command(true, "") {
+		return true
+	}
 	word, ok := strings.CutSuffix(s, " statusline")
 	if !ok {
 		return false
 	}
 	exe := unquoteExe(word)
-	if shellWord(exe) != word {
+	if shellWord(exe) != word || !filepath.IsAbs(exe) {
 		return false
 	}
 	switch strings.ToLower(filepath.Base(exe)) {

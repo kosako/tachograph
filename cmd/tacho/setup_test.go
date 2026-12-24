@@ -217,6 +217,101 @@ func TestSetupClaudeWriteLaterBackup(t *testing.T) {
 	}
 }
 
+// Settings that --write made itself hold nothing from before it: running it
+// again, from another path too, changes no number of backups (#586).
+func TestSetupClaudeWriteMakesNoBackupOfItsOwn(t *testing.T) {
+	for name, first := range map[string]*string{"no file": nil, "an empty file": new(string)} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			t.Setenv("PATH", "")
+			if first != nil {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(*first), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, exe := range []string{"v22", "v22", "v24"} {
+				exe = filepath.Join(dir, exe, "tacho") // absolute on every OS
+				swap(t, &resolveExe, func() string { return exe })
+				var code int
+				capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+				got := dirFiles(t, dir)
+				if want, _ := json.Marshal(setup.Command(false, exe)); code != 0 || len(got) != 1 || !strings.Contains(got["settings.json"], string(want)) {
+					t.Errorf("exit %d, files = %v; want settings.json alone, running %s", code, got, exe)
+				}
+			}
+		})
+	}
+}
+
+// The first backup never replaces a file either: one that appears after
+// --write looked for it stays, and so does settings.json (#586).
+func TestSetupClaudeWriteStopsWhenABackupAppears(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	want := map[string]string{"settings.json": `{"theme":"dark"}`, "settings.json.bak": "EARLIER"}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(want["settings.json"]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := writeBackup
+	swap(t, &writeBackup, func(path string, content []byte, perm os.FileMode) error {
+		if err := os.WriteFile(filepath.Join(dir, "settings.json.bak"), []byte("EARLIER"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return write(path, content, perm)
+	})
+	var code int
+	stderr := capture(t, &os.Stderr, func() {
+		capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+	})
+	if code != 1 || !strings.Contains(stderr, "could not write backup") || !strings.Contains(stderr, "untouched") {
+		t.Errorf("exit %d, stderr %q; want 1 and the backup failure", code, stderr)
+	}
+	if got := dirFiles(t, dir); !maps.Equal(got, want) {
+		t.Errorf("files = %v\nwant    %v", got, want)
+	}
+}
+
+// A settings.json that is a link to its own .bak would take the first
+// settings with it: --write stops. One that is a second name of the .bak's
+// file doesn't, as writing it leaves the .bak alone (#586).
+func TestSetupClaudeWriteStopsOnALinkToTheBackup(t *testing.T) {
+	const original = `{"statusLine":{"type":"command","command":"my-line.sh"}}`
+	for _, c := range []struct {
+		name string
+		link func(t *testing.T, target, link string)
+		code int
+	}{
+		{"a symlink", symlinkOrSkip, 1},
+		{"a hard link", func(t *testing.T, target, link string) {
+			if err := os.Link(target, link); err != nil {
+				t.Skip("no hard links:", err)
+			}
+		}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			settings := filepath.Join(dir, "settings.json")
+			if err := os.WriteFile(settings+".bak", []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c.link(t, settings+".bak", settings)
+			var code int
+			stderr := capture(t, &os.Stderr, func() {
+				capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+			})
+			if code != c.code || (code == 1) != strings.Contains(stderr, "is a link to its own backup") {
+				t.Errorf("exit %d, stderr %q; want %d", code, stderr, c.code)
+			}
+			got := dirFiles(t, dir)
+			if got["settings.json.bak"] != original || len(got) != 2 || (got["settings.json"] == original) != (c.code == 1) {
+				t.Errorf("files = %v, want the backup kept, and settings.json written unless it leads there", got)
+			}
+		})
+	}
+}
+
 // swap sets *v to x for the rest of the test.
 func swap[T any](t *testing.T, v *T, x T) {
 	t.Helper()
