@@ -193,20 +193,74 @@ func TestRecentHistoryTodayOfAToolNotFound(t *testing.T) {
 			t.Errorf("codex today with logs that can't be read = %+v, want unknown", d)
 		}
 	}
-	// Claude Code's logs behind a link that leads nowhere can't be read either.
-	dangling := Options{ClaudeRoot: t.TempDir(), CodexRoot: t.TempDir(), Now: opts.Now}
-	if err := os.Symlink(filepath.Join(dangling.ClaudeRoot, "gone"), filepath.Join(dangling.ClaudeRoot, "projects")); err == nil { // Windows may not allow one
-		for i, d := range RecentHistory(dangling, Status(dangling), 3, "v1").Tools[schema.ToolClaudeCode] {
-			if d != nil {
-				t.Errorf("claude %d days ago behind a dangling link = %+v, want unknown", 2-i, d)
-			}
-		}
-	}
 	// The tool started being used, or left subagent transcripts only, after
 	// the status was put together: the logs' figure, not 0.
 	claude := RecentHistory(opts, schema.Status{Tools: []schema.Tool{{Tool: schema.ToolClaudeCode}}}, 3, "v1").Tools[schema.ToolClaudeCode][2]
 	if claude == nil || claude.Tokens != 50 {
 		t.Errorf("claude today = %+v, want the logs' 50 tokens", claude)
+	}
+}
+
+// Logs behind a link that leads nowhere, their own directory's or the config
+// directory's, can't be read: no day of the tool's is 0 for want of them (#609).
+func TestRecentHistoryBehindDanglingLinks(t *testing.T) {
+	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.Local)
+	for _, c := range []struct {
+		tool, logs string // the directory of its logs, under its root
+		opts       func(root string) Options
+	}{
+		{schema.ToolClaudeCode, "projects", func(root string) Options { return Options{ClaudeRoot: root, CodexRoot: t.TempDir(), Now: now} }},
+		{schema.ToolCodex, "sessions", func(root string) Options { return Options{ClaudeRoot: t.TempDir(), CodexRoot: root, Now: now} }},
+	} {
+		for _, link := range []string{"", c.logs} {
+			t.Run(c.tool+"/"+link, func(t *testing.T) {
+				t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+				t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+				clearClaudeBackendEnv(t)
+				dir := t.TempDir()
+				root := filepath.Join(dir, "root")
+				if link != "" {
+					if err := os.Mkdir(root, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(root, link)); err != nil {
+					t.Skipf("no symlinks here: %v", err)
+				}
+				opts := c.opts(root)
+				h := RecentHistory(opts, Status(opts), 3, "v1")
+				for tool, days := range h.Tools {
+					for i, d := range days {
+						if unknown := d == nil; unknown != (tool == c.tool) {
+							t.Errorf("%s on %s = %+v, want unknown: %v", tool, h.Days[i], d, tool == c.tool)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// With a snapshot to show, Claude Code's row is there however its logs are:
+// behind a dangling link its daily is unknown, not 0 (#609).
+func TestStatusDailyBehindADanglingLink(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	clearClaudeBackendEnv(t)
+	now := time.Date(2026, 7, 4, 12, 0, 0, 0, time.Local)
+	opts := Options{ClaudeRoot: t.TempDir(), CodexRoot: t.TempDir(), Now: now, NoCache: true}
+	collected := now.Add(-time.Minute).Format(time.RFC3339)
+	if err := cache.WriteSnapshot(schema.Tool{Tool: schema.ToolClaudeCode, Available: true, CollectedAt: &collected}, time.Time{}, opts.ClaudeRoot); err != nil {
+		t.Fatal(err)
+	}
+	if claude := Status(opts).Tools[0]; !claude.Available || claude.Daily == nil || claude.Daily.Tokens != 0 {
+		t.Fatalf("without a projects directory: %+v, want the snapshot's row and no usage today", claude)
+	}
+	if err := os.Symlink(filepath.Join(opts.ClaudeRoot, "gone"), filepath.Join(opts.ClaudeRoot, "projects")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if claude := Status(opts).Tools[0]; !claude.Available || claude.Daily != nil {
+		t.Errorf("with projects behind a dangling link: %+v, want the snapshot's row without a daily", claude)
 	}
 }
 

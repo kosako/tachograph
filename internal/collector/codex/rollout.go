@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kosako/tachograph/internal/agentpath"
 	"github.com/kosako/tachograph/internal/zst"
 )
 
@@ -315,19 +316,19 @@ func ListDir(dir string) ([]fs.DirEntry, error) {
 // listDir lists with read a directory Codex makes when it first needs it. Its
 // not being there is an empty one, not a failure; its being there without being
 // a directory that can be listed is one, also where read takes that for its
-// absence: a dangling link does, and on Windows a file.
+// absence: a dangling link does, at dir or above it, and on Windows a file.
 func listDir(dir string, read func(string) ([]fs.DirEntry, error)) ([]fs.DirEntry, error) {
 	entries, err := read(dir)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return entries, err
 	}
-	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+	if agentpath.Absent(dir) {
 		return nil, nil
 	}
 	// Made since then, or no directory.
 	entries, err = read(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		err = &fs.PathError{Op: "list", Path: dir, Err: errors.New("there, but not a directory")}
+		err = &fs.PathError{Op: "list", Path: dir, Err: errors.New("not a directory, or behind a link that leads nowhere")}
 	}
 	return entries, err
 }

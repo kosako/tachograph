@@ -1,6 +1,7 @@
 package agentpath
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -42,6 +43,44 @@ func TestRootsResolveInOrder(t *testing.T) {
 		t.Setenv("USERPROFILE", "")
 		if got, ok := c.resolve(""); ok {
 			t.Errorf("%s with no %s and no home = %q, want none", c.name, c.env, got)
+		}
+	}
+}
+
+// What a link that leads nowhere hides is not absent, however far above the
+// path the link is; what a directory that is there doesn't hold is (#609).
+func TestAbsent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"none":                true,
+		"none/projects":       true,
+		"none/a/b/projects":   true,
+		"real":                false,
+		"real/projects":       true,
+		"link":                false,
+		"link/projects":       true,
+		"link/a/projects":     true,
+		"dangling":            false,
+		"dangling/projects":   false,
+		"dangling/a/projects": false,
+	} {
+		if got := Absent(filepath.Join(dir, filepath.FromSlash(path))); got != want {
+			t.Errorf("Absent(%q) = %v, want %v", path, got, want)
+		}
+	}
+	t.Chdir(dir)
+	for path, want := range map[string]bool{"none": true, "none/projects": true, "dangling/projects": false, "real": false} {
+		if got := Absent(filepath.FromSlash(path)); got != want {
+			t.Errorf("Absent(%q) from the working directory = %v, want %v", path, got, want)
 		}
 	}
 }

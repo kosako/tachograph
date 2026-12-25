@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kosako/tachograph/internal/agentpath"
 )
 
 // Where Claude Code keeps its transcripts, an external contract owned by
@@ -69,18 +71,18 @@ func TranscriptInfo(path string, e fs.DirEntry) (fs.FileInfo, error) {
 // main and nested, project by project in lexical order. Entries of projects
 // that aren't directories are skipped. A missing projects directory holds no
 // transcripts and is not an error; one that is there and can't be listed is,
-// also when that reads as its absence, as a dangling link does (#609). The walk
+// also when that reads as its absence, as it does behind a dangling link (#609). The walk
 // stops at the first error and returns it: projects or a directory under it
 // can't be listed, or fn returns one.
 func WalkTranscripts(projects string, fn func(path string, f fs.DirEntry) error) error {
 	dirs, err := os.ReadDir(projects)
 	if errors.Is(err, fs.ErrNotExist) {
-		if _, err := os.Lstat(projects); errors.Is(err, fs.ErrNotExist) {
+		if agentpath.Absent(projects) {
 			return nil
 		}
 		// Made since then, or no directory.
 		if dirs, err = os.ReadDir(projects); errors.Is(err, fs.ErrNotExist) {
-			err = fmt.Errorf("%s is there, but not a directory", projects)
+			err = fmt.Errorf("%s is not a directory, or behind a link that leads nowhere", projects)
 		}
 	}
 	if err != nil {
