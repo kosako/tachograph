@@ -127,7 +127,7 @@ func TestRunStatuslineLeavesOutOnlyWhatIsNotShown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 			var out bytes.Buffer
-			if code := runStatuslineWithIO([]string{"--template", tmpl, "--no-color"}, bytes.NewReader(input), &out, now); code != 0 {
+			if code := runStatuslineWithIO([]string{"--template", tmpl, "--no-color"}, bytes.NewReader(input), &out, stoppedAt(now)); code != 0 {
 				t.Fatalf("runStatuslineWithIO exit = %d", code)
 			}
 			if got, want := strings.TrimSuffix(out.String(), "\n"), render.Template(tmpl, full, now, render.Style{}); got != want {
@@ -160,11 +160,11 @@ func TestRunStatuslineSkipsSessionTree(t *testing.T) {
 	} {
 		t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 		var out bytes.Buffer
-		if code := runStatuslineWithIO([]string{"--template", c.tmpl, "--no-color"}, bytes.NewReader(input), &out, now); code != 0 {
+		if code := runStatuslineWithIO([]string{"--template", c.tmpl, "--no-color"}, bytes.NewReader(input), &out, stoppedAt(now)); code != 0 {
 			t.Fatalf("runStatuslineWithIO exit = %d", code)
 		}
 		roots := core.Roots(core.Options{})
-		snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, roots[schema.ToolClaudeCode])
+		snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, roots[schema.ToolClaudeCode])
 		if !ok {
 			t.Fatalf("%s: the snapshot was not saved", c.tmpl)
 		}
@@ -178,7 +178,7 @@ func TestRunStatuslineSkipsSessionTree(t *testing.T) {
 			continue
 		}
 		stampStatusCache(t, now)
-		s, ok := cache.ReadStatus(cache.StatusTTL, now, roots)
+		s, ok := cache.ReadStatus(cache.StatusTTL, now, nil, roots)
 		if !ok {
 			t.Fatalf("%s: status.json is not served", c.tmpl)
 		}
@@ -288,7 +288,7 @@ func TestRunStatuslineStatusCacheWithoutDailyTotals(t *testing.T) {
 			run := func(tmpl string) string {
 				t.Helper()
 				var out bytes.Buffer
-				if code := runStatuslineWithIO([]string{"--template", tmpl, "--no-color"}, bytes.NewReader(input), &out, now); code != 0 {
+				if code := runStatuslineWithIO([]string{"--template", tmpl, "--no-color"}, bytes.NewReader(input), &out, stoppedAt(now)); code != 0 {
 					t.Fatalf("runStatuslineWithIO exit = %d", code)
 				}
 				return strings.TrimSpace(out.String())
@@ -301,7 +301,7 @@ func TestRunStatuslineStatusCacheWithoutDailyTotals(t *testing.T) {
 			if statusCacheFile(t) != before {
 				t.Error("a template without daily totals wrote status.json")
 			}
-			if _, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, core.Roots(core.Options{})[schema.ToolClaudeCode]); !ok {
+			if _, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, core.Roots(core.Options{})[schema.ToolClaudeCode]); !ok {
 				t.Error("the Claude snapshot was not saved")
 			}
 
@@ -320,7 +320,7 @@ func TestRunStatuslineStatusCacheWithoutDailyTotals(t *testing.T) {
 					t.Errorf("%s didn't write status.json", tmpl)
 				}
 				stampStatusCache(t, now)
-				s, ok := cache.ReadStatus(cache.StatusTTL, now, core.Roots(core.Options{}))
+				s, ok := cache.ReadStatus(cache.StatusTTL, now, nil, core.Roots(core.Options{}))
 				if !ok {
 					t.Fatalf("%s: status.json is not served", tmpl)
 				}

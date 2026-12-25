@@ -41,7 +41,7 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Now()
 
-	if _, ok := ReadStatus(StatusTTL, now, testRoots); ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, testRoots); ok {
 		t.Fatal("ReadStatus hit on empty cache")
 	}
 	s := &schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Format(time.RFC3339)}
@@ -49,7 +49,7 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	stampStatus(t, dir, now)
-	got, ok := ReadStatus(StatusTTL, now, testRoots)
+	got, ok := ReadStatus(StatusTTL, now, nil, testRoots)
 	if !ok || got.GeneratedAt != s.GeneratedAt {
 		t.Fatalf("ReadStatus = %+v, %v", got, ok)
 	}
@@ -60,7 +60,7 @@ func TestStatusRoundTripAndTTL(t *testing.T) {
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ReadStatus(StatusTTL, now, testRoots); ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, testRoots); ok {
 		t.Error("ReadStatus hit on expired cache")
 	}
 }
@@ -114,7 +114,7 @@ func TestReadStatusOnAnotherDay(t *testing.T) {
 	} {
 		c.write()
 		stampStatus(t, dir, now)
-		if _, ok := ReadStatus(StatusTTL, now, testRoots); ok != c.hit {
+		if _, ok := ReadStatus(StatusTTL, now, nil, testRoots); ok != c.hit {
 			t.Errorf("%s: hit = %v, want %v", c.name, ok, c.hit)
 		}
 		if r := InspectStatus(StatusTTL, now, testRoots); c.hit != (r.State == StatusFileFresh) || !c.hit && r.State != StatusFileOtherDay {
@@ -146,7 +146,7 @@ func TestReadStatusDayStartIsTheWriters(t *testing.T) {
 	setLocal(t, newYork)
 	before := time.Date(2026, 3, 8, 1, 59, 55, 0, newYork) // -05:00
 	write(before)
-	if _, ok := ReadStatus(StatusTTL, before.Add(10*time.Second), testRoots); !ok { // 03:00:05 -04:00
+	if _, ok := ReadStatus(StatusTTL, before.Add(10*time.Second), nil, testRoots); !ok { // 03:00:05 -04:00
 		t.Error("New York across the switch to summer time: miss, want the same day's document served")
 	}
 
@@ -154,7 +154,7 @@ func TestReadStatusDayStartIsTheWriters(t *testing.T) {
 	at := time.Date(2026, 3, 8, 7, 0, 5, 0, time.UTC) // 03:00:05 in both zones
 	write(at)
 	setLocal(t, newYork)
-	if _, ok := ReadStatus(StatusTTL, at.Add(10*time.Second), testRoots); ok {
+	if _, ok := ReadStatus(StatusTTL, at.Add(10*time.Second), nil, testRoots); ok {
 		t.Error("a Puerto Rico document read in New York: hit, want a miss (its day began an hour earlier)")
 	}
 
@@ -164,7 +164,7 @@ func TestReadStatusDayStartIsTheWriters(t *testing.T) {
 	noon := time.Date(2026, 7, 3, 12, 0, 0, 0, honolulu) // the 3rd began at 10:00 UTC, as Kiritimati's 4th
 	write(noon)
 	setLocal(t, kiritimati)
-	if _, ok := ReadStatus(StatusTTL, noon.Add(10*time.Second), testRoots); ok {
+	if _, ok := ReadStatus(StatusTTL, noon.Add(10*time.Second), nil, testRoots); ok {
 		t.Error("a Honolulu document read in Kiritimati: hit, want a miss (another date)")
 	}
 }
@@ -190,7 +190,7 @@ func loadLocation(t *testing.T, name string) *time.Location {
 
 // A status.json modified in the future — the clock set back since it was
 // written — isn't served, however old its document is; one a moment ahead of
-// now, as another run may have just written it, still is (#415).
+// the clock, as the file system may stamp it, still is (#415).
 func TestReadStatusModifiedInFuture(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Now()
@@ -212,7 +212,7 @@ func TestReadStatusModifiedInFuture(t *testing.T) {
 		if err := os.Chtimes(path, mod, mod); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := ReadStatus(StatusTTL, now, testRoots); ok != c.hit {
+		if _, ok := ReadStatus(StatusTTL, now, nil, testRoots); ok != c.hit {
 			t.Errorf("modified %v after now: hit = %v, want %v", c.ahead, ok, c.hit)
 		}
 	}
@@ -312,7 +312,7 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	// machine the writes can take longer than statusClockSlack, and ReadStatus
 	// refuses a file modified that far after the now it is given (#539).
 	stampStatus(t, dir, base)
-	got, ok := ReadStatus(StatusTTL, base, testRoots)
+	got, ok := ReadStatus(StatusTTL, base, nil, testRoots)
 	if !ok {
 		t.Fatal("ReadStatus miss after concurrent writes")
 	}
@@ -332,7 +332,7 @@ func TestStatusRejectsOtherSchemaVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	stampStatus(t, dir, now)
-	if _, ok := ReadStatus(StatusTTL, now, testRoots); ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, testRoots); ok {
 		t.Error("ReadStatus accepted a different schema_version")
 	}
 	if r := InspectStatus(StatusTTL, now, testRoots); r.State != StatusFileOldSchema {
@@ -352,7 +352,7 @@ func TestSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+	got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 	if !ok || !got.Available {
 		t.Fatalf("ReadSnapshot = %+v, %v", got, ok)
 	}
@@ -360,13 +360,13 @@ func TestSnapshot(t *testing.T) {
 		t.Error("Stale = true for 2-minute-old snapshot")
 	}
 
-	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now.Add(SnapshotMaxAge+time.Minute), snapRoot); ok {
+	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now.Add(SnapshotMaxAge+time.Minute), nil, snapRoot); ok {
 		t.Error("ReadSnapshot returned a snapshot older than maxAge")
 	}
 
 	// Returned within maxAge but past the stale threshold → Stale recomputed
 	// to true. Age here is ~92min (> 60min threshold) but under the 2h maxAge.
-	got, ok = ReadSnapshot(schema.ToolClaudeCode, 2*time.Hour, now.Add(90*time.Minute), snapRoot)
+	got, ok = ReadSnapshot(schema.ToolClaudeCode, 2*time.Hour, now.Add(90*time.Minute), nil, snapRoot)
 	if !ok || !got.Stale {
 		t.Errorf("ReadSnapshot stale recompute: got %+v, %v", got, ok)
 	}
@@ -392,7 +392,7 @@ func TestReadSnapshotLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	limits, backend, got, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+	limits, backend, got, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 	if !ok || len(limits) != 1 || backend != schema.BackendSubscription {
 		t.Fatalf("ReadSnapshotLimits = %+v, %q, %v", limits, backend, ok)
 	}
@@ -402,7 +402,7 @@ func TestReadSnapshotLimits(t *testing.T) {
 
 	// The snapshot file is 2 minutes old, but the limits observation is 29
 	// days old: 2 more days puts it past SnapshotMaxAge.
-	if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now.Add(2*24*time.Hour), snapRoot); ok {
+	if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now.Add(2*24*time.Hour), nil, snapRoot); ok {
 		t.Error("limits past maxAge from their observation were returned")
 	}
 }
@@ -432,7 +432,7 @@ func TestReadSnapshotLimitsCollectedInFuture(t *testing.T) {
 			if err := WriteSnapshot(tool, observed, snapRoot); err != nil {
 				t.Fatal(err)
 			}
-			limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+			limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 			if ok != tc.want || (tc.want && len(limits) != 1) {
 				t.Errorf("ReadSnapshotLimits = %+v, %v; want ok %v", limits, ok, tc.want)
 			}
@@ -463,7 +463,7 @@ func TestReadSnapshotLimitsWithoutReadableCollectedAt(t *testing.T) {
 			if err := WriteSnapshot(tool, observed, snapRoot); err != nil {
 				t.Fatal(err)
 			}
-			limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+			limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 			if !ok || len(limits) != 1 {
 				t.Errorf("ReadSnapshotLimits = %+v, %v; want limits from the valid observation", limits, ok)
 			}
@@ -494,24 +494,96 @@ func TestSnapshotFromTheFutureIsNotUsed(t *testing.T) {
 	}
 
 	write(now.Add(10 * time.Minute))
-	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot); ok {
+	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot); ok {
 		t.Error("ReadSnapshot served a snapshot collected 10 minutes in the future")
 	}
 
 	write(now.Add(-time.Minute), now.Add(10*time.Minute), now.Add(-time.Minute))
-	snap, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+	snap, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 	if !ok || len(snap.Limits) != 1 || snap.Limits[0].Window != schema.WindowWeekly {
 		t.Errorf("ReadSnapshot limits = %+v, want only the window observed before now", snap)
 	}
-	limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+	limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 	if !ok || len(limits) != 1 || limits[0].Window != schema.WindowWeekly {
 		t.Errorf("ReadSnapshotLimits = %+v, %v; want only the window observed before now", limits, ok)
 	}
 
 	// Limits observed (as a whole) in the future are dropped as a whole.
 	write(now.Add(10*time.Minute), now.Add(10*time.Minute))
-	if limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot); ok {
+	if limits, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot); ok {
 		t.Errorf("ReadSnapshotLimits = %+v, want none from a snapshot observed in the future", limits)
+	}
+}
+
+// What another run wrote after this one's now, but before the clock's time at
+// the read, is not from the future and is served; its age still goes by now
+// (#595). The clock is asked once the file has been read: one asked before
+// could miss what was written in between.
+func TestReadersJudgeTheFutureByTheClockAtTheRead(t *testing.T) {
+	dir := setCacheDir(t)
+	now := time.Now().Truncate(time.Second)
+	written := now.Add(2 * statusClockSlack)
+	at, pct := written.Format(time.RFC3339), 42.0
+	tool := schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, CollectedAt: &at,
+		Limits: []schema.Limit{{Window: schema.WindowWeekly, UsedPct: &pct, ObservedAt: &at}}}
+	status := filepath.Join(dir, "status.json")
+	write := func() {
+		t.Helper()
+		if err := WriteSnapshot(tool, written, snapRoot); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: now.Format(time.RFC3339)}, testRoots); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(status, written, written); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		clock func() time.Time
+		hit   bool
+	}{
+		{"no clock", nil, false},
+		{"written before the clock's time", func() time.Time { return written.Add(time.Second) }, true},
+		{"within the slack after it", func() time.Time { return written.Add(-statusClockSlack) }, true},
+		{"past the slack after it", func() time.Time { return written.Add(-statusClockSlack - time.Second) }, false},
+		{"from before the clock was set back", func() time.Time { return now.Add(-time.Hour) }, false},
+		{"asked after the read", func() time.Time {
+			// Whoever reads the files only now finds none to serve.
+			_ = os.Remove(filepath.Join(dir, "snapshot-"+tool.Tool+".json"))
+			far := now.Add(time.Hour)
+			_ = os.Chtimes(status, far, far)
+			return written
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			write()
+			if snap, ok := ReadSnapshot(tool.Tool, SnapshotMaxAge, now, c.clock, snapRoot); ok != c.hit || ok && (snap.Stale || len(snap.Limits) != 1) {
+				t.Errorf("ReadSnapshot = %+v, %v, want served: %v", snap, ok, c.hit)
+			}
+			write()
+			if limits, _, _, ok := ReadSnapshotLimits(tool.Tool, SnapshotMaxAge, now, c.clock, snapRoot); ok != c.hit {
+				t.Errorf("ReadSnapshotLimits = %+v, %v, want them: %v", limits, ok, c.hit)
+			}
+			write()
+			if _, ok := ReadStatus(StatusTTL, now, c.clock, testRoots); ok != c.hit {
+				t.Errorf("ReadStatus served it: %v, want %v", ok, c.hit)
+			}
+		})
+	}
+
+	// Ages go by now however late the clock is.
+	write()
+	late := func() time.Time { return now.Add(2 * SnapshotMaxAge) }
+	if snap, ok := ReadSnapshot(tool.Tool, SnapshotMaxAge, now, late, snapRoot); !ok || snap.Stale || len(snap.Limits) != 1 {
+		t.Errorf("ReadSnapshot = %+v, %v, want it fresh at now", snap, ok)
+	}
+	if _, _, _, ok := ReadSnapshotLimits(tool.Tool, SnapshotMaxAge, now, late, snapRoot); !ok {
+		t.Error("ReadSnapshotLimits has none, want those fresh at now")
+	}
+	if _, ok := ReadStatus(StatusTTL, now, late, testRoots); !ok {
+		t.Error("ReadStatus missed a file fresh at now")
 	}
 }
 
@@ -535,7 +607,7 @@ func TestReadSnapshotDropsExpiredLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+	got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 	if !ok || !got.Available {
 		t.Fatalf("ReadSnapshot = %+v, %v (a fresh snapshot must still be served)", got, ok)
 	}
@@ -567,7 +639,7 @@ func TestReadSnapshotLimitsFallsBackToCollectedAt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, got, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+	_, _, got, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 	if !ok {
 		t.Fatal("ReadSnapshotLimits = not ok, want CollectedAt fallback")
 	}
@@ -588,7 +660,7 @@ func TestReadSnapshotLimitsWithoutLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot); ok {
+	if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot); ok {
 		t.Error("ReadSnapshotLimits returned ok for a snapshot without limits")
 	}
 }
@@ -601,7 +673,7 @@ func TestSnapshotRejectsOtherSchemaVersion(t *testing.T) {
 		[]byte(`{"schema_version":"9.9","root":"`+snapRoot+`","tool":"claude-code","available":true,"collected_at":"`+collected+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot); ok {
+	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot); ok {
 		t.Error("ReadSnapshot accepted a different schema_version")
 	}
 }
@@ -624,13 +696,13 @@ func TestSnapshotRootMismatch(t *testing.T) {
 	if err := WriteSnapshot(tool, now.Add(-time.Minute), snapRoot); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot+"/"); !ok {
+	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot+"/"); !ok {
 		t.Error("ReadSnapshot = not ok for the same root spelled with a trailing slash")
 	}
-	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, "/profiles/b"); ok {
+	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, "/profiles/b"); ok {
 		t.Error("ReadSnapshot served a snapshot observed from another root")
 	}
-	if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, "/profiles/b"); ok {
+	if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, "/profiles/b"); ok {
 		t.Error("ReadSnapshotLimits offered limits observed from another root")
 	}
 }
@@ -653,16 +725,16 @@ func TestSnapshotRootIsStoredAbsolute(t *testing.T) {
 	cwd, _ := os.Getwd() // as the writer resolved it (symlinks included)
 	absRoot := filepath.Join(cwd, "profiles", "rel")
 	for _, same := range []string{"profiles/rel", "./profiles/rel/", absRoot} {
-		if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, same); !ok {
+		if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, same); !ok {
 			t.Errorf("ReadSnapshot = not ok for %q from the writer's directory", same)
 		}
 	}
 
 	t.Chdir(otherDir)
-	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, "profiles/rel"); ok {
+	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, "profiles/rel"); ok {
 		t.Error("ReadSnapshot matched the same relative spelling from another directory")
 	}
-	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, absRoot); !ok {
+	if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, absRoot); !ok {
 		t.Error("ReadSnapshot = not ok for the writer's absolute root from another directory")
 	}
 }
@@ -695,7 +767,7 @@ func TestSnapshotUnresolvableRootNeverMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, root := range []string{"profiles/rel", "/profiles/rel", ""} {
-		if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, root); ok {
+		if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, root); ok {
 			t.Errorf("ReadSnapshot served a snapshot whose root couldn't be resolved to root %q", root)
 		}
 	}
@@ -713,10 +785,10 @@ func TestSnapshotWithoutRootNeverMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, root := range []string{snapRoot, ".", ""} {
-		if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, root); ok {
+		if _, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, root); ok {
 			t.Errorf("ReadSnapshot served a root-less snapshot to root %q", root)
 		}
-		if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, root); ok {
+		if _, _, _, ok := ReadSnapshotLimits(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, root); ok {
 			t.Errorf("ReadSnapshotLimits offered a root-less snapshot's limits to root %q", root)
 		}
 	}
@@ -733,17 +805,17 @@ func TestStatusCacheNotSharedAcrossRoots(t *testing.T) {
 	}
 	stampStatus(t, dir, now)
 	same := map[string]string{schema.ToolClaudeCode: snapRoot + "/", schema.ToolCodex: "/profiles/codex"}
-	if _, ok := ReadStatus(StatusTTL, now, same); !ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, same); !ok {
 		t.Error("ReadStatus missed for the same roots")
 	}
 	other := map[string]string{schema.ToolClaudeCode: "/profiles/b", schema.ToolCodex: "/profiles/codex"}
-	if _, ok := ReadStatus(StatusTTL, now, other); ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, other); ok {
 		t.Error("ReadStatus served a document assembled from another Claude root")
 	}
-	if _, ok := ReadStatus(StatusTTL, now, map[string]string{schema.ToolClaudeCode: snapRoot}); ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, map[string]string{schema.ToolClaudeCode: snapRoot}); ok {
 		t.Error("ReadStatus served a document to a run that resolved fewer roots")
 	}
-	if _, ok := ReadStatus(StatusTTL, now, nil); ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, nil); ok {
 		t.Error("ReadStatus served a document to a run with no resolved roots")
 	}
 }
@@ -768,15 +840,15 @@ func TestStatusCacheRootsStoredAbsolute(t *testing.T) {
 		schema.ToolClaudeCode: filepath.Join(cwd, "profiles", "claude"),
 		schema.ToolCodex:      filepath.Join(cwd, "profiles", "codex"),
 	}
-	if _, ok := ReadStatus(StatusTTL, now, rel); !ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, rel); !ok {
 		t.Error("ReadStatus missed for the same relative roots from the writer's directory")
 	}
 
 	t.Chdir(otherDir)
-	if _, ok := ReadStatus(StatusTTL, now, rel); ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, rel); ok {
 		t.Error("ReadStatus hit for the same relative spelling from another directory")
 	}
-	if _, ok := ReadStatus(StatusTTL, now, abs); !ok {
+	if _, ok := ReadStatus(StatusTTL, now, nil, abs); !ok {
 		t.Error("ReadStatus missed for the writer's absolute roots from another directory")
 	}
 }

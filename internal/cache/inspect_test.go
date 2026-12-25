@@ -110,7 +110,7 @@ func TestInspectSnapshot(t *testing.T) {
 				t.Errorf("CollectedAt = %v, want %v", r.CollectedAt, want)
 			}
 
-			got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+			got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 			if served := c.state == SnapshotFresh || c.state == SnapshotStale; ok != served {
 				t.Fatalf("ReadSnapshot ok = %v for a %s snapshot; want %v", ok, c.state, served)
 			}

@@ -77,7 +77,7 @@ func runDoctor(args []string) int {
 	reportDataSources(now)
 	fmt.Println()
 
-	reportCache(now)
+	reportCache(time.Now()) // the time the files are read at, not the time doctor started at (#595)
 	fmt.Println()
 
 	reportIntegrations(exe)

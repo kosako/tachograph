@@ -21,15 +21,29 @@ type Options struct {
 	ClaudeRoot string // for tests; default ~/.claude
 	CodexRoot  string // for tests; default ~/.codex
 	Now        time.Time
-	NoCache    bool
+	// Clock tells the time as the run goes on. What is after Now may still be
+	// before it: written by another run while this one was at work, not under a
+	// clock since set back (#595). Defaults to one going on from Now.
+	Clock   func() time.Time
+	NoCache bool
+}
+
+// timed is opts with its defaults for the time.
+func (opts Options) timed() Options {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	if opts.Clock == nil {
+		now, start := opts.Now, time.Now().Round(0) // the wall clock alone: the monotonic one may stand still while the machine sleeps
+		opts.Clock = func() time.Time { return now.Add(time.Now().Round(0).Sub(start)) }
+	}
+	return opts
 }
 
 // Status returns the unified document, served from the TTL cache when fresh
 // and assembled from the same config roots (#321).
 func Status(opts Options) schema.Status {
-	if opts.Now.IsZero() {
-		opts.Now = time.Now()
-	}
+	opts = opts.timed()
 	if s, ok := cachedStatus(opts); ok {
 		return s
 	}
@@ -50,10 +64,7 @@ type ModelRow struct{ Model, Row string }
 // of one whose daily isn't in the document, for want of a session to go with it.
 // A tool whose logs can't be totalled has no entry (#585).
 func StatusWithModels(opts Options) (schema.Status, map[string][]ModelRow) {
-	if opts.Now.IsZero() {
-		opts.Now = time.Now()
-	}
-	return assemble(opts)
+	return assemble(opts.timed())
 }
 
 // cachedStatus is the TTL cache's document, when opts lets it be read and it
@@ -62,7 +73,7 @@ func cachedStatus(opts Options) (schema.Status, bool) {
 	if opts.NoCache {
 		return schema.Status{}, false
 	}
-	s, ok := cache.ReadStatus(cache.StatusTTL, opts.Now, Roots(opts))
+	s, ok := cache.ReadStatus(cache.StatusTTL, opts.Now, opts.Clock, Roots(opts))
 	if !ok {
 		return schema.Status{}, false
 	}
@@ -222,7 +233,7 @@ func AddSessionTree(t *schema.Tool, now time.Time, prices pricing.Table) {
 // one's (#321).
 func claudeTool(opts Options) schema.Tool {
 	root := Roots(opts)[schema.ToolClaudeCode]
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, opts.Now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, opts.Now, opts.Clock, root)
 	if ok && !snap.Stale {
 		return *snap
 	}

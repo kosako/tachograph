@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,7 +52,7 @@ func TestRunStatuslineUsesLiveInputAndPreservesDaily(t *testing.T) {
 		[]string{"--template", "{claude.model} 5h {claude.5h.pct} all {claude.tokens.all}", "--no-color"},
 		bytes.NewReader(input),
 		&out,
-		now,
+		stoppedAt(now),
 	)
 	if code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
@@ -58,7 +61,7 @@ func TestRunStatuslineUsesLiveInputAndPreservesDaily(t *testing.T) {
 		t.Fatalf("statusline output = %q, want %q", got, want)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
@@ -105,7 +108,7 @@ func TestRunStatuslineCountsSubagentsInSessionTokens(t *testing.T) {
 
 	var out bytes.Buffer
 	if code := runStatuslineWithIO([]string{"--template", "{claude.tokens} today {claude.tokens.session.today}", "--no-color"},
-		bytes.NewReader(input), &out, now); code != 0 {
+		bytes.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 	// main 76,107 + subagent 100,000 = 176,107 → "176k"; main alone would read "76k".
@@ -125,7 +128,7 @@ func TestRunStatuslineDoesNotOverwriteSnapshotWithEmptyInput(t *testing.T) {
 			statusline := func(input string, now time.Time) []byte {
 				t.Helper()
 				var out bytes.Buffer
-				if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+				if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 					t.Fatalf("runStatuslineWithIO exit = %d", code)
 				}
 				b, err := os.ReadFile(filepath.Join(os.Getenv("TACHO_CACHE_DIR"), "snapshot-claude-code.json"))
@@ -135,7 +138,7 @@ func TestRunStatuslineDoesNotOverwriteSnapshotWithEmptyInput(t *testing.T) {
 				return b
 			}
 			before := statusline(string(payload), now)
-			snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, os.Getenv("CLAUDE_CONFIG_DIR"))
+			snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, os.Getenv("CLAUDE_CONFIG_DIR"))
 			if !ok || len(snap.Limits) != 2 || snap.Model == nil || snap.Session == nil || snap.Session.ID == nil || snap.Session.ContextUsedPct == nil {
 				t.Fatalf("snapshot of the payload = %+v, %v; want its limits, model, session, and context", snap, ok)
 			}
@@ -158,13 +161,13 @@ func TestRunStatuslinePreservesSnapshotLimitsWhenLivePayloadOmitsThem(t *testing
 		[]string{"--template", "{claude.model} {claude.5h.pct}", "--no-color"},
 		strings.NewReader(input),
 		&out,
-		now,
+		stoppedAt(now),
 	)
 	if code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
@@ -245,14 +248,14 @@ func TestRunStatuslineDoesNotPreserveResetLimits(t *testing.T) {
 
 	input := `{"session_id":"session-1","model":{"id":"claude-test","display_name":"Claude Test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 	if got := strings.TrimSpace(out.String()); got != "--" {
 		t.Errorf("statusline output = %q, want -- (the window already reset)", got)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
@@ -274,18 +277,18 @@ func TestRunStatuslinePreservesOnlyRunningLimits(t *testing.T) {
 
 	input := `{"session_id":"session-1","model":{"id":"claude-test","display_name":"Claude Test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
 	if len(snap.Limits) != 1 || snap.Limits[0].Window != schema.WindowWeekly {
 		t.Fatalf("snapshot limits = %+v, want only the weekly window", snap.Limits)
 	}
-	if _, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root); !ok || !got.Equal(observed) {
+	if _, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root); !ok || !got.Equal(observed) {
 		t.Errorf("limits observation = %v, %v, want original %v", got, ok, observed)
 	}
 }
@@ -301,11 +304,11 @@ func TestRunStatuslineDoesNotPreserveLimitsWithoutReset(t *testing.T) {
 
 	input := `{"session_id":"session-1","model":{"id":"claude-test","display_name":"Claude Test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
@@ -326,11 +329,11 @@ func TestRunStatuslineDoesNotPreserveLimitsAcrossBackends(t *testing.T) {
 
 	input := `{"session_id":"session-1","model":{"id":"claude-test","display_name":"Claude Test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.model}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.model}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
@@ -354,15 +357,15 @@ func TestRunStatuslinePreservedLimitsKeepOriginalObservation(t *testing.T) {
 
 	input := `{"session_id":"session-1","model":{"id":"claude-test","display_name":"Claude Test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok || len(snap.Limits) != 1 || snap.Limits[0].UsedPct == nil || *snap.Limits[0].UsedPct != 42 {
 		t.Fatalf("snapshot after preserve = %+v, %v", snap, ok)
 	}
-	_, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	_, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("rewritten snapshot lost its limits observation time")
 	}
@@ -383,11 +386,11 @@ func TestRunStatuslineDropsPreservedLimitsPastMaxAge(t *testing.T) {
 
 	input := `{"session_id":"session-1","model":{"id":"claude-test","display_name":"Claude Test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
@@ -404,13 +407,13 @@ func TestRunStatuslineSnapshotRecordsRoot(t *testing.T) {
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
 	input := `{"session_id":"session-1","model":{"id":"claude-test","display_name":"Claude Test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.model}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.model}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
-	if _, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root); !ok {
+	if _, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root); !ok {
 		t.Fatal("snapshot not served to the root it was observed from")
 	}
-	if _, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, t.TempDir()); ok {
+	if _, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, t.TempDir()); ok {
 		t.Error("snapshot served to a run against another config root")
 	}
 }
@@ -428,7 +431,7 @@ func TestRunStatuslinePreservedLimitsKeepObservedAtAndReproject(t *testing.T) {
 	live := fmt.Sprintf(`{"session_id":"s","model":{"id":"claude-test"},"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":%d}}}`, resets.Unix())
 	later := `{"session_id":"s","model":{"id":"claude-test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(live), &out, t0); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(live), &out, stoppedAt(t0)); code != 0 {
 		t.Fatalf("live exit = %d", code)
 	}
 	observed := t0.Local().Format(time.RFC3339) // as the collector stamps it, in the runner's zone
@@ -436,10 +439,10 @@ func TestRunStatuslinePreservedLimitsKeepObservedAtAndReproject(t *testing.T) {
 	// 10 minutes later, no limits in the payload: the window is carried with
 	// its original observation and projected from it (still 60 min in).
 	t1 := t0.Add(10 * time.Minute)
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(later), &out, t1); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(later), &out, stoppedAt(t1)); code != 0 {
 		t.Fatalf("carry exit = %d", code)
 	}
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, t1, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, t1, nil, root)
 	if !ok || len(snap.Limits) != 1 {
 		t.Fatalf("snapshot after carry = %+v, %v", snap, ok)
 	}
@@ -454,10 +457,10 @@ func TestRunStatuslinePreservedLimitsKeepObservedAtAndReproject(t *testing.T) {
 	// 61 minutes after the observation it is older than Claude's stale
 	// threshold: the window is still carried, the figures are withheld.
 	t2 := t0.Add(61 * time.Minute)
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(later), &out, t2); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(later), &out, stoppedAt(t2)); code != 0 {
 		t.Fatalf("stale exit = %d", code)
 	}
-	snap, ok = cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, t2, root)
+	snap, ok = cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, t2, nil, root)
 	if !ok || len(snap.Limits) != 1 {
 		t.Fatalf("snapshot after stale carry = %+v, %v", snap, ok)
 	}
@@ -490,6 +493,102 @@ func subscriptionStatuslineEnv(t *testing.T) string {
 	}
 	t.Setenv("CODEX_HOME", t.TempDir())
 	return isolateClaudeRoot(t)
+}
+
+// stoppedAt is a clock that stands at now, for a run that takes no time.
+func stoppedAt(now time.Time) func() time.Time {
+	return func() time.Time { return now }
+}
+
+// readerFunc is an io.Reader calling itself.
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
+// A session whose statusline takes a while — a big transcript, a busy machine
+// — finds the snapshot another session saved after it started: that newer
+// reading is no reading from the future, so it is shown, and saved again, over
+// this session's older one, and it reaches the status.json written next. Only
+// what is after the clock's time by the time it is read comes from a clock
+// since set back (#595).
+func TestRunStatuslineKeepsReadingSavedWhileItRan(t *testing.T) {
+	const template = "{claude.wk.pct}"
+	started := time.Date(2026, 7, 4, 12, 0, 0, 0, time.Local)
+	payload := func(session, rest string, responded time.Time) string {
+		return `{"session_id":"` + session + `","model":{"id":"claude-test"},"transcript_path":"` +
+			filepath.ToSlash(transcriptRespondedAt(t, responded)) + `"` + rest + `}`
+	}
+	weekly := func(used int) string {
+		return fmt.Sprintf(`,"rate_limits":{"seven_day":{"used_percentage":%d,"resets_at":%d}}`, used, started.Add(48*time.Hour).Unix())
+	}
+	for _, c := range []struct {
+		name   string
+		limits string        // this session's, in the payload
+		saved  time.Duration // when the other session saves 90% used, after this one started
+		read   time.Duration // the clock's time from then on, after this one started
+		want   string        // the headroom shown
+	}{
+		{"within the slack", weekly(20), 1300 * time.Millisecond, 1500 * time.Millisecond, "10%"},
+		{"past the slack", weekly(20), 3300 * time.Millisecond, 3500 * time.Millisecond, "10%"},
+		{"past the slack, without limits here", "", 3300 * time.Millisecond, 3500 * time.Millisecond, "10%"},
+		{"long past it", weekly(20), time.Minute, time.Minute, "10%"},
+		{"by a clock since set back", weekly(20), time.Hour, time.Second, "80%⚠"}, // its own, three hours old
+		{"by a clock since set back, without limits here", "", time.Hour, time.Second, "--"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := subscriptionStatuslineEnv(t)
+			now := started
+			clock := func() time.Time { return now }
+			run := func(stdin io.Reader, clock func() time.Time) string {
+				var out strings.Builder
+				if code := runStatuslineWithIO([]string{"--template", template, "--no-color"}, stdin, &out, clock); code != 0 {
+					t.Fatalf("exit = %d", code)
+				}
+				return strings.TrimSpace(out.String())
+			}
+
+			input := strings.NewReader(payload("slow", c.limits, started.Add(-3*time.Hour)))
+			other := false
+			got := run(readerFunc(func(b []byte) (int, error) {
+				if !other { // this session has started, and read nothing yet
+					other = true
+					saved := started.Add(c.saved)
+					run(strings.NewReader(payload("other", weekly(90), saved)), stoppedAt(saved))
+					if err := os.Remove(filepath.Join(os.Getenv("TACHO_CACHE_DIR"), "status.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						t.Fatal(err)
+					}
+					now = started.Add(c.read)
+				}
+				return input.Read(b)
+			}), clock)
+			if got != c.want {
+				t.Errorf("line = %s, want %s", got, c.want)
+			}
+
+			show := func(what string, tool schema.Tool) {
+				t.Helper()
+				s := schema.Status{Tools: []schema.Tool{tool}}
+				if got := render.Template(template, s, now, render.Style{}); got != c.want {
+					t.Errorf("%s = %s, want %s", what, got, c.want)
+				}
+			}
+			snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
+			if !ok {
+				t.Fatal("no snapshot")
+			}
+			show("snapshot", *snap)
+			// Another renderer that started with the slow session, as its own
+			// first status.json is written.
+			s := core.Status(core.Options{Now: started, Clock: clock})
+			show("status", s.Tools[0])
+			stampStatusCache(t, now)
+			cached, ok := cache.ReadStatus(cache.StatusTTL, started, clock, core.Roots(core.Options{}))
+			if !ok {
+				t.Fatal("status.json isn't served, though it was written before the clock's time")
+			}
+			show("status.json", cached.Tools[0])
+		})
+	}
 }
 
 // stampStatusCache sets status.json's modification time to at. A test that
@@ -534,14 +633,14 @@ func TestRunStatuslineOlderPayloadDoesNotRollBackLimits(t *testing.T) {
 	input := fmt.Sprintf(`{"session_id":"idle","transcript_path":%q,"model":{"id":"claude-test"},"rate_limits":{"seven_day":{"used_percentage":89,"resets_at":%d}}}`,
 		transcriptRespondedAt(t, now.Add(-3*time.Hour)), now.Add(time.Hour).Unix())
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct} {claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct} {claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 	if got := strings.TrimSpace(out.String()); got != "8% 94%" {
 		t.Errorf("statusline output = %q, want the newer weekly and the carried 5h (8%% 94%%)", got)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok {
 		t.Fatal("snapshot was not written")
 	}
@@ -578,7 +677,7 @@ func TestRunStatuslineFutureCarriedLimitsDoNotWin(t *testing.T) {
 			input := fmt.Sprintf(`{"session_id":"s","transcript_path":%q,"model":{"id":"claude-test"},"rate_limits":{"seven_day":{"used_percentage":89,"resets_at":%d}}}`,
 				transcriptRespondedAt(t, now.Add(-time.Minute)), now.Add(time.Hour).Unix())
 			var out bytes.Buffer
-			if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+			if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 				t.Fatalf("runStatuslineWithIO exit = %d", code)
 			}
 			if got := strings.TrimSpace(out.String()); got != "11%" {
@@ -599,13 +698,13 @@ func TestRunStatuslineNewerPayloadReplacesLimits(t *testing.T) {
 	input := fmt.Sprintf(`{"session_id":"active","transcript_path":%q,"model":{"id":"claude-test"},"rate_limits":{"seven_day":{"used_percentage":3,"resets_at":%d}}}`,
 		transcriptRespondedAt(t, now.Add(-5*time.Second)), now.Add(time.Hour).Unix())
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 	if got := strings.TrimSpace(out.String()); got != "97%" {
 		t.Errorf("statusline output = %q, want the newer reading (97%%)", got)
 	}
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok || len(snap.Limits) != 1 || *snap.Limits[0].UsedPct != 3 {
 		t.Fatalf("snapshot after a newer, lower reading = %+v, %v", snap, ok)
 	}
@@ -627,14 +726,14 @@ func TestRunStatuslineCarriesWindowsThePayloadLacks(t *testing.T) {
 
 	input := fmt.Sprintf(`{"session_id":"s","model":{"id":"claude-test"},"rate_limits":{"seven_day":{"used_percentage":51,"resets_at":%d}}}`, now.Add(72*time.Hour).Unix())
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct} {claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct} {claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 	if got := strings.TrimSpace(out.String()); got != "49% 70%" {
 		t.Errorf("statusline output = %q, want the live weekly and the carried 5h (49%% 70%%)", got)
 	}
 
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok || len(snap.Limits) != 2 || snap.Limits[0].Window != schema.WindowFiveHour || snap.Limits[1].Window != schema.WindowWeekly {
 		t.Fatalf("snapshot = %+v, %v, want the 5h then the weekly window (ascending window_minutes)", snap, ok)
 	}
@@ -644,7 +743,7 @@ func TestRunStatuslineCarriesWindowsThePayloadLacks(t *testing.T) {
 			t.Errorf("%s observed = %v, %v, want %v", snap.Limits[i].Window, got, ok, want)
 		}
 	}
-	if _, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root); !ok || !got.Equal(carriedAt) {
+	if _, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root); !ok || !got.Equal(carriedAt) {
 		t.Errorf("limits observation = %v, %v, want the older window's %v", got, ok, carriedAt)
 	}
 }
@@ -663,10 +762,10 @@ func TestRunStatuslineDatesCarriedWindowWithoutReadableObservation(t *testing.T)
 
 	input := `{"session_id":"s","model":{"id":"claude-test"}}`
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
-	_, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	_, _, got, ok := cache.ReadSnapshotLimits(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root)
 	if !ok || !got.Equal(observed) {
 		t.Errorf("limits observation = %v, %v, want the snapshot's %v (not re-stamped)", got, ok, observed)
 	}
@@ -676,7 +775,7 @@ func TestRunStatuslineDatesCarriedWindowWithoutReadableObservation(t *testing.T)
 func snapshotUsed(t *testing.T, now time.Time, root string) map[string]float64 {
 	t.Helper()
 	used := map[string]float64{}
-	if snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root); ok {
+	if snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, nil, root); ok {
 		for _, l := range snap.Limits {
 			used[l.Window] = *l.UsedPct
 		}
@@ -705,7 +804,7 @@ func TestRunStatuslineLeavesLockedSnapshot(t *testing.T) {
 	input := fmt.Sprintf(`{"session_id":"a","transcript_path":%q,"model":{"id":"claude-test"},"rate_limits":{"seven_day":{"used_percentage":91,"resets_at":%d}}}`,
 		transcriptRespondedAt(t, now.Add(-5*time.Minute)), resets.Unix())
 	var out bytes.Buffer
-	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 	if got := strings.TrimSpace(out.String()); got != "9%" {
@@ -729,7 +828,7 @@ func TestRunStatuslineKeepsOrderWithinSecond(t *testing.T) {
 		input := fmt.Sprintf(`{"session_id":"s","transcript_path":%q,"model":{"id":"claude-test"},"rate_limits":{"seven_day":{"used_percentage":%d,"resets_at":%d}}}`,
 			transcriptRespondedAt(t, at), used, resets.Unix())
 		var out bytes.Buffer
-		if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+		if code := runStatuslineWithIO([]string{"--template", "{claude.wk.pct}", "--no-color"}, strings.NewReader(input), &out, stoppedAt(now)); code != 0 {
 			t.Fatalf("runStatuslineWithIO exit = %d", code)
 		}
 	}
@@ -764,7 +863,7 @@ func fixtureStatusline(t *testing.T, now time.Time, args ...string) string {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := runStatuslineWithIO(append(args, "--no-color"), bytes.NewReader(input), &out, now); code != 0 {
+	if code := runStatuslineWithIO(append(args, "--no-color"), bytes.NewReader(input), &out, stoppedAt(now)); code != 0 {
 		t.Fatalf("runStatuslineWithIO exit = %d", code)
 	}
 	return strings.TrimSpace(out.String())

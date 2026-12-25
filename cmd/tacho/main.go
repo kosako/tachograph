@@ -664,10 +664,11 @@ func watchStatus(now time.Time) (schema.Status, config.Config) {
 // Code pipes in, snapshots it so other renderers can reuse the rate limits
 // (the piggyback design from issue #4), and prints one templated line.
 func runStatusline(args []string) int {
-	return runStatuslineWithIO(args, os.Stdin, os.Stdout, time.Now())
+	return runStatuslineWithIO(args, os.Stdin, os.Stdout, time.Now)
 }
 
-func runStatuslineWithIO(args []string, stdin io.Reader, stdout io.Writer, now time.Time) int {
+func runStatuslineWithIO(args []string, stdin io.Reader, stdout io.Writer, clock func() time.Time) int {
+	now := clock()
 	fs := flag.NewFlagSet("statusline", flag.ContinueOnError)
 	tmplFlag := fs.String("template", "", "override the statusline template")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
@@ -681,7 +682,7 @@ func runStatuslineWithIO(args []string, stdin io.Reader, stdout io.Writer, now t
 	if tmpl == "" {
 		tmpl = loadTemplate()
 	}
-	s := core.Statusline(core.Options{Now: now}, input, core.StatuslineNeeds{
+	s := core.Statusline(core.Options{Now: now, Clock: clock}, input, core.StatuslineNeeds{
 		SessionTree: render.ShowsSessionTree(tmpl),
 		DailyTotals: render.ShowsDailyTotals(tmpl),
 	})

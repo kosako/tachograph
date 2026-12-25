@@ -80,7 +80,7 @@ func TestUnexpectedArgumentsWarnWhereAnotherProgramRuns(t *testing.T) {
 		run  func() int
 	}{
 		{"statusline", func() int {
-			return runStatuslineWithIO([]string{"--no-color", "extra"}, strings.NewReader(`{}`), &strings.Builder{}, time.Now())
+			return runStatuslineWithIO([]string{"--no-color", "extra"}, strings.NewReader(`{}`), &strings.Builder{}, time.Now)
 		}},
 		{"swiftbar", func() int { return runSwiftbar([]string{"extra"}) }},
 	} {

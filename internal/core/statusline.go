@@ -42,9 +42,7 @@ func Statusline(opts Options, input []byte, needs StatuslineNeeds) schema.Status
 
 // statusline is Statusline with the snapshot's lock passed in, for tests.
 func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(tool string) (func(), error)) schema.Status {
-	if opts.Now.IsZero() {
-		opts.Now = time.Now()
-	}
+	opts = opts.timed()
 	claudeT := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now, StatuslineInput: input})
 	// The live payload carries no cumulative tokens; count them over the
 	// session's main and subagent / workflow transcripts, and total today's
@@ -56,7 +54,7 @@ func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(too
 		// The snapshot belongs to the config root this payload was observed
 		// from (#321); the payload names none, so resolve it as Status does.
 		root := Roots(opts)[schema.ToolClaudeCode]
-		writeStatuslineSnapshot(&claudeT, opts.Now, root, lock)
+		writeStatuslineSnapshot(&claudeT, opts.Now, opts.Clock, root, lock)
 	}
 	s := statuslineRows(opts, needs)
 	for i := range s.Tools {
@@ -111,13 +109,13 @@ func shouldWriteStatuslineSnapshot(input []byte, t schema.Tool) bool {
 // roll back what the holder saves; the next run saves again. A system without
 // a file lock saves unlocked, keeping the narrow race, or nothing would ever
 // be saved there.
-func writeStatuslineSnapshot(t *schema.Tool, now time.Time, root string, lock func(tool string) (func(), error)) {
+func writeStatuslineSnapshot(t *schema.Tool, now time.Time, clock func() time.Time, root string, lock func(tool string) (func(), error)) {
 	unlock, err := lock(t.Tool)
 	if err == nil {
 		defer unlock()
 	}
 	save := err == nil || errors.Is(err, errors.ErrUnsupported)
-	limitsObserved := mergeSnapshotLimits(t, now, root)
+	limitsObserved := mergeSnapshotLimits(t, now, clock, root)
 	AddProjections(t, now) // the statusline row bypasses Status's assemble for Claude (#295)
 	if save {
 		_ = cache.WriteSnapshot(*t, limitsObserved, root)
@@ -135,10 +133,11 @@ func writeStatuslineSnapshot(t *schema.Tool, now time.Time, root string, lock fu
 // null by the collector contract (#186). It returns when the tool's limits
 // were originally observed — the oldest of their windows' observations, zero
 // when the tool ends up without limits — so the snapshot rewrite can't
-// re-stamp old limits as fresh.
-func mergeSnapshotLimits(t *schema.Tool, now time.Time, root string) time.Time {
+// re-stamp old limits as fresh. A snapshot another session saved since now, up
+// to the clock's time, is as good as any (#595).
+func mergeSnapshotLimits(t *schema.Tool, now time.Time, clock func() time.Time, root string) time.Time {
 	if t.Backend == schema.BackendSubscription {
-		carried, backend, observed, ok := cache.ReadSnapshotLimits(t.Tool, cache.SnapshotMaxAge, now, root)
+		carried, backend, observed, ok := cache.ReadSnapshotLimits(t.Tool, cache.SnapshotMaxAge, now, clock, root)
 		if ok && backend == schema.BackendSubscription {
 			t.Limits = MergeLimits(t.Limits, datedLimits(RunningLimits(carried, now), observed))
 		}

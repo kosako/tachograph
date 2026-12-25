@@ -117,7 +117,7 @@ func TestMergeSnapshotLimitsDoesNotCarryFutureSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := schema.Tool{Tool: schema.ToolClaudeCode, Backend: schema.BackendSubscription}
-	mergeSnapshotLimits(&live, now, claudeRoot)
+	mergeSnapshotLimits(&live, now, nil, claudeRoot)
 	if len(live.Limits) != 0 {
 		t.Errorf("Limits = %+v, want none carried from a future snapshot", live.Limits)
 	}

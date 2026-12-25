@@ -119,7 +119,7 @@ func TestReportStatusCache(t *testing.T) {
 		if !strings.Contains(out, c.want) {
 			t.Errorf("%s:\n%s\nwant %q", c.name, out, c.want)
 		}
-		_, served := cache.ReadStatus(cache.StatusTTL, now, roots)
+		_, served := cache.ReadStatus(cache.StatusTTL, now, nil, roots)
 		if fresh := strings.Contains(out, ", fresh)"); fresh != served {
 			t.Errorf("%s: doctor says fresh %v, ReadStatus serves %v:\n%s", c.name, fresh, served, out)
 		}
@@ -147,7 +147,7 @@ func TestReportStatusCacheWithoutConfigDirs(t *testing.T) {
 	if want := "but not used — this run's Claude Code and Codex config dirs can't be resolved"; !strings.Contains(out, want) {
 		t.Errorf("got:\n%s\nwant %q", out, want)
 	}
-	if _, served := cache.ReadStatus(cache.StatusTTL, now, roots); served {
+	if _, served := cache.ReadStatus(cache.StatusTTL, now, nil, roots); served {
 		t.Error("ReadStatus served a status cache with no roots")
 	}
 }
