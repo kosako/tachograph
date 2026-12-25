@@ -488,9 +488,9 @@ func claudeDays(root string, from, to time.Time, prices pricing.Table, models Mo
 
 // claudeFileDays sums one transcript's entries within [from, to) into days,
 // keyed by local calendar day, recording counted responses in that day's set
-// of seen so the caller can dedup across files, and their models in models. A read failure is an error: a
-// transcript that was listed but can't be read means the totals are unknown,
-// not smaller.
+// of seen so the caller can dedup across files, and their models in models. A
+// read failure is an error: a transcript that was listed but can't be read
+// means the totals are unknown, not smaller.
 func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen map[string]claude.UsageSet, days map[string]Totals, models Models) error {
 	return eachUsageLine(path, func(line claude.TranscriptLine) {
 		day, ok := dayIn(line.Timestamp, from, to)
