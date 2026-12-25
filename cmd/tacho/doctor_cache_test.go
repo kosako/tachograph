@@ -126,6 +126,47 @@ func TestReportStatusCache(t *testing.T) {
 	}
 }
 
+// The clock can move on, or be set back, between doctor's start and its reading of
+// status.json: the file's day is told apart from the one the run began on, which
+// is what the readers compare it with, and its age from the time it was read at
+// (#595).
+func TestReportStatusCacheWhileTheClockMoves(t *testing.T) {
+	at := func(day, hour, min, sec int) time.Time { return time.Date(2026, 7, day, hour, min, sec, 0, time.Local) }
+	for _, c := range []struct {
+		name                 string
+		start, written, read time.Time
+		want                 string
+	}{
+		{"past midnight", at(3, 23, 59, 58), at(4, 0, 0, 2), at(4, 0, 0, 5),
+			"present (modified 3s ago) but not used — its daily totals are for 2026-07-04, which began " + at(4, 0, 0, 0).Format(time.RFC3339) +
+				", not today, 2026-07-03, which began " + at(3, 0, 0, 0).Format(time.RFC3339)},
+		{"written since the start", at(3, 12, 0, 0), at(3, 12, 0, 5), at(3, 12, 0, 12), "present (modified 7s ago, fresh)"},
+		{"written before the start", at(3, 12, 0, 0), at(3, 11, 59, 55), at(3, 12, 0, 12), "present (modified 5s ago, fresh)"},
+		{"set back since the start", at(3, 12, 0, 0), at(3, 11, 59, 55), at(3, 11, 0, 0), "present (modified in the future, not used)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TACHO_CACHE_DIR", dir)
+			roots := core.Roots(core.Options{})
+			if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: c.written.Format(time.RFC3339)}, roots); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(filepath.Join(dir, "status.json"), c.written, c.written); err != nil {
+				t.Fatal(err)
+			}
+			clock := func() time.Time { return c.read }
+			out := capture(t, &os.Stdout, func() { reportStatusCache(c.start, clock) })
+			if !strings.Contains(out, c.want) {
+				t.Errorf("got:\n%s\nwant %q", out, c.want)
+			}
+			_, served := cache.ReadStatus(cache.StatusTTL, c.start, clock, roots)
+			if fresh := strings.Contains(out, ", fresh)"); fresh != served {
+				t.Errorf("doctor says fresh %v, ReadStatus serves %v:\n%s", fresh, served, out)
+			}
+		})
+	}
+}
+
 // A run that resolves no config dir (no CLAUDE_CONFIG_DIR, CODEX_HOME, or
 // home) matches no status cache, not even the one it just wrote: doctor says
 // so rather than blaming another profile (#446).
