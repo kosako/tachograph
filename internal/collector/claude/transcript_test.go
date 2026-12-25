@@ -20,7 +20,7 @@ import (
 func TestLastUsageLine(t *testing.T) {
 	for _, c := range lastUsageLineCases() {
 		t.Run(c.name, func(t *testing.T) {
-			got, _, ok := lastUsageLine([]byte(c.in), time.Time{})
+			got, _, ok := lastUsageLine([]byte(c.in), time.Now(), false)
 			if ok != (c.want != "") || got.Timestamp != c.want {
 				t.Errorf("lastUsageLine = %q, %v, want %q", got.Timestamp, ok, c.want)
 			}
@@ -193,26 +193,26 @@ func TestLastUsageLineOf(t *testing.T) {
 			if err := os.WriteFile(path, []byte(c.in), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			got, _, ok, err := lastUsageLineOf(path, nil)
+			got, _, ok, err := lastUsageLineOf(path, time.Now, false)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if ok != (c.want != "") || got.Timestamp != c.want {
 				t.Errorf("lastUsageLineOf = %q, %v, want %q", got.Timestamp, ok, c.want)
 			}
-			whole, _, wholeOK := lastUsageLine([]byte(c.in), time.Time{})
+			whole, _, wholeOK := lastUsageLine([]byte(c.in), time.Now(), false)
 			if ok != wholeOK || got.Timestamp != whole.Timestamp {
 				t.Errorf("lastUsageLineOf = %q, %v, but lastUsageLine over the whole file = %q, %v", got.Timestamp, ok, whole.Timestamp, wholeOK)
 			}
 		})
 	}
 
-	if _, _, _, err := lastUsageLineOf(filepath.Join(t.TempDir(), "missing.jsonl"), nil); !errors.Is(err, fs.ErrNotExist) {
+	if _, _, _, err := lastUsageLineOf(filepath.Join(t.TempDir(), "missing.jsonl"), time.Now, false); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("lastUsageLineOf(missing) error = %v, want not exist", err)
 	}
 	// A directory's size reads as 0 on some systems (Windows): still a
 	// failure to read, not a transcript without usage.
-	if _, _, ok, err := lastUsageLineOf(t.TempDir(), nil); err == nil {
+	if _, _, ok, err := lastUsageLineOf(t.TempDir(), time.Now, false); err == nil {
 		t.Errorf("lastUsageLineOf(directory) = %v, nil, want an error", ok)
 	}
 }

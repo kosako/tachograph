@@ -46,6 +46,11 @@ func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(too
 		opts.Now = time.Now()
 	}
 	claudeT := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now, Clock: opts.Clock, StatuslineInput: input})
+	if len(input) == 0 && claudeT.Stale {
+		// Without a payload the row is the transcripts', whose session is only
+		// the most recently observed one, as in Status (#235).
+		dropSessionScope(&claudeT)
+	}
 	// The live payload carries no cumulative tokens; count them over the
 	// session's main and subagent / workflow transcripts, and total today's
 	// portion so {claude.*.session.today} works (#262, #375).
@@ -128,7 +133,7 @@ func writeStatuslineSnapshot(t *schema.Tool, now time.Time, clock func() time.Ti
 	}
 	save := err == nil || errors.Is(err, errors.ErrUnsupported)
 	limitsObserved := mergeSnapshotLimits(t, now, clock, root)
-	AddProjections(t, now, clock) // the statusline row bypasses Status's assemble for Claude (#295)
+	AddProjections(t, now) // the statusline row bypasses Status's assemble for Claude (#295)
 	if save {
 		_ = cache.WriteSnapshot(*t, limitsObserved, root)
 	}

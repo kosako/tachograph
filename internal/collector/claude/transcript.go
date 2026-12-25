@@ -130,17 +130,20 @@ const syntheticModel = "<synthetic>"
 //
 // A response from the future (schema.FromFuture) at read, the time b was read
 // at, is the one only when b holds no other that can be dated, and future is
-// then set (#601). With a zero read none is taken for one.
-func lastUsageLine(b []byte, read time.Time) (last TranscriptLine, future, ok bool) {
+// then set (#601). With dated, for a caller that has no use for one that can't
+// be, neither is that taken while b holds any other.
+func lastUsageLine(b []byte, read time.Time, dated bool) (last TranscriptLine, future, ok bool) {
 	for {
 		i := bytes.LastIndexByte(b, '\n')
 		if line, is := usageLine(b[i+1:]); is && line.Message.Model != syntheticModel {
 			ts, err := time.Parse(time.RFC3339Nano, line.Timestamp)
-			ahead := err == nil && !read.IsZero() && schema.FromFuture(ts, read)
-			if !ahead && (err == nil || !ok) {
+			switch {
+			case err != nil && ok: // whatever else there is comes first
+			case err != nil && dated:
+				last, ok = line, true
+			case err != nil || !schema.FromFuture(ts, read):
 				return line, false, true
-			}
-			if !ok {
+			case !future:
 				last, future, ok = line, true, true
 			}
 		}
@@ -159,17 +162,11 @@ const transcriptTailBytes = 256 << 10
 // file from its end, a larger part each time until the line is found or the
 // whole file has been read: a long session's transcript grows to hundreds of
 // megabytes, and its last response is almost always near the end (#581). clock
-// tells the time each part was read at; nil is lastUsageLine's zero read. A part
+// tells the time each part was read at. A part
 // whose responses are all from the future is the last one read: any before them
 // are older observations, and looking for one would read the transcript whole,
 // on every run, until the clock caught up with it (#601).
-func lastUsageLineOf(path string, clock func() time.Time) (last TranscriptLine, future, ok bool, err error) {
-	lastIn := func(b []byte) (TranscriptLine, bool, bool) {
-		if clock == nil {
-			return lastUsageLine(b, time.Time{})
-		}
-		return lastUsageLine(b, clock())
-	}
+func lastUsageLineOf(path string, clock func() time.Time, dated bool) (last TranscriptLine, future, ok bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return last, false, false, err
@@ -186,7 +183,7 @@ func lastUsageLineOf(path string, clock func() time.Time) (last TranscriptLine, 
 		if err != nil {
 			return last, false, false, err
 		}
-		last, future, ok = lastIn(b)
+		last, future, ok = lastUsageLine(b, clock(), dated)
 		return last, future, ok, nil
 	}
 	for size := int64(transcriptTailBytes); ; size *= 4 {
@@ -201,7 +198,7 @@ func lastUsageLineOf(path string, clock func() time.Time) (last TranscriptLine, 
 			// The first line is most likely cut; the next, larger part has it whole.
 			_, b, _ = bytes.Cut(b, []byte("\n"))
 		}
-		if last, future, ok = lastIn(b); ok || off == 0 {
+		if last, future, ok = lastUsageLine(b, clock(), dated); ok || off == 0 {
 			return last, future, ok, nil
 		}
 	}

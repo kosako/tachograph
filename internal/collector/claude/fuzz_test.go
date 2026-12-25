@@ -59,7 +59,7 @@ func FuzzStatusline(f *testing.F) {
 			t.Skip("names a transcript other than the seed's")
 		}
 		vars := fuzzEnvs[int(env)%len(fuzzEnvs)]
-		fromStatusline(Options{Now: now, StatuslineInput: input, Getenv: func(k string) string { return vars[k] }})
+		fromStatusline(Options{Now: now, Clock: func() time.Time { return now }, StatuslineInput: input, Getenv: func(k string) string { return vars[k] }})
 	})
 }
 
@@ -78,6 +78,7 @@ func FuzzUsageLines(f *testing.F) {
 	for _, c := range eachCallCases() {
 		f.Add([]byte(c.line()))
 	}
+	noFuture := time.Unix(1<<40, 0) // after any date a line can carry
 	f.Fuzz(func(t *testing.T, b []byte) {
 		var responses []TranscriptLine
 		if err := EachUsageLine(bytes.NewReader(b), func(l TranscriptLine) {
@@ -88,7 +89,7 @@ func FuzzUsageLines(f *testing.F) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		last, _, ok := lastUsageLine(b, time.Time{})
+		last, _, ok := lastUsageLine(b, noFuture, false)
 		if ok != (len(responses) > 0) {
 			t.Fatalf("lastUsageLine found a line: %v, EachUsageLine visited %d responses", ok, len(responses))
 		}

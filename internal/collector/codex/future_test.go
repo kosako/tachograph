@@ -177,6 +177,13 @@ func TestCollectFutureReadingsBoundTheReading(t *testing.T) {
 		{"none found, windows too old to use", []string{turn(ahead) + usage(ahead, 45), turn(ahead-7*time.Hour) + output(ahead-6*time.Hour) + usage(ahead-time.Minute, 30)}, ahead, nil, 45, -1},
 		{"windows older than those found", []string{turn(ahead) + limits(ahead-time.Hour, 40) + usage(ahead, 45), limits(ahead-3*time.Hour, 20) + output(ahead-2*time.Hour) + usage(ahead-time.Minute, 30)}, ahead, nil, 45, 40},
 		{"windows out of the tail", []string{turn(ahead) + usage(ahead, 45), turn(ahead-time.Hour) + limits(ahead-time.Hour, 30) + output(ahead-time.Minute)}, ahead, []int64{2 * tailBytes}, 45, 30},
+		{"one last written today, its turn out of the tail", []string{latest, turn(ahead-2*time.Hour) + output(ahead-time.Hour) + limits(ahead-time.Minute, 30)}, -time.Minute, nil, 40, 40},
+		{"windows out of the tail of a better one", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Hour) + turn(-time.Minute) + usage(-time.Minute, 95)}, ahead, []int64{2 * tailBytes}, 95, 90},
+		{"windows out of the tail of a better one, last written today", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Hour) + turn(-time.Minute) + usage(-time.Minute, 95)}, -time.Minute, []int64{2 * tailBytes}, 95, 90},
+		{"windows too old for a better one", []string{latest, limits(-7*time.Hour, 90) + output(-6*time.Hour) + turn(-time.Minute) + usage(-time.Minute, 95)}, ahead, nil, 95, -1},
+		{"windows out of the tail, those in it from the future", []string{turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Hour) + turn(-time.Minute) + limits(ahead, 40) + usage(-time.Minute, 95)}, 0, []int64{2 * tailBytes}, 95, 90},
+		{"none before those from the future", []string{turn(-7*time.Hour) + output(-6*time.Hour) + turn(-time.Minute) + limits(ahead, 40) + usage(-time.Minute, 95)}, 0, nil, 95, -1},
+		{"windows of another, those in its tail from the future", []string{turn(-time.Minute) + usage(-time.Minute, 95), limits(-time.Hour, 90) + output(-time.Hour) + limits(ahead, 40)}, 0, nil, 95, -1}, // not looked for
 		{"no limits at all", []string{output(ahead-time.Minute) + turn(ahead) + tcLine(ts(ahead), 45)}, 0, nil, 45, -1},
 		{"after one that is not from the future", []string{turn(-time.Minute) + limits(-time.Minute, 90), turn(ahead-2*time.Hour) + output(ahead-time.Hour) + limits(ahead, 40)}, ahead, nil, 90, 90},
 		{"one that is not, the turn out of the tail", []string{latest, turn(-2*time.Hour) + output(-time.Hour) + limits(-time.Minute, 90)}, ahead, []int64{all}, 90, 90},

@@ -87,6 +87,9 @@ type reading struct {
 	future bool
 }
 
+// current reports whether there is an r and it is not from the future.
+func (r *reading) current() bool { return r != nil && !r.future }
+
 // supersedes reports whether r is to be taken in place of cur, a reading from
 // another rollout. Either can be nil: not found.
 func (r *reading) supersedes(cur *reading) bool {
@@ -163,14 +166,14 @@ type pick struct {
 // windows, don't make every rollout get read.
 //
 // A token_count from the future is taken only for want of another, and until
-// there is one no file is skipped: its date says nothing about theirs. It does
-// about those last written in the future too, so what bounds the reading of a
-// file otherwise bounds theirs (#601).
+// there is one no file is skipped: its date says nothing about theirs. Only one
+// last written in the future too is read no further for a token_count than
+// others are, once there is a session: it most likely holds no other (#601).
 func pickSession(dir string, clock func() time.Time) pick {
 	files, listErr := rolloutsByMtime(dir)
 	acc := pick{sawFile: len(files) > 0, listErr: listErr}
 	for _, f := range files {
-		var session *reading    // what f has to better
+		search := acc.tc == nil // f may hold a session to show, wherever it is
 		var limCutoff time.Time // windows from before it are of no use
 		if acc.tc != nil {
 			info, err := os.Stat(f.Path)
@@ -178,17 +181,16 @@ func pickSession(dir string, clock func() time.Time) pick {
 				acc.readErr = err
 				continue
 			}
-			if !acc.tc.future || schema.FromFuture(info.ModTime(), clock()) {
-				session, limCutoff = acc.tc, limitsFloor(acc.tc.at)
-				if acc.windows != nil && acc.windows.future == acc.tc.future && acc.windows.at.After(limCutoff) {
-					limCutoff = acc.windows.at
-				}
+			limCutoff = limitsFloor(acc.tc.at)
+			if acc.windows != nil && acc.windows.future == acc.tc.future && acc.windows.at.After(limCutoff) {
+				limCutoff = acc.windows.at
 			}
+			search = acc.tc.future && !schema.FromFuture(info.ModTime(), clock())
 			if !acc.tc.future && info.ModTime().Before(acc.tc.at) && info.ModTime().Before(limCutoff) {
 				continue
 			}
 		}
-		found, err := sessionEvents(f.Path, clock, session, limCutoff)
+		found, err := sessionEvents(f.Path, clock, acc.tc, limCutoff, search)
 		if err != nil {
 			acc.readErr = err
 			continue
@@ -266,16 +268,19 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 //
 // session is the token_count the caller has already and this rollout has to
 // better, and cutoff the time before which it has no use for limits; nil and
-// zero when there is neither. The full scan is for the session on display. A
-// rollout that can't better that one is read for its windows alone: what its
-// tail misses is looked for by widening too, until the windows are found or the
-// reading is back past cutoff (#599).
+// zero when there is neither. The full scan is for the session on display:
+// search says to look for its token_count past the tail. A rollout that can't
+// better that one is read for its windows alone: what its tail misses is looked
+// for by widening too, until the windows are found or the reading is back past
+// cutoff (#599).
 //
 // A reading from the future ends the search like any other. One from before the
 // clock ran ahead can be further back, but it is an older observation still, and
 // looking for it would read such a file whole, on every run, until the clock
-// caught up with it (#601).
-func sessionEvents(path string, clock func() time.Time, session *reading, cutoff time.Time) (latest, error) {
+// caught up with it. Windows are looked for past those from the future when the
+// token_count isn't, which has no use for them. Nor does a session from the
+// future say how far back a rollout that betters it is to be read for them (#601).
+func sessionEvents(path string, clock func() time.Time, session *reading, cutoff time.Time, search bool) (latest, error) {
 	size := int64(tailBytes)
 	lines, whole, end, err := tailLines(path, -1, size)
 	if err != nil {
@@ -284,7 +289,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 	found := lastEvents(lines, clock())
 	scan := func() bool {
 		if found.tc == nil {
-			return session == nil
+			return search
 		}
 		return found.turn == nil && found.tc.supersedes(session)
 	}
@@ -294,11 +299,13 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 	widen := func() bool {
 		floor := cutoff
 		if found.tc != nil {
-			if own := limitsFloor(found.tc.at); own.After(floor) {
+			bettered := session != nil && session.future && found.tc.current()
+			if own := limitsFloor(found.tc.at); bettered || own.After(floor) {
 				floor = own
 			}
 		}
-		return found.windows == nil && !reachesBefore(lines, floor) &&
+		missing := found.windows == nil || found.windows.future && found.tc.current()
+		return missing && !reachesBefore(lines, floor) &&
 			(partial || found.account != nil || otherBucketLimits(lines))
 	}
 	for !whole && !scan() && widen() {

@@ -38,7 +38,7 @@ func TestProjectionJSON(t *testing.T) {
 			ResetsAt: rfc(observed.Add(240 * time.Minute)), ObservedAt: rfc(observed)},
 		{Window: schema.WindowFiveHour, WindowMinutes: &mins, UsedPct: fptr(20), ObservedAt: rfc(observed)},
 	}}
-	AddProjections(&tool, now, nil)
+	AddProjections(&tool, now)
 	b, err := json.Marshal(tool)
 	if err != nil {
 		t.Fatal(err)

@@ -84,15 +84,35 @@ func TestStatusWithLogsFromTheFuture(t *testing.T) {
 		t.Errorf("written while the run went on: claude = %+v, codex = %+v, want neither stale", claude, codex)
 	}
 
-	// The statusline reads the transcripts too, when it is given no payload.
+	// Judged as the log is read: observed_at, in whole seconds, is within the
+	// slack of that time, and the more so of a later one.
+	claudeRoot, codexRoot = futureRoots(t, now.Add(schema.ClockSlack+500*time.Millisecond), now.Add(72*time.Hour))
+	_, codex = status(func() time.Time { return now.Add(100 * time.Millisecond) })
+	if !codex.Stale || len(codex.Limits) != 1 || reason(codex.Limits[0]) != schema.ProjectionStale {
+		t.Errorf("a fraction past the slack: codex = %+v, want it stale, its projection too", codex)
+	}
+}
+
+// Without a payload the statusline shows the transcripts' row, and Status's
+// rule for it: a stale one says nothing of a session (#235, #601).
+func TestStatuslineWithoutAPayload(t *testing.T) {
+	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
-		clock time.Time
-		stale bool
-	}{{now, true}, {at, false}} {
-		t.Setenv("TACHO_CACHE_DIR", t.TempDir())
-		opts := Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now, Clock: func() time.Time { return c.clock }}
-		if got := Statusline(opts, nil, StatuslineNeeds{}).Tools[0]; got.Stale != c.stale || got.Model == nil {
-			t.Errorf("statusline without a payload, read at %v: %+v, want a row, stale: %v", c.clock, got, c.stale)
+		name      string
+		at, clock time.Duration // after now
+		stale     bool
+	}{
+		{"from the future", time.Minute, 0, true},
+		{"written while the run went on", time.Minute, time.Minute, false},
+		{"old", -2 * time.Hour, 0, true},
+		{"fresh", -time.Minute, 0, false},
+	} {
+		statuslineEnv(t)
+		claudeRoot, codexRoot := futureRoots(t, now.Add(c.at), now.Add(72*time.Hour))
+		opts := Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now, Clock: func() time.Time { return now.Add(c.clock) }}
+		got := Statusline(opts, nil, StatuslineNeeds{SessionTree: true}).Tools[0]
+		if got.Stale != c.stale || got.Model == nil || (got.Session == nil) != c.stale || (got.Fallback == nil) != c.stale {
+			t.Errorf("%s: claude = %+v, want a row, stale and without a session: %v", c.name, got, c.stale)
 		}
 	}
 }
@@ -103,27 +123,28 @@ func TestStatusWithLogsFromTheFuture(t *testing.T) {
 func TestStaleSnapshotStaysBesideTranscriptFromTheFuture(t *testing.T) {
 	clearClaudeBackendEnv(t)
 	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
-	at := now.Add(time.Minute)
-	claudeRoot, _ := futureRoots(t, at, now)
 	collected := now.Add(-2 * time.Hour)
 	stamp := collected.Format(time.RFC3339)
 	snap := schema.Tool{
 		Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription,
 		CollectedAt: &stamp, Model: &schema.Model{ID: "claude-snapshot"},
 	}
-	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
-	if err := cache.WriteSnapshot(snap, collected, claudeRoot); err != nil {
-		t.Fatal(err)
-	}
 	for _, c := range []struct {
-		name  string
-		clock time.Time
-		model string
+		name      string
+		at, clock time.Duration // after now
+		model     string
 	}{
-		{"from the future", now, "claude-snapshot"},
-		{"written while the run went on", at, "claude-x"},
+		{"from the future", time.Minute, 0, "claude-snapshot"},
+		{"from the future, the clock set back since the run started", -time.Minute, -5 * time.Minute, "claude-snapshot"},
+		{"written while the run went on", time.Minute, time.Minute, "claude-x"},
+		{"old, but later", -90 * time.Minute, 0, "claude-x"},
 	} {
-		got := Status(Options{ClaudeRoot: claudeRoot, CodexRoot: t.TempDir(), Now: now, Clock: func() time.Time { return c.clock }, NoCache: true}).Tools[0]
+		claudeRoot, _ := futureRoots(t, now.Add(c.at), now)
+		t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+		if err := cache.WriteSnapshot(snap, collected, claudeRoot); err != nil {
+			t.Fatal(err)
+		}
+		got := Status(Options{ClaudeRoot: claudeRoot, CodexRoot: t.TempDir(), Now: now, Clock: func() time.Time { return now.Add(c.clock) }, NoCache: true}).Tools[0]
 		if got.Model == nil || got.Model.ID != c.model {
 			t.Errorf("%s: model = %+v, want %s", c.name, got.Model, c.model)
 		}

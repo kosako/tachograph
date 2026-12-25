@@ -122,7 +122,7 @@ func assemble(opts Options, models bool) (schema.Status, map[string][]ModelRow) 
 		addDaily(d.t, tot)
 		rows[d.t.Tool] = modelRows(used, prices)
 	}
-	AddProjections(&claudeT, opts.Now, opts.Clock)
+	AddProjections(&claudeT, opts.Now)
 	return newStatus(opts, claudeT, codexT), rows
 }
 
@@ -149,7 +149,7 @@ func newStatus(opts Options, claudeT, codexT schema.Tool) schema.Status {
 func codexTool(opts Options, prices pricing.Table) schema.Tool {
 	t := codex.Collect(codex.Options{Root: opts.CodexRoot, Now: opts.Now, Clock: opts.Clock})
 	addCodexSessionCost(&t, prices)
-	AddProjections(&t, opts.Now, opts.Clock)
+	AddProjections(&t, opts.Now)
 	return t
 }
 
@@ -264,15 +264,15 @@ func claudeTool(opts Options) schema.Tool {
 // response a fraction of a second after the snapshot reads as the same
 // second; a fresh transcript then wins the tie, since it is fresh where the
 // stale snapshot is not and so was observed after it (#437). A transcript whose
-// responses are all from the future is not: stale though dated after now, it
-// was observed nobody knows when (#601).
+// responses are all from the future is not: it is stale without being old, and was
+// observed nobody knows when (#601).
 func fresher(tr, snap schema.Tool, now time.Time) bool {
 	if !tr.Available || tr.Error != nil || tr.CollectedAt == nil || snap.CollectedAt == nil {
 		return false
 	}
 	a, errA := time.Parse(time.RFC3339, *tr.CollectedAt)
 	b, errB := time.Parse(time.RFC3339, *snap.CollectedAt)
-	if errA != nil || errB != nil || tr.Stale && a.After(now) {
+	if errA != nil || errB != nil || tr.Stale && now.Sub(a) <= schema.StaleAfter(tr.Tool) {
 		return false
 	}
 	return a.After(b) || (a.Equal(b) && !tr.Stale)

@@ -735,7 +735,7 @@ func TestFromStatuslineLimitsObservedAt(t *testing.T) {
 // have refreshed them — the later of the session's last recorded API
 // response and its start (the quota probe) — not by the redraw that pushed
 // them, which for an idle session can be hours later (#330). A transcript
-// that can't be read, or whose last response has no readable timestamp,
+// that can't be read, or without a response whose timestamp can be,
 // leaves the session's start; with neither, the payload is dated at receipt.
 func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
@@ -748,6 +748,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 		noTimestamp  // the usage line carries no timestamp
 		badTimestamp // the usage line's timestamp doesn't parse
 		synthetic    // a response, then a line Claude Code wrote itself (#597)
+		clockAhead   // a response, then one an hour ahead of now and one without a timestamp (#601)
 	)
 	cases := []struct {
 		name         string
@@ -759,6 +760,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 		{name: "last response", transcript: responded, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
 		{name: "last of several responses", transcript: laterTurns, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
 		{name: "a synthetic line after the last response", transcript: synthetic, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
+		{name: "a response from the future after the last one", transcript: clockAhead, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
 		{name: "sub-second last response", transcript: responded, lastResponse: 2750 * time.Millisecond, want: 2750 * time.Millisecond},
 		{name: "session start", running: ms(600000), want: 10 * time.Minute},
 		{name: "start after the last response (a resumed session's probe)", transcript: responded, lastResponse: 3 * time.Hour, running: ms(600000), want: 10 * time.Minute},
@@ -789,6 +791,10 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 			case synthetic:
 				line = `{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
 					`{"type":"assistant","timestamp":"` + now.Add(-time.Minute).UTC().Format(time.RFC3339Nano) + `","message":{"model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}`
+			case clockAhead:
+				line = `{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
+					`{"type":"assistant","timestamp":"` + now.Add(time.Hour).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
+					`{"type":"assistant",` + usage + `}`
 			case noTimestamp:
 				line = `{"type":"assistant",` + usage + `}`
 			case badTimestamp:
