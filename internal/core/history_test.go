@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -187,11 +186,9 @@ func TestRecentHistoryTodayOfAToolNotFound(t *testing.T) {
 	if d := codexToday(opts, schema.Tool{Available: true}); d != nil {
 		t.Errorf("codex today without a daily total = %+v, want unknown", d)
 	}
-	if runtime.GOOS != "windows" { // where a plain file in the directory's place reads as missing
-		hideRoot(t, opts.CodexRoot)
-		if d := codexToday(opts, schema.Tool{}); d != nil {
-			t.Errorf("codex today with logs that can't be read = %+v, want unknown", d)
-		}
+	hideRoot(t, opts.CodexRoot)
+	if d := codexToday(opts, schema.Tool{}); d != nil {
+		t.Errorf("codex today with logs that can't be read = %+v, want unknown", d)
 	}
 	// The tool started being used, or left subagent transcripts only, after
 	// the status was put together: the logs' figure, not 0.
@@ -268,9 +265,6 @@ func TestStatusDailyBehindADanglingLink(t *testing.T) {
 // recomputes; an unknown tool is shown as nil, not cached, and filled in on
 // the next call once its logs are readable again.
 func TestRecentHistoryRekeysAndRetriesUnknown(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a plain file where the directory goes reads as missing on Windows, so it can't stand in for an unreadable directory there")
-	}
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
 	today := time.Date(2026, 7, 4, 0, 0, 0, 0, time.Local)

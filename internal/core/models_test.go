@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -164,15 +163,12 @@ func TestStatusWithModelsNoneAndUnknown(t *testing.T) {
 
 	// The two scans fail as in TestStatusKeepsClaudeDailyNullWhenDayScanFails
 	// and its Codex counterpart, while the sessions still show.
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation needs privileges, and a plain file where a directory goes reads as missing")
-	}
 	nested := filepath.Join(claudeRoot, "projects", "p", "nested")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(claudeRoot, "gone"), filepath.Join(nested, "broken.jsonl")); err != nil {
-		t.Fatal(err)
+		t.Skipf("no symlinks here: %v", err)
 	}
 	writeLog(t, day(now), now, "not a directory")
 	s, got := StatusWithModels(opts)

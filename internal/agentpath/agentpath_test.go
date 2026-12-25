@@ -47,8 +47,9 @@ func TestRootsResolveInOrder(t *testing.T) {
 	}
 }
 
-// What a link that leads nowhere hides is not absent, however far above the
-// path the link is; what a directory that is there doesn't hold is (#609).
+// What a link that leads nowhere, or a file, stands in the way of is not absent,
+// however far above the path it is; what a directory that is there doesn't hold
+// is (#609).
 func TestAbsent(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling")); err != nil {
@@ -60,6 +61,9 @@ func TestAbsent(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for path, want := range map[string]bool{
 		"none":                true,
 		"none/projects":       true,
@@ -69,6 +73,9 @@ func TestAbsent(t *testing.T) {
 		"link":                false,
 		"link/projects":       true,
 		"link/a/projects":     true,
+		"file":                false,
+		"file/projects":       false,
+		"file/a/projects":     false,
 		"dangling":            false,
 		"dangling/projects":   false,
 		"dangling/a/projects": false,

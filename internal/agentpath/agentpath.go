@@ -40,8 +40,9 @@ func CodexRoot(root string) (string, bool) {
 
 // Absent reports whether there is nothing at path, for a caller told that it
 // doesn't exist. A link that leads nowhere, at path or above it, reads the same
-// way: a config directory on a disk that isn't mounted, say. What such a link
-// hides isn't known, so nothing behind it is absent (#609).
+// way — a config directory on a disk that isn't mounted, say — and so does a
+// file above it on Windows. What belongs there isn't known, so it is not absent
+// (#609).
 func Absent(path string) bool {
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		return false
@@ -50,8 +51,8 @@ func Absent(path string) bool {
 		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		_, err := os.Stat(dir)
-		return err == nil
+		info, err := os.Stat(dir)
+		return err == nil && info.IsDir()
 	}
 	return true
 }
