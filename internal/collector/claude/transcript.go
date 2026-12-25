@@ -114,14 +114,21 @@ func EachUsageLine(r io.Reader, fn func(TranscriptLine)) error {
 	})
 }
 
-// lastUsageLine returns the last line in b that carries assistant usage — the
-// one EachUsageLine visits last — and false when there is none. It walks b
-// from the end, so only the lines after that one are parsed, not the whole
-// transcript (#375).
+// syntheticModel is the model Claude Code names on the messages it writes
+// itself, without an API response behind them: an error's, an interruption's.
+// Their usage is all zeros.
+const syntheticModel = "<synthetic>"
+
+// lastUsageLine returns the last line in b that is an API response's — the
+// last one EachUsageLine visits that Claude Code didn't write itself
+// (syntheticModel): such a line says nothing of the model in use, and nothing
+// was observed when it was written (#597). It is false when there is none. It
+// walks b from the end, so only the lines after that one are parsed, not the
+// whole transcript (#375).
 func lastUsageLine(b []byte) (TranscriptLine, bool) {
 	for {
 		i := bytes.LastIndexByte(b, '\n')
-		if line, ok := usageLine(b[i+1:]); ok {
+		if line, ok := usageLine(b[i+1:]); ok && line.Message.Model != syntheticModel {
 			return line, true
 		}
 		if i < 0 {

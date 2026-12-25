@@ -624,6 +624,63 @@ func TestTranscriptNoUsage(t *testing.T) {
 	}
 }
 
+// A line Claude Code writes itself — on an error or an interruption, with the
+// model "<synthetic>" and no usage — is no response: the model, the row's age,
+// and which transcript is the current one follow the last real response, and a
+// transcript with no other line has none (#597).
+func TestTranscriptSyntheticLineIsNoResponse(t *testing.T) {
+	const (
+		old       = `{"timestamp":"2026-06-12T09:00:00Z","sessionId":"old","message":{"id":"msg_1","model":"claude-x","usage":{"input_tokens":10,"output_tokens":5}}}` + "\n"
+		recent    = `{"timestamp":"2026-06-12T11:00:00Z","sessionId":"recent","message":{"id":"msg_2","model":"claude-y","usage":{"input_tokens":10,"output_tokens":5}}}` + "\n"
+		synthetic = `{"timestamp":"2026-06-12T11:59:00Z","sessionId":"old","message":{"id":"2f0c","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}` + "\n"
+	)
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T12:00:00Z")
+	for _, c := range []struct {
+		name        string
+		transcripts map[string]string
+		model       string // "" for no_usage
+		collected   string
+		stale       bool
+	}{
+		{"after a response", map[string]string{"old": old + synthetic}, "claude-x", "2026-06-12T09:00:00Z", true},
+		{"after an older response than another transcript's", map[string]string{"old": old + synthetic, "recent": recent}, "claude-y", "2026-06-12T11:00:00Z", false},
+		{"alone beside another transcript", map[string]string{"old": synthetic, "recent": recent}, "claude-y", "2026-06-12T11:00:00Z", false},
+		{"alone", map[string]string{"old": synthetic}, "", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "projects", "-proj")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, content := range c.transcripts {
+				mtime := now.Add(-time.Hour)
+				if name == "old" {
+					mtime = now.Add(-time.Minute) // the synthetic line's
+				}
+				writeTranscript(t, dir, name+".jsonl", content, mtime)
+			}
+			got := Collect(Options{Root: root, Now: now, Getenv: noEnv})
+			if c.model == "" {
+				if got.Error == nil || got.Error.Code != "no_usage" {
+					t.Fatalf("Error = %+v, want code no_usage", got.Error)
+				}
+				return
+			}
+			if got.Error != nil || got.Model == nil || got.CollectedAt == nil {
+				t.Fatalf("Error = %+v, Model = %+v, CollectedAt = %v", got.Error, got.Model, got.CollectedAt)
+			}
+			if got.Model.ID != c.model || got.Stale != c.stale {
+				t.Errorf("Model = %s, Stale = %v, want %s, %v", got.Model.ID, got.Stale, c.model, c.stale)
+			}
+			want, _ := time.Parse(time.RFC3339, c.collected)
+			if at, err := time.Parse(time.RFC3339, *got.CollectedAt); err != nil || !at.Equal(want) {
+				t.Errorf("CollectedAt = %s, want %s", *got.CollectedAt, c.collected)
+			}
+		})
+	}
+}
+
 // TACHO_E2E=1 go test ./internal/collector/claude -run RealHome -v
 func TestCollectRealHome(t *testing.T) {
 	if os.Getenv("TACHO_E2E") == "" {
@@ -690,6 +747,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 		unreadable   // transcript_path names no file
 		noTimestamp  // the usage line carries no timestamp
 		badTimestamp // the usage line's timestamp doesn't parse
+		synthetic    // a response, then a line Claude Code wrote itself (#597)
 	)
 	cases := []struct {
 		name         string
@@ -700,6 +758,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 	}{
 		{name: "last response", transcript: responded, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
 		{name: "last of several responses", transcript: laterTurns, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
+		{name: "a synthetic line after the last response", transcript: synthetic, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
 		{name: "sub-second last response", transcript: responded, lastResponse: 2750 * time.Millisecond, want: 2750 * time.Millisecond},
 		{name: "session start", running: ms(600000), want: 10 * time.Minute},
 		{name: "start after the last response (a resumed session's probe)", transcript: responded, lastResponse: 3 * time.Hour, running: ms(600000), want: 10 * time.Minute},
@@ -727,6 +786,9 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 				line = `{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse-time.Hour).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
 					`{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
 					`{"type":"user","timestamp":"` + now.Add(-time.Minute).UTC().Format(time.RFC3339Nano) + `"}`
+			case synthetic:
+				line = `{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
+					`{"type":"assistant","timestamp":"` + now.Add(-time.Minute).UTC().Format(time.RFC3339Nano) + `","message":{"model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}`
 			case noTimestamp:
 				line = `{"type":"assistant",` + usage + `}`
 			case badTimestamp:

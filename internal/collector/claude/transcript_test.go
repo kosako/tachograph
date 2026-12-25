@@ -11,10 +11,11 @@ import (
 	"testing"
 )
 
-// lastUsageLine walks a transcript from the end and finds the line
-// EachUsageLine visits last, whatever follows it: turns without usage, blank
-// and CRLF line ends, lines that only mention "usage", malformed or
-// half-written lines (#375).
+// lastUsageLine walks a transcript from the end and finds the last response
+// EachUsageLine visits, whatever follows it: turns without usage, blank and
+// CRLF line ends, lines that only mention "usage", malformed or half-written
+// lines (#375), and the ones Claude Code writes itself (#597), which
+// EachUsageLine does visit.
 func TestLastUsageLine(t *testing.T) {
 	for _, c := range lastUsageLineCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -26,8 +27,12 @@ func TestLastUsageLine(t *testing.T) {
 			if err := EachUsageLine(strings.NewReader(c.in), func(l TranscriptLine) { last = l.Timestamp }); err != nil {
 				t.Fatal(err)
 			}
-			if last != c.want {
-				t.Errorf("EachUsageLine's last line = %q, want %q", last, c.want)
+			visited := c.want
+			if c.synthetic != "" {
+				visited = c.synthetic
+			}
+			if last != visited {
+				t.Errorf("EachUsageLine's last line = %q, want %q", last, visited)
 			}
 		})
 	}
@@ -37,6 +42,9 @@ type lastUsageLineCase struct {
 	name string
 	in   string
 	want string // the found line's timestamp; "" when there is none
+	// synthetic is the timestamp of the last line Claude Code wrote itself,
+	// when that comes after the last response; "" otherwise.
+	synthetic string
 }
 
 // lastUsageLineCases are TestLastUsageLine's transcripts, which seed
@@ -47,6 +55,9 @@ func lastUsageLineCases() []lastUsageLineCase {
 	}
 	block := func(ts string) string { // one content block of response msg_a
 		return `{"timestamp":"` + ts + `","requestId":"req_a","message":{"id":"msg_a","usage":{"input_tokens":1,"output_tokens":1}}}`
+	}
+	synthetic := func(ts string) string { // as Claude Code writes it: with an id, all zeros
+		return `{"timestamp":"` + ts + `","message":{"id":"` + ts + `","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}`
 	}
 	return []lastUsageLineCase{
 		{name: "empty", in: "", want: ""},
@@ -74,6 +85,9 @@ func lastUsageLineCases() []lastUsageLineCase {
 			want: "t1",
 		},
 		{name: "the newest block of one response", in: block("t1") + "\n" + block("t2") + "\n" + block("t3") + "\n", want: "t3"},
+		{name: "synthetic lines after it", in: response("t1") + "\n" + synthetic("t2") + "\n" + synthetic("t3") + "\n", want: "t1", synthetic: "t3"},
+		{name: "a synthetic line before it", in: synthetic("t1") + "\n" + response("t2") + "\n", want: "t2"},
+		{name: "synthetic lines only", in: synthetic("t1") + "\n" + synthetic("t2") + "\n", want: "", synthetic: "t2"},
 	}
 }
 

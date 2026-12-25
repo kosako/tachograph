@@ -63,8 +63,9 @@ func FuzzStatusline(f *testing.F) {
 	})
 }
 
-// FuzzUsageLines also holds lastUsageLine to its contract: it finds the line
-// EachUsageLine visits last, as TestLastUsageLine checks for its cases (#375).
+// FuzzUsageLines also holds lastUsageLine to its contract: it finds the last
+// line EachUsageLine visits that is an API response's, as TestLastUsageLine
+// checks for its cases (#375, #597).
 func FuzzUsageLines(f *testing.F) {
 	b, err := os.ReadFile("testdata/clauderoot/projects/-Users-example-dev-project/abc12345-1234-5678-9abc-def012345678.jsonl")
 	if err != nil {
@@ -78,19 +79,21 @@ func FuzzUsageLines(f *testing.F) {
 		f.Add([]byte(c.line()))
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		var lines []TranscriptLine
+		var responses []TranscriptLine
 		if err := EachUsageLine(bytes.NewReader(b), func(l TranscriptLine) {
 			l.Message.EachCall(func(string, *Usage) {})
-			lines = append(lines, l)
+			if l.Message.Model != syntheticModel {
+				responses = append(responses, l)
+			}
 		}); err != nil {
 			t.Fatal(err)
 		}
 		last, ok := lastUsageLine(b)
-		if ok != (len(lines) > 0) {
-			t.Fatalf("lastUsageLine found a line: %v, EachUsageLine visited %d", ok, len(lines))
+		if ok != (len(responses) > 0) {
+			t.Fatalf("lastUsageLine found a line: %v, EachUsageLine visited %d responses", ok, len(responses))
 		}
-		if ok && !reflect.DeepEqual(last, lines[len(lines)-1]) {
-			t.Fatalf("lastUsageLine = %+v, EachUsageLine's last line = %+v", last, lines[len(lines)-1])
+		if ok && !reflect.DeepEqual(last, responses[len(responses)-1]) {
+			t.Fatalf("lastUsageLine = %+v, EachUsageLine's last response = %+v", last, responses[len(responses)-1])
 		}
 	})
 }
