@@ -58,16 +58,17 @@ func plantStatus(t *testing.T, configJSON string) (schema.Status, time.Time) {
 // The bare tacho serves the status cache, and collects anew with --no-cache.
 func TestRunOnceNoCache(t *testing.T) {
 	plantStatus(t, `{}`)
+	const cached, collected = "20%", "(not found)" // the tools have no logs to collect
 	for _, c := range []struct {
-		args   []string
-		cached bool
+		args      []string
+		want, not string
 	}{
-		{[]string{"--no-color"}, true},
-		{[]string{"--no-color", "--no-cache"}, false},
+		{[]string{"--no-color"}, cached, collected},
+		{[]string{"--no-color", "--no-cache"}, collected, cached},
 	} {
 		code, stdout, stderr := runCaptured(t, c.args)
-		if code != 0 || stderr != "" || strings.Contains(stdout, "20%") != c.cached {
-			t.Errorf("tacho %q = %d, stdout %q, stderr %q; want 0 and the cached 20%% left shown: %v", c.args, code, stdout, stderr, c.cached)
+		if code != 0 || stderr != "" || !strings.Contains(stdout, c.want) || strings.Contains(stdout, c.not) {
+			t.Errorf("tacho %q = %d, stdout %q, stderr %q; want 0 and %s, not %s", c.args, code, stdout, stderr, c.want, c.not)
 		}
 	}
 }
@@ -186,6 +187,16 @@ func fakeTacho(t *testing.T) string {
 	return path
 }
 
+// setPathTo makes tacho the only one a PATH lookup can find: on Windows, where
+// these say so, the lookup takes the extensions of PATHEXT, and starts in the
+// current directory.
+func setPathTo(t *testing.T, tacho string) {
+	t.Helper()
+	t.Setenv("PATH", filepath.Dir(tacho))
+	t.Setenv("PATHEXT", ".EXE")
+	t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
+}
+
 // setup claude shows the settings file it is about and the command for this
 // binary: the bare one only when the tacho on the PATH is this one.
 func TestSetupClaudeShowsThisBinary(t *testing.T) {
@@ -193,7 +204,7 @@ func TestSetupClaudeShowsThisBinary(t *testing.T) {
 	swap(t, &resolveExe, func() string { return self })
 	t.Setenv("CLAUDE_CONFIG_DIR", root)
 	for _, onPath := range []string{self, other} {
-		t.Setenv("PATH", filepath.Dir(onPath))
+		setPathTo(t, onPath)
 		code, stdout, stderr := runCaptured(t, []string{"setup", "claude"})
 		for _, want := range []string{
 			"Add this to " + filepath.Join(root, "settings.json") + ":\n",
@@ -208,62 +219,58 @@ func TestSetupClaudeShowsThisBinary(t *testing.T) {
 
 // doctor compares the tacho on the PATH, the one SwiftBar's plugin runs, and
 // the one the statusLine runs with this binary, and checks config.json and
-// pricing.json: a warning for each that is off, and none when all are right.
+// pricing.json. Each case has one thing off, and only its own warning.
 func TestRunDoctorWarnings(t *testing.T) {
 	self, other := fakeTacho(t), fakeTacho(t)
 	swap(t, &resolveExe, func() string { return self })
-	for _, c := range []struct {
-		name            string
-		tacho           string // on the PATH, in the plugin, and in the statusLine
-		config, pricing string
-		want            []string
+	type setting struct{ onPath, plugin, statusLine, config, pricing string }
+	cases := []struct {
+		name string
+		off  func(*setting)
+		want string
 	}{
-		{"nothing off", self, `{"tools":["codex"]}`, `{"gpt-x":{"input":1}}`, []string{
-			"  on PATH:   yes (" + self + ")\n", "  config.json:  present\n", "  pricing.json:  present\n",
-		}},
-		{"everything off", other, `{"menubar":{"style":"round"}}`, `{"gpt-x":{"input":-1}}`, []string{
-			"  on PATH:   yes (" + other + ")\n  warning:   the `tacho` on PATH is a different binary than the one running\n",
-			"  config.json:  present\n    warning:  menubar.style: \"round\" ",
-			"  pricing.json:  present but INVALID (ignored) — ",
-		}},
-		{"a config.json of the wrong type", self, `{"tools":"codex"}`, `{}`, []string{
-			"  config.json:  present but INVALID (ignored) — ",
-		}},
-	} {
+		{"nothing", func(s *setting) {}, ""},
+		{"PATH", func(s *setting) { s.onPath = other }, "  warning:   the `tacho` on PATH is a different binary than the one running\n"},
+		{"plugin", func(s *setting) { s.plugin = other }, "    warning:  it runs a different tacho (" + other + ") than this one — re-run `tacho setup swiftbar --write`"},
+		{"statusLine", func(s *setting) { s.statusLine = other }, "  warning:   it runs a different tacho (" + other + ") than this one — re-run `tacho setup claude --write`"},
+		{"a value in config.json", func(s *setting) { s.config = `{"menubar":{"style":"round"}}` }, "  config.json:  present\n    warning:  menubar.style: \"round\" "},
+		{"a type in config.json", func(s *setting) { s.config = `{"tools":"codex"}` }, "  config.json:  present but INVALID (ignored) — "},
+		{"a rate in pricing.json", func(s *setting) { s.pricing = `{"gpt-x":{"input":-1}}` }, "  pricing.json:  present but INVALID (ignored) — "},
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, setting := isolateSwiftBar(t)
-			*setting = t.TempDir()
+			s := setting{self, self, self, `{"tools":["codex"]}`, `{"gpt-x":{"input":1}}`}
+			c.off(&s)
+			if runtime.GOOS == "windows" && (s.plugin == other || s.statusLine == other) {
+				t.Skip("the shells' paths aren't Windows's")
+			}
+			_, folder := isolateSwiftBar(t)
+			*folder = t.TempDir()
 			for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "TACHO_CONFIG_DIR", "TACHO_CACHE_DIR"} {
 				t.Setenv(name, t.TempDir())
 			}
-			t.Setenv("PATH", filepath.Dir(c.tacho))
-			plugin, command := filepath.Join(*setting, "tacho.30s.sh"), setup.Command(false, c.tacho)
+			setPathTo(t, s.onPath)
 			for path, content := range map[string]string{
-				filepath.Join(os.Getenv("TACHO_CONFIG_DIR"), "config.json"):    c.config,
-				filepath.Join(os.Getenv("TACHO_CONFIG_DIR"), "pricing.json"):   c.pricing,
-				filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"): setup.Snippet(command),
-				plugin: setup.SwiftBarPlugin(c.tacho),
+				filepath.Join(*folder, "tacho.30s.sh"):                         setup.SwiftBarPlugin(s.plugin),
+				filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"): setup.Snippet(setup.Command(false, s.statusLine)),
+				filepath.Join(os.Getenv("TACHO_CONFIG_DIR"), "config.json"):    s.config,
+				filepath.Join(os.Getenv("TACHO_CONFIG_DIR"), "pricing.json"):   s.pricing,
 			} {
 				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			want := append([]string{
-				"  running:   " + self + "\n",
-				"  SwiftBar:   plugin found (" + plugin + ")\n",
-				"  command:   " + command + "\n",
-			}, c.want...)
-			if c.tacho == other && runtime.GOOS != "windows" { // the shells' paths aren't Windows's
-				want = append(want, "    warning:  it runs a different tacho ("+other+") ", "  warning:   it runs a different tacho ("+other+") ")
+			code, out, stderr := runCaptured(t, []string{"doctor"})
+			if onPath := "  on PATH:   yes (" + s.onPath + ")\n"; code != 0 || !strings.Contains(out, onPath) {
+				t.Errorf("exit %d, stderr %q; want 0 and %q in\n%s", code, stderr, onPath, out)
 			}
-			code, out, _ := runCaptured(t, []string{"doctor"})
-			for _, w := range want {
-				if code != 0 || !strings.Contains(out, w) {
-					t.Errorf("exit %d, no %q in\n%s", code, w, out)
+			for _, w := range cases {
+				if want := w.name == c.name; w.want != "" && strings.Contains(out, w.want) != want {
+					t.Errorf("the warning about %s: want it %v, in\n%s", w.name, want, out)
 				}
 			}
-			if c.name == "nothing off" && strings.Contains(out, "warning:") {
-				t.Errorf("a warning in\n%s", out)
+			if n := strings.Count(out, "warning:"); n != strings.Count(c.want, "warning:") {
+				t.Errorf("%d warnings in\n%s", n, out)
 			}
 		})
 	}
