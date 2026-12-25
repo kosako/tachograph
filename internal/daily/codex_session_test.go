@@ -387,7 +387,12 @@ func TestCodexDaysCountsEachResponseOnce(t *testing.T) {
 			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
 				responseLines(codexAt(0, "00:11:00.000"), codexThread, "f1", 1, 4)}},
 			used{0: a(1)}},
-		{"the same, resumed by a version without records", []rollout{
+		{"the same, on one day, with a name that tells a later time: another zone's", []rollout{
+			{0, codexThread, metaLine(codexAt(0, "00:05:00.000"), codexThread, forked) + turnLine(codexAt(0, "00:05:01.000"), "gpt-a")},
+			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
+				responseLines(codexAt(0, "00:11:00.000"), codexThread, "f1", 1, 4)}},
+			used{0: a(1)}},
+		{"a fork resumed before it used anything, by a version without records", []rollout{
 			{1, codexThread, metaLine(codexAt(1, "10:00:00.000"), codexThread, forked) + turnLine(codexAt(1, "10:00:01.000"), "gpt-a")},
 			{0, codexThread, metaLine(codexAt(0, "00:10:00.000"), codexThread, "") + turnLine(codexAt(0, "00:10:01.000"), "gpt-a") +
 				totalLine(codexAt(0, "00:11:00.000"), 4, 1)}},

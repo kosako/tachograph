@@ -104,6 +104,7 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 	var (
 		uses    codexUses
 		meta    *codex.SessionMeta
+		began   string             // the time of its line
 		made    time.Time          // when the thread was made
 		turn    *bool              // whether the last turn started is this thread's own
 		ctx     *codex.TurnContext // the last one
@@ -162,7 +163,7 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 			}
 			ctx = c
 		} else if m := ev.SessionMeta(); m != nil && meta == nil {
-			meta = m
+			meta, began = m, ev.Timestamp
 			made, _ = time.Parse(time.RFC3339Nano, m.Timestamp)
 		} else if e := ev.Turn(); e != nil && meta.Continues() {
 			// A turn copied from another thread ended before this one was made,
@@ -193,7 +194,7 @@ func codexRolloutUses(file codex.RolloutFile) (codexUses, error) {
 		if len(uses) == 0 {
 			// What it goes on from counts for its thread all the same: the next
 			// rollout may not tell.
-			add(codexUse{record: true, copied: true}, "")
+			add(codexUse{record: true, copied: true}, began)
 		}
 	}
 	return uses.dated(file), nil
