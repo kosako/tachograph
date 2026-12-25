@@ -111,6 +111,17 @@ type StatuslineInput struct {
 	RateLimits *statuslineRateLimits `json:"rate_limits"`
 }
 
+// AwaitsResponse reports whether a statusline payload (input) says its session
+// has no API response yet: it describes the context window, but with a null
+// current_usage. That is a new session before its first response, and a
+// compacted one before its next; rate_limits is missing from the former
+// whatever the backend. A payload without context_window (an older Claude
+// Code's) doesn't say, nor does one that can't be parsed.
+func AwaitsResponse(input []byte) bool {
+	var in StatuslineInput
+	return json.Unmarshal(input, &in) == nil && in.ContextWindow != nil && in.ContextWindow.CurrentUsage == nil
+}
+
 type statuslineCost struct {
 	TotalCostUSD float64 `json:"total_cost_usd"`
 	// TotalDurationMS counts from the session's start; a float so a
