@@ -748,12 +748,13 @@ func TestWindowName(t *testing.T) {
 }
 
 // The account's limits can sit just before the tail when the tail holds only
-// another bucket's token_count (#437): either a whole turn of output pushes
-// the codex bucket out, or the tail starts inside the codex bucket's own line
-// (written just before the premium one in the same turn). Seeing the other
-// bucket, sessionEvents widens the tail back and finds them. Without another
-// bucket in the tail (sessions that write no limits, such as API-key use) the
-// tail isn't widened, and limits further back stay unseen.
+// another bucket's token_count (#437) or the account's without windows (#599):
+// either a whole turn of output pushes the codex bucket out, or the tail
+// starts inside the codex bucket's own line (written just before the premium
+// one in the same turn). Seeing the other limits, sessionEvents widens the
+// tail back and finds them. Without any in the tail (sessions that write no
+// limits, such as API-key use) the tail isn't widened, and limits further back
+// stay unseen.
 func TestCollectAccountLimitsJustBeforeTail(t *testing.T) {
 	const (
 		turn1 = `{"timestamp":"2026-05-24T10:00:00.000Z","type":"turn_context","payload":{"cwd":"/tmp/work","model":"gpt-5.4-codex"}}` + "\n"
@@ -770,6 +771,9 @@ func TestCollectAccountLimitsJustBeforeTail(t *testing.T) {
 	}
 	premium := func(ts string) string {
 		return tokenCount(ts, `{"limit_id":"premium","primary":{"used_percent":1,"window_minutes":300,"resets_at":1790000000},"secondary":null}`)
+	}
+	planOnly := func(ts string) string { // the account's, without windows (#599)
+		return tokenCount(ts, `{"limit_id":"codex","primary":null,"secondary":null,"plan_type":"plus"}`)
 	}
 	// filler is n bytes of whole response_item lines (no token_count).
 	filler := func(n int) string {
@@ -797,6 +801,11 @@ func TestCollectAccountLimitsJustBeforeTail(t *testing.T) {
 		{"account limits older than limitsFloor stay unused",
 			`{"timestamp":"2026-05-24T04:00:00.000Z","type":"turn_context","payload":{"cwd":"/tmp/work","model":"gpt-5.4-codex"}}` + "\n" +
 				codex("2026-05-24T04:01:00.000Z", 0) + filler(600*1024) + turn2 + premium("2026-05-24T10:04:00.000Z"), false},
+		{"a turn of output pushes the windows out before a plan without them",
+			turn1 + codex("2026-05-24T10:01:00.000Z", 0) + filler(600*1024) + turn2 + planOnly("2026-05-24T10:04:00.000Z"), true},
+		{"windows older than limitsFloor stay unused beside a plan without them",
+			`{"timestamp":"2026-05-24T04:00:00.000Z","type":"turn_context","payload":{"cwd":"/tmp/work","model":"gpt-5.4-codex"}}` + "\n" +
+				codex("2026-05-24T04:01:00.000Z", 0) + filler(600*1024) + turn2 + planOnly("2026-05-24T10:04:00.000Z"), false},
 		{"no other bucket in the tail",
 			turn1 + codex("2026-05-24T10:01:00.000Z", 0) + filler(600*1024) + turn2 + tokenCount("2026-05-24T10:04:00.000Z", "null"), false},
 	}
