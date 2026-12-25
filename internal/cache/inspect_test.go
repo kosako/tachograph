@@ -89,7 +89,7 @@ func TestInspectSnapshot(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dir := setCacheDir(t)
 			c.seed(t, dir)
-			r := InspectSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+			r := InspectSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 			if r.State != c.state {
 				t.Fatalf("State = %q, want %q (report %+v)", r.State, c.state, r)
 			}
@@ -110,7 +110,7 @@ func TestInspectSnapshot(t *testing.T) {
 				t.Errorf("CollectedAt = %v, want %v", r.CollectedAt, want)
 			}
 
-			got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, snapRoot)
+			got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
 			if served := c.state == SnapshotFresh || c.state == SnapshotStale; ok != served {
 				t.Fatalf("ReadSnapshot ok = %v for a %s snapshot; want %v", ok, c.state, served)
 			}

@@ -37,7 +37,7 @@ func runDoctor(args []string) int {
 	}
 	exe := resolveExe()
 	onPath := tachoOnPath()
-	now := time.Now()
+	now := statusClock()
 
 	fmt.Println("tachograph doctor")
 	fmt.Println()
@@ -77,13 +77,13 @@ func runDoctor(args []string) int {
 	reportDataSources(now)
 	fmt.Println()
 
-	reportCache(now)
+	reportCache(now, statusClock)
 	fmt.Println()
 
 	reportIntegrations(exe)
 	fmt.Println()
 
-	reportCurrentStatus(now)
+	reportCurrentStatus(now, statusClock)
 	fmt.Println()
 
 	reportClaudeStatusLine(claudeSettingsPath(), exe)
@@ -222,7 +222,10 @@ func newestJSONL(root string) (time.Time, int, error) {
 	return newest, count, err
 }
 
-func reportCache(now time.Time) {
+// reportCache reports the cache dir's files as the readers judge them: at now,
+// the time doctor started at, and, for whether one is from the future, by clock
+// as it is read (#595).
+func reportCache(now time.Time, clock func() time.Time) {
 	fmt.Println("cache:")
 	dir, err := cache.Dir()
 	if err != nil {
@@ -230,8 +233,8 @@ func reportCache(now time.Time) {
 		return
 	}
 	fmt.Println("  dir:       " + dir)
-	reportStatusCache(now)
-	reportSnapshot(now)
+	reportStatusCache(now, clock)
+	reportSnapshot(now, clock)
 }
 
 // reportStatusCache reports status.json as the reader judges it, by the same
@@ -241,29 +244,33 @@ func reportCache(now time.Time) {
 // (#446). A file modified in the future (the clock was set back since) isn't
 // used however recent it looks (#415), nor is one generated on another day:
 // its daily totals are that day's (#552).
-func reportStatusCache(now time.Time) {
+func reportStatusCache(now time.Time, clock func() time.Time) {
 	const key = "status.json:"
 	const rewrite = "the next `tacho` run rewrites it"
 	roots := core.Roots(core.Options{}) // the roots core.Status reads (#321)
-	r := cache.InspectStatus(cache.StatusTTL, now, roots)
+	r := cache.InspectStatus(cache.StatusTTL, now, clock, roots)
+	age := doctorAge(r.ModTime, now)
+	if r.State == cache.StatusFileFuture || r.ModTime.After(now) {
+		age = doctorAge(r.ModTime, r.ReadAt) // the clock was set back, or the file written, since doctor started
+	}
 	switch r.State {
 	case cache.StatusFileMissing:
 		fmt.Printf("  %-16s missing — run `tacho` or `tacho status --json` once\n", key)
 	case cache.StatusFileUnreadable:
 		fmt.Printf("  %-16s unreadable: %v\n", key, r.Err)
 	case cache.StatusFileExpired:
-		fmt.Printf("  %-16s present (modified %s, expired)\n", key, doctorAge(r.ModTime, now))
+		fmt.Printf("  %-16s present (modified %s, expired)\n", key, age)
 	case cache.StatusFileFuture:
-		fmt.Printf("  %-16s present (modified %s, not used)\n", key, doctorAge(r.ModTime, now))
+		fmt.Printf("  %-16s present (modified %s, not used)\n", key, age)
 	case cache.StatusFileInvalid:
-		fmt.Printf("  %-16s present (modified %s) but not used — not valid JSON; %s\n", key, doctorAge(r.ModTime, now), rewrite)
+		fmt.Printf("  %-16s present (modified %s) but not used — not valid JSON; %s\n", key, age, rewrite)
 	case cache.StatusFileOldSchema:
 		written := fmt.Sprintf("written for schema %q", r.SchemaVersion)
 		if r.SchemaVersion == "" {
 			written = "it records no schema version"
 		}
 		fmt.Printf("  %-16s present (modified %s) but not used — %s, this tacho reads %s; %s\n",
-			key, doctorAge(r.ModTime, now), written, schema.Version, rewrite)
+			key, age, written, schema.Version, rewrite)
 	case cache.StatusFileOtherDay:
 		why := "it records no day its daily totals are for"
 		start, errStart := time.Parse(time.RFC3339, r.DayStart)
@@ -272,7 +279,7 @@ func reportStatusCache(now time.Time) {
 		if _, errDay := time.Parse(time.DateOnly, r.Day); errStart == nil && errDay == nil {
 			why = "its daily totals are for " + r.Day + ", which began " + start.Format(time.RFC3339) + ", not today, " + daily.DayKey(now) + ", which began " + daily.DayStart(now).Format(time.RFC3339)
 		}
-		fmt.Printf("  %-16s present (modified %s) but not used — %s; %s\n", key, doctorAge(r.ModTime, now), why, rewrite)
+		fmt.Printf("  %-16s present (modified %s) but not used — %s; %s\n", key, age, why, rewrite)
 	case cache.StatusFileOtherRoot:
 		// A roots mismatch covers three cases, told apart as for the
 		// snapshot: a set with no roots matches nothing, so a run that
@@ -284,9 +291,9 @@ func reportStatusCache(now time.Time) {
 		case len(r.Roots) == 0:
 			why = "it records no config dirs (written by a tacho before v0.9.0, or by a run that couldn't resolve them); " + rewrite
 		}
-		fmt.Printf("  %-16s present (modified %s) but not used — %s\n", key, doctorAge(r.ModTime, now), why)
+		fmt.Printf("  %-16s present (modified %s) but not used — %s\n", key, age, why)
 	default:
-		fmt.Printf("  %-16s present (modified %s, fresh)\n", key, doctorAge(r.ModTime, now))
+		fmt.Printf("  %-16s present (modified %s, fresh)\n", key, age)
 	}
 }
 
@@ -294,11 +301,15 @@ func reportStatusCache(now time.Time) {
 // same checks (cache.InspectSnapshot): a snapshot written for another config
 // dir or schema version is there but never used, which its modification
 // time can't tell (#379). Its age is its collected_at, as the readers use.
-func reportSnapshot(now time.Time) {
+func reportSnapshot(now time.Time, clock func() time.Time) {
 	const key = "Claude snapshot:"
 	const rewrite = "the next `tacho statusline` run rewrites it"
 	root := core.Roots(core.Options{})[schema.ToolClaudeCode] // the root the readers use (#321)
-	r := cache.InspectSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	r := cache.InspectSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, clock, root)
+	age := doctorAge(r.CollectedAt, now)
+	if r.CollectedAt.After(now) {
+		age = doctorAge(r.CollectedAt, r.ReadAt)
+	}
 	switch r.State {
 	case cache.SnapshotMissing:
 		fmt.Printf("  %-16s missing — run Claude Code with `tacho statusline` configured\n", key)
@@ -324,11 +335,11 @@ func reportSnapshot(now time.Time) {
 		fmt.Printf("  %-16s present but not used — collected in the future (%s; the clock was set back?); %s\n",
 			key, r.CollectedAt.Local().Format(time.RFC3339), rewrite)
 	case cache.SnapshotExpired:
-		fmt.Printf("  %-16s present (collected %s, expired)\n", key, doctorAge(r.CollectedAt, now))
+		fmt.Printf("  %-16s present (collected %s, expired)\n", key, age)
 	case cache.SnapshotStale:
-		fmt.Printf("  %-16s present (collected %s, stale but usable)\n", key, doctorAge(r.CollectedAt, now))
+		fmt.Printf("  %-16s present (collected %s, stale but usable)\n", key, age)
 	default:
-		fmt.Printf("  %-16s present (collected %s, fresh)\n", key, doctorAge(r.CollectedAt, now))
+		fmt.Printf("  %-16s present (collected %s, fresh)\n", key, age)
 	}
 }
 
@@ -749,9 +760,9 @@ func isRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func reportCurrentStatus(now time.Time) {
+func reportCurrentStatus(now time.Time, clock func() time.Time) {
 	fmt.Println("current status:")
-	s, models := core.StatusWithModels(core.Options{Now: now})
+	s, models := core.StatusWithModels(core.Options{Now: now, Clock: clock})
 	for _, t := range s.Tools {
 		reportToolStatus(t, now)
 	}

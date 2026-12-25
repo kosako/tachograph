@@ -21,7 +21,12 @@ type Options struct {
 	ClaudeRoot string // for tests; default ~/.claude
 	CodexRoot  string // for tests; default ~/.codex
 	Now        time.Time
-	NoCache    bool
+	// Clock tells the time as the run goes on. What is after Now may still be
+	// before it: written by another run while this one was at work, not under a
+	// clock since set back (#595). A command passes the one
+	// it took Now from; without one the time stands at Now.
+	Clock   func() time.Time
+	NoCache bool
 }
 
 // Status returns the unified document, served from the TTL cache when fresh
@@ -62,7 +67,7 @@ func cachedStatus(opts Options) (schema.Status, bool) {
 	if opts.NoCache {
 		return schema.Status{}, false
 	}
-	s, ok := cache.ReadStatus(cache.StatusTTL, opts.Now, Roots(opts))
+	s, ok := cache.ReadStatus(cache.StatusTTL, opts.Now, opts.Clock, Roots(opts))
 	if !ok {
 		return schema.Status{}, false
 	}
@@ -225,7 +230,7 @@ func AddSessionTree(t *schema.Tool, now time.Time, prices pricing.Table) {
 // one's (#321).
 func claudeTool(opts Options) schema.Tool {
 	root := Roots(opts)[schema.ToolClaudeCode]
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, opts.Now, root)
+	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, opts.Now, opts.Clock, root)
 	if ok && !snap.Stale {
 		return *snap
 	}

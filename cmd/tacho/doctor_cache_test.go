@@ -27,7 +27,7 @@ func TestReportStatusCache(t *testing.T) {
 	path := filepath.Join(dir, "status.json")
 	roots := core.Roots(core.Options{})
 	report := func() string {
-		return capture(t, &os.Stdout, func() { reportStatusCache(now) })
+		return capture(t, &os.Stdout, func() { reportStatusCache(now, func() time.Time { return now }) })
 	}
 	if out := report(); !strings.Contains(out, "status.json:     missing — run `tacho` or `tacho status --json` once") {
 		t.Errorf("missing file:\n%s", out)
@@ -119,10 +119,51 @@ func TestReportStatusCache(t *testing.T) {
 		if !strings.Contains(out, c.want) {
 			t.Errorf("%s:\n%s\nwant %q", c.name, out, c.want)
 		}
-		_, served := cache.ReadStatus(cache.StatusTTL, now, roots)
+		_, served := cache.ReadStatus(cache.StatusTTL, now, nil, roots)
 		if fresh := strings.Contains(out, ", fresh)"); fresh != served {
 			t.Errorf("%s: doctor says fresh %v, ReadStatus serves %v:\n%s", c.name, fresh, served, out)
 		}
+	}
+}
+
+// The clock can move on, or be set back, between doctor's start and its reading of
+// status.json: the file's day is told apart from the one the run began on, which
+// is what the readers compare it with, and its age from the time it was read at
+// (#595).
+func TestReportStatusCacheWhileTheClockMoves(t *testing.T) {
+	at := func(day, hour, min, sec int) time.Time { return time.Date(2026, 7, day, hour, min, sec, 0, time.Local) }
+	for _, c := range []struct {
+		name                 string
+		start, written, read time.Time
+		want                 string
+	}{
+		{"past midnight", at(3, 23, 59, 58), at(4, 0, 0, 2), at(4, 0, 0, 5),
+			"present (modified 3s ago) but not used — its daily totals are for 2026-07-04, which began " + at(4, 0, 0, 0).Format(time.RFC3339) +
+				", not today, 2026-07-03, which began " + at(3, 0, 0, 0).Format(time.RFC3339)},
+		{"written since the start", at(3, 12, 0, 0), at(3, 12, 0, 5), at(3, 12, 0, 12), "present (modified 7s ago, fresh)"},
+		{"written before the start", at(3, 12, 0, 0), at(3, 11, 59, 55), at(3, 12, 0, 12), "present (modified 5s ago, fresh)"},
+		{"set back since the start", at(3, 12, 0, 0), at(3, 11, 59, 55), at(3, 11, 0, 0), "present (modified in the future, not used)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TACHO_CACHE_DIR", dir)
+			roots := core.Roots(core.Options{})
+			if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version, GeneratedAt: c.written.Format(time.RFC3339)}, roots); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(filepath.Join(dir, "status.json"), c.written, c.written); err != nil {
+				t.Fatal(err)
+			}
+			clock := func() time.Time { return c.read }
+			out := capture(t, &os.Stdout, func() { reportStatusCache(c.start, clock) })
+			if !strings.Contains(out, c.want) {
+				t.Errorf("got:\n%s\nwant %q", out, c.want)
+			}
+			_, served := cache.ReadStatus(cache.StatusTTL, c.start, clock, roots)
+			if fresh := strings.Contains(out, ", fresh)"); fresh != served {
+				t.Errorf("doctor says fresh %v, ReadStatus serves %v:\n%s", fresh, served, out)
+			}
+		})
 	}
 }
 
@@ -143,11 +184,11 @@ func TestReportStatusCacheWithoutConfigDirs(t *testing.T) {
 	if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version}, roots); err != nil {
 		t.Fatal(err)
 	}
-	out := capture(t, &os.Stdout, func() { reportStatusCache(now) })
+	out := capture(t, &os.Stdout, func() { reportStatusCache(now, func() time.Time { return now }) })
 	if want := "but not used — this run's Claude Code and Codex config dirs can't be resolved"; !strings.Contains(out, want) {
 		t.Errorf("got:\n%s\nwant %q", out, want)
 	}
-	if _, served := cache.ReadStatus(cache.StatusTTL, now, roots); served {
+	if _, served := cache.ReadStatus(cache.StatusTTL, now, nil, roots); served {
 		t.Error("ReadStatus served a status cache with no roots")
 	}
 }
@@ -223,7 +264,7 @@ func TestReportSnapshot(t *testing.T) {
 			c.seed(t, dir)
 			here, _ := cache.NormalizeRoot(this())
 			want := strings.ReplaceAll(c.want, "{here}", here)
-			out := capture(t, &os.Stdout, func() { reportSnapshot(now) })
+			out := capture(t, &os.Stdout, func() { reportSnapshot(now, func() time.Time { return now }) })
 			if !strings.HasPrefix(out, "  Claude snapshot: ") || !strings.Contains(out, want) {
 				t.Errorf("reportSnapshot =\n%s\nwant a Claude snapshot line with %q", out, want)
 			}

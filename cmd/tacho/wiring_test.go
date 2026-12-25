@@ -15,6 +15,7 @@ import (
 	"github.com/kosako/tachograph/internal/cache"
 	"github.com/kosako/tachograph/internal/config"
 	"github.com/kosako/tachograph/internal/core"
+	"github.com/kosako/tachograph/internal/render"
 	"github.com/kosako/tachograph/internal/schema"
 	"github.com/kosako/tachograph/internal/setup"
 	"github.com/kosako/tachograph/internal/swiftbar"
@@ -69,6 +70,63 @@ func TestRunOnceNoCache(t *testing.T) {
 		code, stdout, stderr := runCaptured(t, c.args)
 		if code != 0 || stderr != "" || !strings.Contains(stdout, c.want) || strings.Contains(stdout, c.not) {
 			t.Errorf("tacho %q = %d, stdout %q, stderr %q; want 0 and %s, not %s", c.args, code, stdout, stderr, c.want, c.not)
+		}
+	}
+}
+
+// A command goes on by the clock it took its start from: what a statusline
+// saves while the command is at work is no snapshot from the future (#595).
+// Read by a clock that says it is, as one set back since would, it isn't used.
+func TestCommandsUseSnapshotSavedWhileTheyRan(t *testing.T) {
+	now := time.Date(2026, 7, 3, 12, 0, 0, 0, time.Local)
+	saved := now.Add(4 * time.Second)
+	at := saved.Format(time.RFC3339)
+	limit := window(schema.WindowFiveHour, 300, 37, now.Add(2*time.Hour))
+	limit.ObservedAt = &at
+	snap := schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, CollectedAt: &at, Limits: []schema.Limit{limit}}
+	for _, c := range []struct {
+		command string
+		uses    []string // in the output, when the snapshot is used
+	}{
+		{"", []string{"63%"}},
+		{"status --json", []string{`"used_pct": 37`}},
+		{"swiftbar", []string{"63%"}},
+		{"watch", []string{"63%"}},
+		{"doctor", []string{"status.json:     present (modified 0s ago, fresh)", "Claude snapshot: present (collected 0s ago, fresh)", "Claude:  ok"}},
+	} {
+		for _, goesOn := range []bool{true, false} {
+			plantStatus(t, `{"menubar":{"history":"hide"}}`)
+			if c.command == "doctor" { // it only reports the file
+				stampStatusCache(t, saved)
+			} else if err := os.Remove(filepath.Join(os.Getenv("TACHO_CACHE_DIR"), "status.json")); err != nil {
+				t.Fatal(err)
+			}
+			if err := cache.WriteSnapshot(snap, saved, core.Roots(core.Options{})[schema.ToolClaudeCode]); err != nil {
+				t.Fatal(err)
+			}
+			started := false
+			clock := func() time.Time {
+				if started && goesOn {
+					return saved
+				}
+				started = true
+				return now
+			}
+			swap(t, &statusClock, clock)
+			var out string
+			if c.command == "watch" { // it runs until it is stopped: one round of it
+				s, _ := watchStatus(clock(), clock)
+				out = render.StatusLines(s, now, render.Style{})
+			} else if code, stdout, stderr := runCaptured(t, strings.Fields(c.command)); code != 0 {
+				t.Fatalf("tacho %s = %d, stderr %q", c.command, code, stderr)
+			} else {
+				out = stdout
+			}
+			for _, want := range c.uses {
+				if strings.Contains(out, want) != goesOn {
+					t.Errorf("tacho %s, a clock that goes on: %v: output\n%s\n%q expected only with one", c.command, goesOn, out, want)
+				}
+			}
 		}
 	}
 }

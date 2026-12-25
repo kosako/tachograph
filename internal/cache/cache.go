@@ -23,20 +23,24 @@ import (
 // StatusTTL is how long an assembled status document stays fresh.
 const StatusTTL = 30 * time.Second
 
-// statusClockSlack is how far after now a status.json may have been modified
-// (or a snapshot, or one of its windows, observed, #438) and still be served: a file another run has just written can carry a
-// timestamp a little past the now this run took before reading it, or one the
-// file system stamped from a clock a tick ahead. Any further, the clock has
-// been set back since the write, and the file's age can't be told (#415).
+// statusClockSlack is how far after the time a status.json is read at it may
+// have been modified (or a snapshot, or one of its windows, observed, #438)
+// and still be served: the file system can have stamped it from a clock a tick
+// ahead. Any further, the clock has been set back since the write, and the
+// file's age can't be told (#415).
 const statusClockSlack = 2 * time.Second
 
-// StatusFresh reports whether a status.json modified at mod is still served
-// at now for ttl: modified at most ttl ago, and not after now beyond a little
-// slack. A file from the future would otherwise pass however old its document
-// is, until the clock caught up with it (#415).
-func StatusFresh(mod, now time.Time, ttl time.Duration) bool {
-	age := now.Sub(mod)
-	return age <= ttl && age >= -statusClockSlack
+// readAt is the time a file is read at, which decides whether it is from the
+// future: the readers of status.json and the snapshot take it from clock, once
+// they have the file. Everything else — ages, maxAge, the day — goes by now,
+// the time the run took as it started. A file another run wrote while this one
+// was at work is after that now too, and past the slack would be thrown away
+// with the newer reading in it (#595). A nil clock stands at now.
+func readAt(clock func() time.Time, now time.Time) time.Time {
+	if clock == nil {
+		return now
+	}
+	return clock()
 }
 
 // SnapshotMaxAge is how long a statusline snapshot is still used. It carries
@@ -99,7 +103,7 @@ const (
 	StatusFileMissing    StatusState = "missing"    // no status.json
 	StatusFileUnreadable StatusState = "unreadable" // the file can't be read
 	StatusFileExpired    StatusState = "expired"    // modified more than the TTL ago
-	StatusFileFuture     StatusState = "future"     // modified after now: the clock was set back (#415)
+	StatusFileFuture     StatusState = "future"     // modified after the time it is read at: the clock was set back (#415)
 	StatusFileInvalid    StatusState = "invalid"    // not valid JSON
 	StatusFileOldSchema  StatusState = "old_schema" // written under another schema version
 	StatusFileOtherRoot  StatusState = "other_root" // assembled from other config roots (#321)
@@ -112,8 +116,10 @@ type StatusReport struct {
 	State StatusState
 	// Err is why the file could not be read (StatusFileUnreadable).
 	Err error
-	// ModTime is the file's modification time, set from StatusFileExpired on.
+	// ModTime is the file's modification time, and ReadAt the time it was read
+	// at (StatusFileFuture is about the two), set from StatusFileExpired on.
 	ModTime time.Time
+	ReadAt  time.Time
 	// SchemaVersion is the schema the file was written under, set from
 	// StatusFileOldSchema on.
 	SchemaVersion string
@@ -127,18 +133,18 @@ type StatusReport struct {
 }
 
 // InspectStatus reports what ReadStatus makes of status.json for ttl, now,
-// and roots. Both go through the same checks, so doctor says why the cache
+// clock, and roots. Both go through the same checks, so doctor says why the cache
 // is not used exactly when the reader doesn't use it (#446, as #379 for the
 // snapshot).
-func InspectStatus(ttl time.Duration, now time.Time, roots map[string]string) StatusReport {
-	_, r := inspectStatus(ttl, now, roots)
+func InspectStatus(ttl time.Duration, now time.Time, clock func() time.Time, roots map[string]string) StatusReport {
+	_, r := inspectStatus(ttl, now, clock, roots)
 	return r
 }
 
 // inspectStatus reads status.json and judges it; the file is returned only
 // when it is served. The age is checked before the content, so an expired
 // file isn't read.
-func inspectStatus(ttl time.Duration, now time.Time, roots map[string]string) (*statusFile, StatusReport) {
+func inspectStatus(ttl time.Duration, now time.Time, clock func() time.Time, roots map[string]string) (*statusFile, StatusReport) {
 	dir, err := Dir()
 	if err != nil {
 		return nil, StatusReport{State: StatusFileUnreadable, Err: err}
@@ -151,12 +157,15 @@ func inspectStatus(ttl time.Duration, now time.Time, roots map[string]string) (*
 	if err != nil {
 		return nil, StatusReport{State: StatusFileUnreadable, Err: err}
 	}
-	r := StatusReport{ModTime: st.ModTime()}
-	if !StatusFresh(st.ModTime(), now, ttl) {
+	r := StatusReport{ModTime: st.ModTime(), ReadAt: readAt(clock, now)}
+	switch {
+	case AfterClockSlack(st.ModTime(), r.ReadAt):
+		// It would otherwise pass however old its document is, until the clock
+		// caught up with it (#415).
+		r.State = StatusFileFuture
+		return nil, r
+	case now.Sub(st.ModTime()) > ttl:
 		r.State = StatusFileExpired
-		if st.ModTime().After(now) {
-			r.State = StatusFileFuture
-		}
 		return nil, r
 	}
 	b, err := os.ReadFile(path)
@@ -198,10 +207,11 @@ func inspectStatus(ttl time.Duration, now time.Time, roots map[string]string) (*
 	return &f, r
 }
 
-// ReadStatus returns the cached status if its file is fresh for ttl (see
-// StatusFresh) and it was assembled from the same config roots.
-func ReadStatus(ttl time.Duration, now time.Time, roots map[string]string) (*schema.Status, bool) {
-	f, _ := inspectStatus(ttl, now, roots)
+// ReadStatus returns the cached status if its file is fresh — modified at most
+// ttl ago, and not in the future (see readAt) — and it was assembled from the
+// same config roots.
+func ReadStatus(ttl time.Duration, now time.Time, clock func() time.Time, roots map[string]string) (*schema.Status, bool) {
+	f, _ := inspectStatus(ttl, now, clock, roots)
 	if f == nil {
 		return nil, false
 	}
@@ -249,7 +259,7 @@ const (
 	SnapshotOldSchema  SnapshotState = "old_schema" // written under another schema version
 	SnapshotOtherRoot  SnapshotState = "other_root" // observed from another config root (#321)
 	SnapshotExpired    SnapshotState = "expired"    // collected more than maxAge ago
-	SnapshotFuture     SnapshotState = "future"     // collected after now: the clock was set back (#438)
+	SnapshotFuture     SnapshotState = "future"     // collected after the time it is read at: the clock was set back (#438)
 	SnapshotStale      SnapshotState = "stale"      // served, marked stale
 	SnapshotFresh      SnapshotState = "fresh"      // served as is
 )
@@ -268,21 +278,25 @@ type SnapshotReport struct {
 	// CollectedAt is when the snapshot was collected, set from
 	// SnapshotExpired on.
 	CollectedAt time.Time
+	// ReadAt is the time it was read at, which all in it is judged by for being
+	// from the future (readAt).
+	ReadAt time.Time
 }
 
 // InspectSnapshot reports what ReadSnapshot makes of tool's snapshot for
-// root at now. Both go through the same checks, so doctor says why a
+// root at now and clock. Both go through the same checks, so doctor says why a
 // snapshot is not used exactly when the readers don't use it (#379).
-func InspectSnapshot(tool string, maxAge time.Duration, now time.Time, root string) SnapshotReport {
-	_, r := inspectSnapshot(tool, maxAge, now, root)
+func InspectSnapshot(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) SnapshotReport {
+	_, r := inspectSnapshot(tool, maxAge, now, clock, root)
 	return r
 }
 
 // inspectSnapshot reads tool's snapshot and judges it for root at now. The
 // snapshot is returned only when it is served: fresh, or stale by age
 // (schema.StaleAfter) but within maxAge.
-func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, root string) (*snapshotFile, SnapshotReport) {
+func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) (*snapshotFile, SnapshotReport) {
 	snap, r := readSnapshotFile(tool)
+	r.ReadAt = readAt(clock, now)
 	if snap == nil {
 		return nil, r
 	}
@@ -303,10 +317,10 @@ func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, root stri
 	r.CollectedAt = ts
 	age := now.Sub(ts)
 	switch {
-	case AfterClockSlack(ts, now):
-		// Observed after now: the clock was set back since the write, so the
-		// snapshot's age can't be told and it would pass as fresh until the
-		// clock caught up (#438, as #415 for status.json).
+	case AfterClockSlack(ts, r.ReadAt):
+		// The clock was set back since the write, so the snapshot's age can't
+		// be told and it would pass as fresh until the clock caught up (#438,
+		// as #415 for status.json).
 		r.State = SnapshotFuture
 		return nil, r
 	case age > maxAge:
@@ -326,8 +340,8 @@ func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, root stri
 // shortly before its writer went quiet would otherwise keep showing them
 // past the ceiling for up to another maxAge (#186). Only a snapshot observed
 // from root is served (#321).
-func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, root string) (*schema.Tool, bool) {
-	snap, r := inspectSnapshot(tool, maxAge, now, root)
+func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) (*schema.Tool, bool) {
+	snap, r := inspectSnapshot(tool, maxAge, now, clock, root)
 	if snap == nil {
 		return nil, false
 	}
@@ -335,10 +349,10 @@ func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, root string)
 	t.Stale = r.State == SnapshotStale
 	if len(t.Limits) > 0 {
 		observed, ok := snap.limitsObservedAt()
-		if !ok || !observedWithin(observed, now, maxAge) {
+		if !ok || AfterClockSlack(observed, r.ReadAt) || now.Sub(observed) > maxAge {
 			t.Limits = nil
 		} else {
-			t.Limits = dropFutureLimits(t.Limits, now)
+			t.Limits = dropFutureLimits(t.Limits, r.ReadAt)
 		}
 	}
 	return &t, true
@@ -350,42 +364,35 @@ func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, root string)
 // maxAge is measured from that observation, so limits that are only being
 // carried forward still age out (#186). Only a snapshot observed from root
 // is consulted (#321). A snapshot collected beyond the clock slack in the
-// future cannot carry limits forward (#508).
-func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, root string) ([]schema.Limit, string, time.Time, bool) {
+// future (see readAt) cannot carry limits forward (#508).
+func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) ([]schema.Limit, string, time.Time, bool) {
 	snap, _ := readSnapshotFile(tool)
 	if snap == nil || !sameRoot(snap.Root, root) || len(snap.Limits) == 0 {
 		return nil, "", time.Time{}, false
 	}
+	at := readAt(clock, now)
 	if snap.CollectedAt != nil {
-		if collected, err := time.Parse(time.RFC3339, *snap.CollectedAt); err == nil && AfterClockSlack(collected, now) {
+		if collected, err := time.Parse(time.RFC3339, *snap.CollectedAt); err == nil && AfterClockSlack(collected, at) {
 			return nil, "", time.Time{}, false
 		}
 	}
 	observed, ok := snap.limitsObservedAt()
-	if !ok || !observedWithin(observed, now, maxAge) {
+	if !ok || AfterClockSlack(observed, at) || now.Sub(observed) > maxAge {
 		return nil, "", time.Time{}, false
 	}
-	limits := dropFutureLimits(snap.Limits, now)
+	limits := dropFutureLimits(snap.Limits, at)
 	if len(limits) == 0 {
 		return nil, "", time.Time{}, false
 	}
 	return limits, snap.Backend, observed, true
 }
 
-// AfterClockSlack reports whether a timestamp is too far after now to trust
-// after the clock may have been set back (#438): beyond the slack a file
-// just written by another run may carry. The notification record uses it
-// too (#553).
+// AfterClockSlack reports whether a timestamp is too far after now to trust,
+// the clock having been set back since (#438): beyond the slack a file just
+// written may carry. now is the time the timestamp is read at. The
+// notification record uses it too (#553).
 func AfterClockSlack(at, now time.Time) bool {
 	return now.Sub(at) < -statusClockSlack
-}
-
-// observedWithin reports whether an observation at observed is still usable
-// at now: at most maxAge old, and not after now beyond the clock slack (a
-// later one means the clock was set back, #438).
-func observedWithin(observed, now time.Time, maxAge time.Duration) bool {
-	age := now.Sub(observed)
-	return age <= maxAge && age >= -statusClockSlack
 }
 
 // dropFutureLimits leaves out the windows whose own observed_at is after now
