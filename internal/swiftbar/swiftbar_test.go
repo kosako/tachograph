@@ -856,10 +856,24 @@ func observedAgo(tl schema.Tool, now time.Time, ago time.Duration) schema.Tool {
 
 // A menu bar value whose window was observed longer ago than its tool's
 // stale threshold (Claude 60 min, Codex 5 h) is marked in the number style,
-// as is one from a stale row; a fresh one is not, and neither is cost, which
-// is recomputed from the logs on every run (#331).
+// as is one from a stale row; a fresh one is not (#331). Today's cost and
+// tokens, recomputed from the logs on every run, never are, but a session's
+// shown for want of today's total is as old as the row (#610).
 func TestRenderNumberStyleMarksOldReading(t *testing.T) {
 	now, _ := time.Parse(time.RFC3339, "2026-06-13T12:00:00+09:00")
+	cost, dayCost, sessionTokens := 12.34, 1.5, int64(989_000)
+	// used is a Codex row with a session of $12.34 and 989k tokens, whose
+	// limits are as old as the row.
+	used := func(stale bool, daily *schema.Daily) schema.Tool {
+		ago := time.Minute
+		if stale {
+			ago = 30 * time.Hour
+		}
+		tl := observedAgo(tool(schema.ToolCodex, stale, 24, 92), now, ago)
+		tl.Fallback = &schema.Fallback{EstimatedCostUSD: &cost, SessionTokens: &sessionTokens}
+		tl.Daily = daily
+		return tl
+	}
 	cases := []struct {
 		name   string
 		tool   schema.Tool
@@ -871,6 +885,14 @@ func TestRenderNumberStyleMarksOldReading(t *testing.T) {
 		{name: "codex observed 2h ago", tool: observedAgo(tool(schema.ToolCodex, false, 24, 92), now, 2*time.Hour), metric: render.MetricLimitWeekly, want: "X 8%"},
 		{name: "stale row without an observation time", tool: tool(schema.ToolClaudeCode, true, 24, 92), metric: render.MetricLimitWeekly, want: "C 8%" + staleMark},
 		{name: "cost on a stale row", tool: observedAgo(tool(schema.ToolClaudeCode, true, 24, 92), now, 2*time.Hour), metric: render.MetricCost, want: "C " + render.Missing},
+		{name: "session cost on a stale row", tool: used(true, nil), metric: render.MetricCost, want: "X $12.34" + staleMark},
+		{name: "session tokens on a stale row", tool: used(true, nil), metric: render.MetricTokens, want: "X 989k" + staleMark},
+		{name: "session cost beside a day without a priced model, on a stale row", tool: used(true, &schema.Daily{Tokens: 10}), metric: render.MetricCost, want: "X $12.34" + staleMark},
+		{name: "that day's tokens", tool: used(true, &schema.Daily{Tokens: 10}), metric: render.MetricTokens, want: "X 10/d"},
+		{name: "today's cost on a stale row", tool: used(true, &schema.Daily{Tokens: 10, CostUSD: &dayCost}), metric: render.MetricCost, want: "X $1.50/d"},
+		{name: "a day without usage on a stale row", tool: used(true, &schema.Daily{}), metric: render.MetricCost, want: "X $0.00/d"},
+		{name: "session cost on a fresh row", tool: used(false, nil), metric: render.MetricCost, want: "X $12.34"},
+		{name: "session tokens on a fresh row", tool: used(false, nil), metric: render.MetricTokens, want: "X 989k"},
 	}
 	for _, c := range cases {
 		cfg := config.Default()
@@ -880,6 +902,21 @@ func TestRenderNumberStyleMarksOldReading(t *testing.T) {
 		if got := strings.SplitN((Renderer{}).Render(s, now, true, cfg, core.DailyHistory{}), "\n", 2)[0]; got != c.want {
 			t.Errorf("%s: number title = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// With the limits hidden, the cost shown in a limit's place is marked too when
+// it is a stale row's session's (#610).
+func TestRenderMarksOldSessionCostWithLimitsHidden(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-06-13T12:00:00+09:00")
+	cost := 12.34
+	tl := tool(schema.ToolCodex, true, 24, 92)
+	tl.Fallback = &schema.Fallback{EstimatedCostUSD: &cost}
+	cfg := config.Default() // the meter style with a limit metric
+	cfg.Menubar.Limits = config.VisibilityHide
+	got := strings.SplitN((Renderer{}).Render(schema.Status{Tools: []schema.Tool{tl}}, now, true, cfg, core.DailyHistory{}), "\n", 2)[0]
+	if want := "X $12.34" + staleMark; got != want {
+		t.Errorf("title = %q, want %q", got, want)
 	}
 }
 

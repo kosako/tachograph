@@ -82,29 +82,60 @@ func Metric(t schema.Tool, metric string, d LimitDisplay) (frac *float64, text s
 			frac, text := pctMetric(used)
 			return frac, text, PressureFor(used)
 		}
-	case MetricCost:
-		// Today's total across all sessions (pricing-based); the "/d" suffix
-		// marks it as a daily figure. A known total wins even at zero — a day
-		// with no usage yet is $0.00/d, read the same way as the daily table
-		// (DailyCost) — so a session cost carried over from an earlier day
-		// never shows as today's (#261). Only an unknown total (no daily, or
-		// usage without any priced model) falls back to the session's cost.
-		if d := t.Daily; d != nil && (d.CostUSD != nil || d.Tokens == 0) {
-			return nil, DailyCost(d) + "/d", PressureOK
+	case MetricCost, MetricTokens:
+		if text, ok := todayMetric(t, metric); ok {
+			return nil, text, PressureOK
 		}
-		if t.Fallback != nil && t.Fallback.EstimatedCostUSD != nil {
-			return nil, fmt.Sprintf("$%.2f", *t.Fallback.EstimatedCostUSD), PressureOK
-		}
-	case MetricTokens:
-		// Today's total across all sessions; "/d" marks it daily.
-		if t.Daily != nil {
-			return nil, FormatTokens(t.Daily.Tokens) + "/d", PressureOK
-		}
-		if t.Fallback != nil && t.Fallback.SessionTokens != nil {
-			return nil, FormatTokens(*t.Fallback.SessionTokens), PressureOK
+		if text, ok := sessionMetric(t, metric); ok {
+			return nil, text, PressureOK
 		}
 	}
 	return nil, Missing, PressureOK
+}
+
+// todayMetric is cost or tokens as today's total across all sessions
+// (pricing-based), which the "/d" suffix marks it as; ok is false when it is
+// unknown. A known total wins even at zero — a day with no usage yet is
+// $0.00/d, read the same way as the daily table (DailyCost) — so a session
+// cost carried over from an earlier day never shows as today's (#261). Only an
+// unknown total (no daily, or, for cost, usage without any priced model) falls
+// back to the session's value.
+func todayMetric(t schema.Tool, metric string) (text string, ok bool) {
+	d := t.Daily
+	switch {
+	case d == nil:
+		return "", false
+	case metric == MetricTokens:
+		return FormatTokens(d.Tokens) + "/d", true
+	case d.CostUSD != nil || d.Tokens == 0:
+		return DailyCost(d) + "/d", true
+	}
+	return "", false
+}
+
+// sessionMetric is cost or tokens over the row's session, without the "/d";
+// ok is false when the row has none.
+func sessionMetric(t schema.Tool, metric string) (text string, ok bool) {
+	switch {
+	case t.Fallback == nil:
+		return "", false
+	case metric == MetricTokens && t.Fallback.SessionTokens != nil:
+		return FormatTokens(*t.Fallback.SessionTokens), true
+	case metric == MetricCost && t.Fallback.EstimatedCostUSD != nil:
+		return fmt.Sprintf("$%.2f", *t.Fallback.EstimatedCostUSD), true
+	}
+	return "", false
+}
+
+// ShowsSession reports whether Metric's value is the row's session's, shown
+// for want of today's total: such a value is as old as the row (#610).
+func ShowsSession(t schema.Tool, metric string) bool {
+	if !t.Available || t.Error != nil || metric != MetricCost && metric != MetricTokens {
+		return false
+	}
+	_, today := todayMetric(t, metric)
+	_, session := sessionMetric(t, metric)
+	return !today && session
 }
 
 // MenubarMetric resolves the menu bar's per-tool value. It behaves like
