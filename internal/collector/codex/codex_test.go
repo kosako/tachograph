@@ -832,7 +832,7 @@ func TestCollectAccountLimitsJustBeforeTail(t *testing.T) {
 			}
 			if c.name == "output appended while widening" {
 				appended := false
-				widenHook = func() {
+				rereadHook = func(int64) {
 					if appended {
 						return
 					}
@@ -846,7 +846,7 @@ func TestCollectAccountLimitsJustBeforeTail(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				t.Cleanup(func() { widenHook = nil })
+				t.Cleanup(func() { rereadHook = nil })
 			}
 			now, _ := time.Parse(time.RFC3339, "2026-05-24T10:06:00Z")
 			got := Collect(Options{Root: root, Now: now})

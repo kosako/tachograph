@@ -140,7 +140,7 @@ func pickSession(dir string) pick {
 				continue
 			}
 		}
-		found, err := sessionEvents(f.Path, limCutoff)
+		found, err := sessionEvents(f.Path, acc.ts, limCutoff)
 		if err != nil {
 			acc.readErr = err
 			continue
@@ -216,30 +216,47 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 // before the tail — the tail may even start inside their line (#437). The tail
 // is then widened backwards, doubling, until they are found, the file's start
 // is reached, or the tail already reaches back past limitsFloor (older limits
-// would be dropped anyway) or cutoff, before which the caller has no use for
-// them. The widened reads end where the first one did, so
+// would be dropped anyway). The widened reads end where the first one did, so
 // lines appended meanwhile can't push the token_count already found out of
-// them; should a re-read still miss it (the file was replaced), the full scan
+// them; should a re-read still miss it (the file was replaced), what follows
 // decides as above.
-func sessionEvents(path string, cutoff time.Time) (latest, error) {
+//
+// session is the time of the token_count the caller has already, and cutoff the
+// one before which it has no use for limits; both are zero when it has none. The
+// full scan is for the session on display: a rollout that can't better that one
+// is, whatever its tail misses, only widened in the same way, until it reaches
+// back past cutoff (#599).
+func sessionEvents(path string, session, cutoff time.Time) (latest, error) {
 	size := int64(tailBytes)
 	lines, whole, end, err := tailLines(path, -1, size)
 	if err != nil {
 		return latest{}, err
 	}
 	found := lastEvents(lines)
-	for found.tc != nil && found.turn != nil && found.windows == nil && !whole &&
-		(found.account != nil || otherBucketLimits(lines)) && !reachesBefore(lines, tcFloor(found.tc)) && !reachesBefore(lines, cutoff) {
+	scan := func() bool {
+		if found.tc == nil {
+			return session.IsZero()
+		}
+		return found.turn == nil && tcTime(found.tc).After(session)
+	}
+	widen := func() bool {
+		return found.tc == nil || found.turn == nil ||
+			found.windows == nil && (found.account != nil || otherBucketLimits(lines)) && !reachesBefore(lines, limitsFloor(tcTime(found.tc)))
+	}
+	for !whole && !scan() && !reachesBefore(lines, cutoff) && widen() {
 		size *= 2
-		if widenHook != nil {
-			widenHook()
+		if rereadHook != nil {
+			rereadHook(size)
 		}
 		if lines, whole, _, err = tailLines(path, end, size); err != nil {
 			return latest{}, err
 		}
 		found = lastEvents(lines)
 	}
-	if found.tc == nil || found.turn == nil {
+	if scan() {
+		if rereadHook != nil {
+			rereadHook(-1)
+		}
 		if lines, err = allLines(path); err != nil {
 			return latest{}, err
 		}
@@ -248,13 +265,14 @@ func sessionEvents(path string, cutoff time.Time) (latest, error) {
 	return found, nil
 }
 
-// widenHook, when set by a test, runs before each widened tail read.
-var widenHook func()
+// rereadHook, when set by a test, runs before each read of a rollout after its
+// tail's: a widened one, of size bytes, or the full scan (-1).
+var rereadHook func(size int64)
 
-// tcFloor is limitsFloor of tc's timestamp, which lastEvents has parsed.
-func tcFloor(tc *TokenCount) time.Time {
+// tcTime is tc's timestamp, which lastEvents has parsed.
+func tcTime(tc *TokenCount) time.Time {
 	ts, _ := time.Parse(time.RFC3339Nano, tc.timestamp)
-	return limitsFloor(ts)
+	return ts
 }
 
 // otherBucketLimits reports whether lines hold a token_count with rate limits
