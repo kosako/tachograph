@@ -113,7 +113,12 @@ func TestTemplateBasics(t *testing.T) {
 		"{claude.cost.session}":         "$0.05",
 		"{claude.cost.session.today}":   "$0.03",
 		"{claude.cost.all}":             "$1.20/d",
-		"{codex.tokens.all}":            Missing, // codex unavailable
+		"{codex.ctx}":                   Missing, // codex unavailable
+		"{codex.cwd}":                   Missing,
+		"{codex.tokens}":                Missing,
+		"{codex.tokens.session.today}":  Missing,
+		"{codex.tokens.all}":            Missing,
+		"{codex.cost}":                  Missing,
 		"{codex.cost.session.today}":    Missing, // codex has no session.today
 		"{claude.cwd}":                  "project",
 		"{claude.stale}":                "",
@@ -128,6 +133,38 @@ func TestTemplateBasics(t *testing.T) {
 		"{nope.model}":                  Missing,
 	}
 	for tmpl, want := range cases {
+		if got := Template(tmpl, s, now, plain); got != want {
+			t.Errorf("Template(%q) = %q, want %q", tmpl, got, want)
+		}
+	}
+}
+
+// A value is absent, too, when the part of the document that holds it is there
+// without it: a session without its context or its tokens, a cost that isn't
+// known, a window without its use or its reset time (#591).
+func TestTemplateMissingValueInAPresentPart(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
+	used := 23.5
+	s := schema.Status{Tools: []schema.Tool{{
+		Tool: schema.ToolClaudeCode, Available: true,
+		Session:      &schema.Session{},
+		Limits:       []schema.Limit{{Window: schema.WindowFiveHour, UsedPct: &used}, {Window: schema.WindowWeekly}},
+		Fallback:     &schema.Fallback{},
+		Daily:        &schema.Daily{Tokens: 1},
+		SessionToday: &schema.Daily{},
+	}}}
+	for tmpl, want := range map[string]string{
+		"{claude.model}":              Missing,
+		"{claude.ctx}":                Missing,
+		"{claude.cwd}":                Missing,
+		"{claude.tokens}":             Missing,
+		"{claude.cost}":               Missing,
+		"{claude.cost.session.today}": Missing,
+		"{claude.cost.all}":           Missing,
+		"{claude.5h.pct}":             "76%", // the use alone is known
+		"{claude.5h.resets}":          Missing,
+		"{claude.wk.pct}":             Missing,
+	} {
 		if got := Template(tmpl, s, now, plain); got != want {
 			t.Errorf("Template(%q) = %q, want %q", tmpl, got, want)
 		}
