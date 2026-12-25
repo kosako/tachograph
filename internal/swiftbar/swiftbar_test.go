@@ -857,8 +857,8 @@ func observedAgo(tl schema.Tool, now time.Time, ago time.Duration) schema.Tool {
 // A menu bar value whose window was observed longer ago than its tool's
 // stale threshold (Claude 60 min, Codex 5 h) is marked in the number style,
 // as is one from a stale row; a fresh one is not (#331). Today's cost and
-// tokens, recomputed from the logs on every run, never are, but a session's
-// shown for want of today's total is as old as the row (#610).
+// tokens never are, however old the row, but a session's shown for want of
+// today's total is as old as the row (#610).
 func TestRenderNumberStyleMarksOldReading(t *testing.T) {
 	now, _ := time.Parse(time.RFC3339, "2026-06-13T12:00:00+09:00")
 	cost, dayCost, sessionTokens := 12.34, 1.5, int64(989_000)
