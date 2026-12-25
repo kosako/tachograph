@@ -1556,3 +1556,101 @@ func TestSetupSwiftBarWriteStopsWhenTheBackupFails(t *testing.T) {
 		})
 	}
 }
+
+// --write stops with exit 1 and the reason when it can't read the file it
+// would replace, make sense of it, or write it: every file stays as it was,
+// with no backup added, and nothing says it was written (#588).
+func TestSetupWriteStopsOnAFileItCantReplace(t *testing.T) {
+	const (
+		settings = `{"theme":"dark"}`
+		plugin   = "#!/bin/bash\nexport TACHO_APPEARANCE=light\nexec tacho swiftbar\n"
+	)
+	for _, c := range []struct {
+		name   string
+		target string            // what setup configures
+		files  map[string]string // by name, in the one directory all of them go to
+		folder string            // SwiftBar's plugin folder in there; "" for the directory itself
+		deny   string            // the file made unreadable; "." makes the directory read-only
+		want   string            // in stderr
+	}{
+		{"settings.json can't be read", "claude", map[string]string{"settings.json": settings}, "", "settings.json", "settings.json: "},
+		{"settings.json isn't JSON", "claude", map[string]string{"settings.json": `{"theme":`}, "", "", "not valid JSON"},
+		// The backup is there already, so that the last write is what fails.
+		{"settings.json can't be written", "claude", map[string]string{"settings.json": settings, "settings.json.bak": settings}, "", ".", "settings.json.tmp-"},
+		{"the plugin folder is a file", "swiftbar", map[string]string{"tacho.1m.sh": plugin}, "tacho.1m.sh", "", "is not a directory"},
+		{"the plugin can't be read", "swiftbar", map[string]string{"tacho.1m.sh": plugin}, "", "tacho.1m.sh", "tacho.1m.sh: "},
+		{"the plugin's backup can't be read", "swiftbar", map[string]string{"tacho.1m.sh": plugin, "swiftbar-plugin.bak": "EARLIER"}, "", "swiftbar-plugin.bak", "cannot read the backup"},
+		{"the plugin can't be written", "swiftbar", map[string]string{"tacho.1m.sh": plugin, "swiftbar-plugin.bak": plugin}, "", ".", "tacho.1m.sh.tmp-"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.deny != "" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("permission bits don't deny it")
+			}
+			_, setting := isolateSwiftBar(t)
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			t.Setenv("TACHO_CONFIG_DIR", dir)
+			*setting = filepath.Join(dir, c.folder)
+			swap(t, &resolveExe, func() string { return "/opt/tools/tacho" })
+			for name, s := range c.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			chmod := func(file, folder os.FileMode) {
+				t.Helper()
+				mode := file
+				if c.deny == "." {
+					mode = folder
+				}
+				if err := os.Chmod(filepath.Join(dir, c.deny), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.deny != "" {
+				chmod(0, 0o500)
+			}
+			var code int
+			var stdout string
+			stderr := capture(t, &os.Stderr, func() {
+				stdout = capture(t, &os.Stdout, func() { code = runSetup([]string{c.target, "--write"}) })
+			})
+			if c.deny != "" {
+				chmod(0o600, 0o700)
+			}
+			if code != 1 || stdout != "" || !strings.Contains(stderr, c.want) {
+				t.Errorf("exit %d, stdout %q, stderr %q; want 1, nothing on stdout, and %q", code, stdout, stderr, c.want)
+			}
+			if got := dirFiles(t, dir); !maps.Equal(got, c.files) {
+				t.Errorf("files = %v\nwant    %v", got, c.files)
+			}
+		})
+	}
+}
+
+// Without --write, setup claude only shows what to add: settings.json stays as
+// it is, or missing (#588).
+func TestSetupClaudeWithoutWriteChangesNothing(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"with settings": {"settings.json": `{"statusLine":{"type":"command","command":"my-line.sh"}}`},
+		"without":       {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			for name, s := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var code int
+			stdout := capture(t, &os.Stdout, func() { code = runSetup([]string{"claude"}) })
+			if code != 0 || !strings.Contains(stdout, `"statusLine"`) {
+				t.Errorf("exit %d, stdout %q; want 0 and the statusLine to add", code, stdout)
+			}
+			if got := dirFiles(t, dir); !maps.Equal(got, files) {
+				t.Errorf("files = %v, want %v", got, files)
+			}
+		})
+	}
+}
