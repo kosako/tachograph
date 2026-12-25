@@ -166,14 +166,11 @@ type pick struct {
 // windows, don't make every rollout get read.
 //
 // A token_count from the future is taken only for want of another, and until
-// there is one no file is skipped: its date says nothing about theirs. Only one
-// last written in the future too is read no further for a token_count than
-// others are, once there is a session: it most likely holds no other (#601).
+// there is one no file is skipped: its date says nothing about theirs (#601).
 func pickSession(dir string, clock func() time.Time) pick {
 	files, listErr := rolloutsByMtime(dir)
 	acc := pick{sawFile: len(files) > 0, listErr: listErr}
 	for _, f := range files {
-		search := acc.tc == nil // f may hold a session to show, wherever it is
 		var limCutoff time.Time // windows from before it are of no use
 		if acc.tc != nil {
 			info, err := os.Stat(f.Path)
@@ -185,12 +182,11 @@ func pickSession(dir string, clock func() time.Time) pick {
 			if acc.windows != nil && acc.windows.future == acc.tc.future && acc.windows.at.After(limCutoff) {
 				limCutoff = acc.windows.at
 			}
-			search = acc.tc.future && !schema.FromFuture(info.ModTime(), clock())
 			if !acc.tc.future && info.ModTime().Before(acc.tc.at) && info.ModTime().Before(limCutoff) {
 				continue
 			}
 		}
-		found, err := sessionEvents(f.Path, clock, acc.tc, limCutoff, search)
+		found, err := sessionEvents(f.Path, clock, acc.tc, limCutoff)
 		if err != nil {
 			acc.readErr = err
 			continue
@@ -268,19 +264,18 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 //
 // session is the token_count the caller has already and this rollout has to
 // better, and cutoff the time before which it has no use for limits; nil and
-// zero when there is neither. The full scan is for the session on display:
-// search says to look for its token_count past the tail. A rollout that can't
-// better that one is read for its windows alone: what its tail misses is looked
-// for by widening too, until the windows are found or the reading is back past
-// cutoff (#599).
+// zero when there is neither. The full scan is for the session on display. A
+// rollout that can't better that one is read for its windows alone: what its
+// tail misses is looked for by widening too, until the windows are found or the
+// reading is back past cutoff (#599).
 //
-// A reading from the future ends the search like any other. One from before the
-// clock ran ahead can be further back, but it is an older observation still, and
-// looking for it would read such a file whole, on every run, until the clock
-// caught up with it. Windows are looked for past those from the future when the
-// token_count isn't, which has no use for them. Nor does a session from the
-// future say how far back a rollout that betters it is to be read for them (#601).
-func sessionEvents(path string, clock func() time.Time, session *reading, cutoff time.Time, search bool) (latest, error) {
+// A rollout whose tail is from the future (tailAhead) is read no further for what
+// isn't. That would be from before the clock ran ahead, an older observation, and
+// looking for it would read such a rollout whole, on every run, until the clock
+// caught up with it. It is read on, by the rules above, only as long as nothing
+// but the future has a session to show. A tail that is not is read on as though
+// neither its readings from the future nor such a session were there (#601).
+func sessionEvents(path string, clock func() time.Time, session *reading, cutoff time.Time) (latest, error) {
 	size := int64(tailBytes)
 	lines, whole, end, err := tailLines(path, -1, size)
 	if err != nil {
@@ -289,7 +284,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 	found := lastEvents(lines, clock())
 	scan := func() bool {
 		if found.tc == nil {
-			return search
+			return session == nil || session.future && !tailAhead(found, lines, clock())
 		}
 		return found.turn == nil && found.tc.supersedes(session)
 	}
@@ -297,14 +292,21 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 	// once the event has been found further back.
 	partial := found.tc == nil || found.turn == nil
 	widen := func() bool {
-		floor := cutoff
+		missing, floor := found.windows == nil, cutoff
+		if session.current() || found.tc.current() { // no use for windows from the future
+			if tailAhead(found, lines, clock()) {
+				return false
+			}
+			missing = missing || found.windows.future
+			if !session.current() {
+				floor = time.Time{}
+			}
+		}
 		if found.tc != nil {
-			bettered := session != nil && session.future && found.tc.current()
-			if own := limitsFloor(found.tc.at); bettered || own.After(floor) {
+			if own := limitsFloor(found.tc.at); own.After(floor) {
 				floor = own
 			}
 		}
-		missing := found.windows == nil || found.windows.future && found.tc.current()
 		return missing && !reachesBefore(lines, floor) &&
 			(partial || found.account != nil || otherBucketLimits(lines))
 	}
@@ -328,6 +330,27 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		found = lastEvents(lines, clock())
 	}
 	return found, nil
+}
+
+// tailAhead reports whether lines, a rollout's end holding found, are from the
+// future at read: its latest token_count is, or, without one, every line that is
+// dated.
+func tailAhead(found latest, lines [][]byte, read time.Time) bool {
+	if found.tc != nil {
+		return found.tc.future
+	}
+	ahead := false
+	for _, l := range lines {
+		if ev, ok := ParseEvent(l); ok {
+			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil {
+				if !schema.FromFuture(ts, read) {
+					return false
+				}
+				ahead = true
+			}
+		}
+	}
+	return ahead
 }
 
 // rereadHook, when set by a test, runs before each read of a rollout after its
@@ -483,6 +506,7 @@ func build(path string, from latest, now time.Time) schema.Tool {
 	}
 	collected := at.Local().Format(time.RFC3339)
 	t.CollectedAt = &collected
+	t.FromFuture = tc.future
 	t.Stale = tc.future || now.Sub(at) > schema.StaleAfter(schema.ToolCodex)
 
 	sess := &schema.Session{}

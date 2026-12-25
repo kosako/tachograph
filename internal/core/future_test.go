@@ -136,6 +136,7 @@ func TestStaleSnapshotStaysBesideTranscriptFromTheFuture(t *testing.T) {
 	}{
 		{"from the future", time.Minute, 0, "claude-snapshot"},
 		{"from the future, the clock set back since the run started", -time.Minute, -5 * time.Minute, "claude-snapshot"},
+		{"from the future, the clock set back further than a row goes stale in", -90 * time.Minute, -95 * time.Minute, "claude-snapshot"},
 		{"written while the run went on", time.Minute, time.Minute, "claude-x"},
 		{"old, but later", -90 * time.Minute, 0, "claude-x"},
 	} {

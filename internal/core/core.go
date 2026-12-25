@@ -264,15 +264,14 @@ func claudeTool(opts Options) schema.Tool {
 // response a fraction of a second after the snapshot reads as the same
 // second; a fresh transcript then wins the tie, since it is fresh where the
 // stale snapshot is not and so was observed after it (#437). A transcript whose
-// responses are all from the future is not: it is stale without being old, and was
-// observed nobody knows when (#601).
+// responses are all from the future is not: it was observed nobody knows when (#601).
 func fresher(tr, snap schema.Tool, now time.Time) bool {
 	if !tr.Available || tr.Error != nil || tr.CollectedAt == nil || snap.CollectedAt == nil {
 		return false
 	}
 	a, errA := time.Parse(time.RFC3339, *tr.CollectedAt)
 	b, errB := time.Parse(time.RFC3339, *snap.CollectedAt)
-	if errA != nil || errB != nil || tr.Stale && now.Sub(a) <= schema.StaleAfter(tr.Tool) {
+	if errA != nil || errB != nil || tr.FromFuture {
 		return false
 	}
 	return a.After(b) || (a.Equal(b) && !tr.Stale)

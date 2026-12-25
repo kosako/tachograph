@@ -63,6 +63,11 @@ type Tool struct {
 	Fallback     *Fallback `json:"fallback"`
 	Daily        *Daily    `json:"daily"`         // today's totals across all sessions
 	SessionToday *Daily    `json:"session_today"` // current session's totals, today only (Claude only)
+
+	// FromFuture is set on a row made of a log's reading from the future, for want
+	// of any other (#601). It is judged as the log is read; collected_at can't
+	// tell it later, by another clock and in whole seconds. Such a row is Stale.
+	FromFuture bool `json:"-"`
 }
 
 // Daily holds today's aggregate usage across every session of a tool. Tokens

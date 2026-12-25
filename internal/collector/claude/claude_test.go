@@ -749,6 +749,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 		badTimestamp // the usage line's timestamp doesn't parse
 		synthetic    // a response, then a line Claude Code wrote itself (#597)
 		clockAhead   // a response, then one an hour ahead of now and one without a timestamp (#601)
+		clockSetBack // a response before now, from the future once the clock has been set back (#601)
 	)
 	cases := []struct {
 		name         string
@@ -761,6 +762,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 		{name: "last of several responses", transcript: laterTurns, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
 		{name: "a synthetic line after the last response", transcript: synthetic, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
 		{name: "a response from the future after the last one", transcript: clockAhead, lastResponse: 3 * time.Hour, want: 3 * time.Hour},
+		{name: "one alone from the future, the clock set back since the run started", transcript: clockSetBack, lastResponse: 90 * time.Minute, want: 0},
 		{name: "sub-second last response", transcript: responded, lastResponse: 2750 * time.Millisecond, want: 2750 * time.Millisecond},
 		{name: "session start", running: ms(600000), want: 10 * time.Minute},
 		{name: "start after the last response (a resumed session's probe)", transcript: responded, lastResponse: 3 * time.Hour, running: ms(600000), want: 10 * time.Minute},
@@ -782,7 +784,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 			usage := `"message":{"model":"claude-x","usage":{"input_tokens":1,"output_tokens":1}}`
 			var line string
 			switch c.transcript {
-			case responded:
+			case responded, clockSetBack:
 				line = `{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse).UTC().Format(time.RFC3339Nano) + `",` + usage + `}`
 			case laterTurns:
 				line = `{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse-time.Hour).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
@@ -815,7 +817,11 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := Collect(Options{Root: t.TempDir(), Now: now, StatuslineInput: input, Getenv: noEnv})
+			opts := Options{Root: t.TempDir(), Now: now, StatuslineInput: input, Getenv: noEnv}
+			if c.transcript == clockSetBack {
+				opts.Clock = func() time.Time { return now.Add(-c.lastResponse - 5*time.Minute) }
+			}
+			got := Collect(opts)
 			if got.Error != nil || len(got.Limits) != 1 {
 				t.Fatalf("Error = %+v, Limits = %+v", got.Error, got.Limits)
 			}

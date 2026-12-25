@@ -199,10 +199,12 @@ func fromStatusline(opts Options) schema.Tool {
 	// the transcripts. Here the transcript only dates the rate limits.
 	var lastResponse time.Time // the session's latest API response on record
 	if in.TranscriptPath != "" {
-		// Only its date is wanted. With none but from the future on record,
-		// limitsObservedAt dates the limits at receipt (#601).
-		if last, _, ok, err := lastUsageLineOf(in.TranscriptPath, opts.Clock, true); err == nil && ok {
-			if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
+		// Only its date is wanted. One from the future has none to go by, and the
+		// limits are dated at receipt, whatever opts.Now makes of it (#601).
+		if last, future, ok, err := lastUsageLineOf(in.TranscriptPath, opts.Clock, true); err == nil && ok {
+			if future {
+				lastResponse = opts.Now
+			} else if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
 				lastResponse = ts
 			}
 		}
@@ -372,6 +374,7 @@ func fromTranscripts(opts Options) schema.Tool {
 	if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
 		s := ts.Local().Format(time.RFC3339)
 		t.CollectedAt = &s
+		t.FromFuture = future
 		t.Stale = future || opts.Now.Sub(ts) > schema.StaleAfter(schema.ToolClaudeCode)
 	}
 	t.Session = sess

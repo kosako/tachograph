@@ -164,11 +164,11 @@ func TestAddProjectionsStaleFollowsTool(t *testing.T) {
 		}
 	}
 
-	// On a stale row none is made, however recent the observation reads (#601).
-	tool := schema.Tool{Tool: schema.ToolCodex, Stale: true, Limits: []schema.Limit{limit}}
+	// On a row from the future none is made, however recent the observation reads (#601).
+	tool := schema.Tool{Tool: schema.ToolCodex, Stale: true, FromFuture: true, Limits: []schema.Limit{limit}}
 	AddProjections(&tool, now)
 	if p := tool.Limits[0].Projection; p.UnavailableReason == nil || *p.UnavailableReason != schema.ProjectionStale {
-		t.Errorf("stale row: projection = %+v, want none, for being stale", p)
+		t.Errorf("row from the future: projection = %+v, want none, for being stale", p)
 	}
 }
 

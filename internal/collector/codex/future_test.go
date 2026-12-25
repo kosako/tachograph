@@ -161,6 +161,10 @@ func TestCollectFutureReadingsBoundTheReading(t *testing.T) {
 		filler := `{"timestamp":"` + ts(d) + `","type":"response_item","payload":{"text":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
 		return strings.Repeat(filler, tailBytes*3/2/len(filler))
 	}
+	// long is a line more than a tail long, so that a tail holds none.
+	long := func(d time.Duration) string {
+		return `{"timestamp":"` + ts(d) + `","type":"response_item","payload":{"text":"` + strings.Repeat("x", 2*tailBytes) + `"}}` + "\n"
+	}
 	latest := turn(ahead) + limits(ahead, 40)
 	const all = -1
 	for _, c := range []struct {
@@ -187,6 +191,12 @@ func TestCollectFutureReadingsBoundTheReading(t *testing.T) {
 		{"no limits at all", []string{output(ahead-time.Minute) + turn(ahead) + tcLine(ts(ahead), 45)}, 0, nil, 45, -1},
 		{"after one that is not from the future", []string{turn(-time.Minute) + limits(-time.Minute, 90), turn(ahead-2*time.Hour) + output(ahead-time.Hour) + limits(ahead, 40)}, ahead, nil, 90, 90},
 		{"one that is not, the turn out of the tail", []string{latest, turn(-2*time.Hour) + output(-time.Hour) + limits(-time.Minute, 90)}, ahead, []int64{all}, 90, 90},
+		{"usage after one that is not from the future, no windows in the tail", []string{turn(-time.Minute) + limits(-time.Minute, 90) + latest, turn(ahead-3*time.Hour) + output(ahead-2*time.Hour) + usage(ahead-time.Hour, 30)}, ahead, nil, 90, 90},
+		{"output alone after one that is not from the future and has no windows", []string{turn(-time.Minute) + usage(-time.Minute, 95), limits(ahead-3*time.Hour, 30) + output(ahead-2*time.Hour)}, ahead, nil, 95, -1},
+		{"one that is not, written to when the clock ran ahead", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Minute)}, ahead, []int64{all}, 90, 90},
+		{"one that is not, a line from the future in the tail", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Minute) + turn(ahead)}, ahead, []int64{all}, 90, 90},
+		{"one that is not, no line in the tail", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + long(-time.Minute)}, ahead, []int64{all}, 90, 90},
+		{"usage from the future, a line that is not after it", []string{turn(-time.Minute) + usage(-time.Minute, 95), limits(-time.Hour, 90) + output(ahead-2*time.Hour) + usage(ahead-time.Hour, 30) + turn(-time.Minute)}, 0, nil, 95, -1},
 		{"one last written today", []string{latest, turn(-time.Hour) + limits(-time.Hour, 90) + output(-time.Minute)}, -time.Minute, []int64{all}, 90, 90},
 	} {
 		t.Run(c.name, func(t *testing.T) {
