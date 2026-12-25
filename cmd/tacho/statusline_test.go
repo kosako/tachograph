@@ -114,50 +114,35 @@ func TestRunStatuslineCountsSubagentsInSessionTokens(t *testing.T) {
 	}
 }
 
+// A run given nothing, or a payload that says nothing, leaves the snapshot as
+// it was, with a transcript there to collect a session from. The whole file is
+// compared: a rewrite would carry the limits over, and lose the model, the
+// session, or its context (#589).
 func TestRunStatuslineDoesNotOverwriteSnapshotWithEmptyInput(t *testing.T) {
-	root := subscriptionStatuslineEnv(t)
-	t.Setenv("HOME", t.TempDir())
-
-	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
-	writeClaudeSnapshotWithLimit(t, now, 42)
-
-	var out bytes.Buffer
-	code := runStatuslineWithIO(
-		[]string{"--template", "{claude.5h.pct}", "--no-color"},
-		strings.NewReader(""),
-		&out,
-		now,
-	)
-	if code != 0 {
-		t.Fatalf("runStatuslineWithIO exit = %d", code)
-	}
-
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
-	if !ok || len(snap.Limits) != 1 || snap.Limits[0].UsedPct == nil || *snap.Limits[0].UsedPct != 42 {
-		t.Fatalf("snapshot after empty stdin = %+v, %v", snap, ok)
-	}
-}
-
-func TestRunStatuslineDoesNotOverwriteSnapshotWithEmptyJSON(t *testing.T) {
-	root := subscriptionStatuslineEnv(t)
-
-	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
-	writeClaudeSnapshotWithLimit(t, now, 42)
-
-	var out bytes.Buffer
-	code := runStatuslineWithIO(
-		[]string{"--template", "{claude.5h.pct}", "--no-color"},
-		strings.NewReader("{}"),
-		&out,
-		now,
-	)
-	if code != 0 {
-		t.Fatalf("runStatuslineWithIO exit = %d", code)
-	}
-
-	snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
-	if !ok || len(snap.Limits) != 1 || snap.Limits[0].UsedPct == nil || *snap.Limits[0].UsedPct != 42 {
-		t.Fatalf("snapshot after empty JSON = %+v, %v", snap, ok)
+	for _, empty := range []string{"", "\n", "{}"} {
+		t.Run(fmt.Sprintf("%q", empty), func(t *testing.T) {
+			payload, now := needsEnv(t)
+			statusline := func(input string, now time.Time) []byte {
+				t.Helper()
+				var out bytes.Buffer
+				if code := runStatuslineWithIO([]string{"--template", "{claude.5h.pct}", "--no-color"}, strings.NewReader(input), &out, now); code != 0 {
+					t.Fatalf("runStatuslineWithIO exit = %d", code)
+				}
+				b, err := os.ReadFile(filepath.Join(os.Getenv("TACHO_CACHE_DIR"), "snapshot-claude-code.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			before := statusline(string(payload), now)
+			snap, ok := cache.ReadSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, os.Getenv("CLAUDE_CONFIG_DIR"))
+			if !ok || len(snap.Limits) != 2 || snap.Model == nil || snap.Session == nil || snap.Session.ID == nil || snap.Session.ContextUsedPct == nil {
+				t.Fatalf("snapshot of the payload = %+v, %v; want its limits, model, session, and context", snap, ok)
+			}
+			if after := statusline(empty, now.Add(time.Minute)); !bytes.Equal(after, before) {
+				t.Errorf("snapshot after the empty input:\n%s\nwant it as it was:\n%s", after, before)
+			}
+		})
 	}
 }
 
