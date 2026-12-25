@@ -543,19 +543,39 @@ func TestCollectKeepsWindowsBesidePlanOnlyLimits(t *testing.T) {
 
 // An account without windows costs no more reading than one without limits: the
 // tail is widened in search of them only until it reaches back past the stale
-// threshold (#599).
+// threshold, the rollout's own or that of a fresher one read before it, or past
+// the windows already found (#599).
 func TestCollectPlanOnlyLimitsBoundTheTail(t *testing.T) {
-	root, day := bucketDay(t)
-	old := `{"timestamp":"2026-09-26T05:00:00.000Z","type":"response_item","payload":{"text":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
-	writeRollout(t, day, "rollout-2026-09-26T04-00-00-019e5933-2289-7e72-88fd-000000000001.jsonl",
-		strings.Repeat(old, 2*tailBytes/len(old))+ctxLine("2026-09-26T10:05:00.000Z", "gpt-x", "/x")+"\n"+
-			planTcLine("2026-09-26T10:05:20.000Z", "pro", "", 110),
-		time.Date(2026, 9, 26, 10, 5, 20, 0, time.UTC))
-	widenHook = func() { t.Error("the tail was widened past the stale threshold") }
-	t.Cleanup(func() { widenHook = nil })
+	// planOnly ends in a plan without windows at at, after more than a tail of
+	// output from before.
+	planOnly := func(before, at string) string {
+		filler := `{"timestamp":"2026-09-26T` + before + `.000Z","type":"response_item","payload":{"text":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+		return strings.Repeat(filler, 2*tailBytes/len(filler)) + ctxLine("2026-09-26T"+at+".000Z", "gpt-x", "/x") + "\n" +
+			planTcLine("2026-09-26T"+at+".000Z", "pro", "", 110)
+	}
+	const latest = "2026-09-26T10:05:20.000Z"
+	for _, c := range []struct {
+		name     string
+		rollouts []string // visited in this order
+		windows  bool
+	}{
+		{"its own threshold", []string{planOnly("05:00:00", "10:05:20")}, false},
+		{"a fresher rollout's", []string{planTcLine(latest, "pro", "", 110), planOnly("05:00:00", "06:05:20")}, false},
+		{"the windows already found", []string{bucketTcLine(latest, "codex", 100, 10080, 40), planOnly("10:05:10", "10:05:20")}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, day := bucketDay(t)
+			for i, lines := range c.rollouts {
+				writeRollout(t, day, fmt.Sprintf("rollout-2026-09-26T04-00-00-019e5933-2289-7e72-88fd-%012d.jsonl", i), lines,
+					time.Date(2026, 9, 26, 10, 5, 40-i, 0, time.UTC))
+			}
+			widenHook = func() { t.Error("the tail was widened past where windows are of use") }
+			t.Cleanup(func() { widenHook = nil })
 
-	now, _ := time.Parse(time.RFC3339, "2026-09-26T10:06:00Z")
-	if got := Collect(Options{Root: root, Now: now}); got.Plan == nil || *got.Plan != "pro" || got.Limits != nil {
-		t.Errorf("Plan = %v, Limits = %+v, want pro without windows", got.Plan, got.Limits)
+			now, _ := time.Parse(time.RFC3339, "2026-09-26T10:06:00Z")
+			if got := Collect(Options{Root: root, Now: now}); got.Plan == nil || (got.Limits != nil) != c.windows {
+				t.Errorf("Plan = %v, Limits = %+v, want a plan, and windows: %v", got.Plan, got.Limits, c.windows)
+			}
+		})
 	}
 }

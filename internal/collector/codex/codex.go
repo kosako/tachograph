@@ -125,13 +125,14 @@ func pickSession(dir string) pick {
 	files, listErr := rolloutsByMtime(dir)
 	acc := pick{sawFile: len(files) > 0, listErr: listErr}
 	for _, f := range files {
+		var limCutoff time.Time // windows from before it are of no use
 		if acc.tc != nil {
 			info, err := os.Stat(f.Path)
 			if err != nil {
 				acc.readErr = err
 				continue
 			}
-			limCutoff := limitsFloor(acc.ts)
+			limCutoff = limitsFloor(acc.ts)
 			if acc.windows != nil && acc.windowsTS.After(limCutoff) {
 				limCutoff = acc.windowsTS
 			}
@@ -139,7 +140,7 @@ func pickSession(dir string) pick {
 				continue
 			}
 		}
-		found, err := sessionEvents(f.Path)
+		found, err := sessionEvents(f.Path, limCutoff)
 		if err != nil {
 			acc.readErr = err
 			continue
@@ -215,11 +216,12 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 // before the tail — the tail may even start inside their line (#437). The tail
 // is then widened backwards, doubling, until they are found, the file's start
 // is reached, or the tail already reaches back past limitsFloor (older limits
-// would be dropped anyway). The widened reads end where the first one did, so
+// would be dropped anyway) or cutoff, before which the caller has no use for
+// them. The widened reads end where the first one did, so
 // lines appended meanwhile can't push the token_count already found out of
 // them; should a re-read still miss it (the file was replaced), the full scan
 // decides as above.
-func sessionEvents(path string) (latest, error) {
+func sessionEvents(path string, cutoff time.Time) (latest, error) {
 	size := int64(tailBytes)
 	lines, whole, end, err := tailLines(path, -1, size)
 	if err != nil {
@@ -227,7 +229,7 @@ func sessionEvents(path string) (latest, error) {
 	}
 	found := lastEvents(lines)
 	for found.tc != nil && found.turn != nil && found.windows == nil && !whole &&
-		(found.account != nil || otherBucketLimits(lines)) && !reachesBefore(lines, tcFloor(found.tc)) {
+		(found.account != nil || otherBucketLimits(lines)) && !reachesBefore(lines, tcFloor(found.tc)) && !reachesBefore(lines, cutoff) {
 		size *= 2
 		if widenHook != nil {
 			widenHook()
