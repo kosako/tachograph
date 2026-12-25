@@ -237,12 +237,16 @@ func titleLine(s schema.Status, now time.Time, dark bool, cfg config.Config, lim
 	return title(s, now, metric, limits)
 }
 
-// shownStale reports whether the limit the menu bar shows for t is an old
-// reading: the tool's row is stale, or the window was observed longer ago
-// than the tool's stale threshold — use and resets since then aren't in it
-// (#331). cost / tokens are recomputed from the logs on every run and are
-// never shown as old.
+// shownStale reports whether the value the menu bar shows for t is an old
+// reading. A limit is one when the tool's row is stale, or when the window was
+// observed longer ago than the tool's stale threshold — use and resets since
+// then aren't in it (#331). Today's cost / tokens are totalled from the logs,
+// not read off the row, and never are; the session's, shown when today's total
+// is unknown, are as old as the row (#610).
 func shownStale(t schema.Tool, now time.Time, metric string) bool {
+	if render.ShowsSession(t, metric) {
+		return t.Stale
+	}
 	l, ok := render.MenubarLimit(t, metric, now)
 	return ok && (t.Stale || schema.ObservedStale(t.Tool, l, now))
 }
