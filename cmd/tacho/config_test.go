@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -414,5 +416,99 @@ func TestConfigStatuslinePresetReplacesTheTemplate(t *testing.T) {
 	}
 	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("statusline.tmpl is no longer a link (%v)", err)
+	}
+}
+
+// configKeys is every key of config.json, read from the config's type, with
+// its default as `config set` takes it and as JSON a value it doesn't know.
+func configKeys(t *testing.T) (defaults, unknown map[string]string) {
+	t.Helper()
+	defaults, unknown = map[string]string{}, map[string]string{}
+	var walk func(prefix string, v reflect.Value)
+	walk = func(prefix string, v reflect.Value) {
+		for i := range v.NumField() {
+			f := v.Type().Field(i)
+			if f.Anonymous { // its keys are the outer struct's, even when its type is unexported
+				t.Fatalf("%s is embedded: read its keys here first", f.Type)
+			}
+			if !f.IsExported() {
+				continue
+			}
+			key := prefix + f.Tag.Get("json")
+			switch value := v.Field(i).Interface().(type) {
+			case string:
+				defaults[key], unknown[key] = value, `"no-such-value"`
+			case []string:
+				defaults[key], unknown[key] = strings.Join(value, ","), `["no-such-value"]`
+			case []int:
+				defaults[key], unknown[key] = strings.ReplaceAll(strings.Trim(fmt.Sprint(value), "[]"), " ", ","), `[-1]`
+			default:
+				n := len(defaults)
+				if f.Type.Kind() == reflect.Struct {
+					walk(key+".", v.Field(i))
+				}
+				if len(defaults) == n { // not a section of keys: a value, like a time.Time
+					t.Fatalf("%s is a %s: say here what its default and a value it doesn't know look like", key, f.Type)
+				}
+			}
+		}
+	}
+	walk("", reflect.ValueOf(config.Default()))
+	return defaults, unknown
+}
+
+// Every key of config.json is in the help, and `config set` takes it: a value
+// it doesn't know is refused, and warned about by doctor when the file has it;
+// the default is written over it. The help lists no other key (#593).
+func TestConfigKeysAreHandledEverywhere(t *testing.T) {
+	defaults, unknown := configKeys(t)
+	_, help, _ := strings.Cut(configUsage, "\nkeys:\n")
+	inHelp := map[string]bool{}
+	for _, line := range strings.Split(help, "\n") {
+		if key, ok := strings.CutPrefix(line, "  "); ok && !strings.HasPrefix(key, " ") {
+			inHelp[strings.Fields(key)[0]] = true
+		}
+	}
+	for key := range inHelp {
+		if _, ok := defaults[key]; !ok {
+			t.Errorf("the help lists %s, which config.json doesn't have", key)
+		}
+	}
+	for key := range defaults {
+		t.Run(key, func(t *testing.T) {
+			if !inHelp[key] {
+				t.Errorf("not in the help's keys")
+			}
+			t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+			file := unknown[key]
+			parts := strings.Split(key, ".")
+			for i := len(parts) - 1; i >= 0; i-- {
+				file = fmt.Sprintf("{%q:%s}", parts[i], file)
+			}
+			if err := os.WriteFile(config.Path(), []byte(file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			warnings := func() []string {
+				t.Helper()
+				b, err := os.ReadFile(config.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return configValueWarnings(b, nil)
+			}
+			if got := warnings(); len(got) != 1 || !strings.HasPrefix(got[0], key+": ") {
+				t.Errorf("doctor's warnings about %s = %q, want one about %s", file, got, key)
+			}
+			value := strings.Trim(unknown[key], `[]"`)
+			if code, _, stderr := runCaptured(t, []string{"config", "set", key, value}); code != 2 || !strings.Contains(stderr, value) || strings.Contains(stderr, "unknown key") {
+				t.Errorf("config set %s %s = %d, stderr %q; want the value refused with 2", key, value, code, stderr)
+			}
+			if code, _, stderr := runCaptured(t, []string{"config", "set", key, defaults[key]}); code != 0 {
+				t.Errorf("config set %s %q = %d, stderr %q; want 0", key, defaults[key], code, stderr)
+			}
+			if got := warnings(); len(got) != 0 {
+				t.Errorf("doctor's warnings after setting %s = %q, want none", key, got)
+			}
+		})
 	}
 }
