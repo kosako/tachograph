@@ -541,6 +541,17 @@ func TestCLIExitStatus(t *testing.T) {
 	if err := os.Remove(filepath.Join(missing, assetName("darwin", "amd64"))); err != nil {
 		t.Fatal(err)
 	}
+	// The npm wrapper's archives: the platforms' own, and the same without one.
+	npm, short := filepath.Join(t.TempDir(), "npm.txt"), filepath.Join(t.TempDir(), "short.txt")
+	var lines []string
+	for _, p := range platforms {
+		lines = append(lines, assetName(p.goos, p.goarch)+" "+binaryName(p.goos)+"\n")
+	}
+	for path, lines := range map[string][]string{npm: lines, short: lines[1:]} {
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct {
 		name   string
 		args   []string
@@ -548,11 +559,15 @@ func TestCLIExitStatus(t *testing.T) {
 		stderr string
 	}{
 		{"a good release", []string{good, "1.2.3"}, 0, ""},
+		{"a good release by its tag", []string{good, "v1.2.3"}, 0, ""}, // as release.yml calls it
 		{"a good snapshot", []string{"-skip-version", good}, 0, ""},
 		{"a missing archive", []string{missing, "v1.2.3"}, 1, assetName("darwin", "amd64")},
 		{"no checksums.txt", []string{t.TempDir(), "v1.2.3"}, 1, "checksums.txt"},
 		{"another version", []string{good, "v1.2.4"}, 1, "v1.2.4"},
 		{"a missing tag", []string{good}, 2, "usage:"},
+		{"a tag whose version is to be skipped", []string{"-skip-version", good, "v1.2.3"}, 2, "usage:"},
+		{"the npm wrapper's archives", []string{"-npm-assets", npm, "-skip-version", good}, 0, ""},
+		{"an archive the npm wrapper lacks", []string{"-npm-assets", short, "-skip-version", good}, 1, assetName(platforms[0].goos, platforms[0].goarch)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestCLIHelper$")
