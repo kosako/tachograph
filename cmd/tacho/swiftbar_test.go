@@ -217,3 +217,37 @@ func TestNotifyLimitsNeedsPluginAndThresholds(t *testing.T) {
 		})
 	}
 }
+
+// Someone who uses only one of the tools gets the last 7 days' total across
+// the tools shown: the other tool's days, today included, are days without
+// usage (#609).
+func TestRunSwiftbarHistoryTotalWithOneTool(t *testing.T) {
+	stubSystemDark(t, false)
+	claudeRoot := t.TempDir()
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeRoot)
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("SWIFTBAR_PLUGIN_PATH", "") // not under SwiftBar: no notifications
+	t.Setenv("TACHO_SWIFTBAR_TEXT", "1")
+	dir := filepath.Join(claudeRoot, "projects", "p")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"assistant","timestamp":"` + time.Now().Format(time.RFC3339) + `","message":{"model":"claude-fable-5","usage":{"input_tokens":1000000,"output_tokens":0}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := capture(t, &os.Stdout, func() {
+		if code := runSwiftbar(nil); code != 0 {
+			t.Errorf("runSwiftbar = %d, want 0", code)
+		}
+	})
+	_, total, _ := strings.Cut(out, "7日計  ")
+	total, _, _ = strings.Cut(total, " | ")
+	claude, rest, _ := strings.Cut(strings.TrimPrefix(total, "C "), "  ")
+	if !strings.HasPrefix(claude, "$") || claude == "$0.00" || rest != "X $0.00  計 "+claude {
+		t.Errorf("total row = %q, want Claude's cost as the total across the tools", total)
+	}
+}

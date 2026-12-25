@@ -150,6 +150,57 @@ func TestRecentHistoryCachesClosedDays(t *testing.T) {
 	}
 }
 
+// Today's entry of a tool the status doesn't find is what the logs give, 0
+// where there are none, as on the closed days: left unknown it kept the
+// window's total across the tools at "--" for whoever uses only one of them
+// (#609). What the status couldn't read or total stays unknown.
+func TestRecentHistoryTodayOfAToolNotFound(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	today := time.Date(2026, 7, 4, 0, 0, 0, 0, time.Local)
+	opts := Options{ClaudeRoot: claudeRootWithDays(t, map[time.Time]int64{today: 50}), CodexRoot: t.TempDir(), Now: today.Add(12 * time.Hour)}
+
+	s := Status(opts)
+	if codex := s.Tools[1]; codex.Available || codex.Error != nil || codex.Daily != nil {
+		t.Fatalf("codex = %+v, want a tool that isn't found, without a daily total", codex)
+	}
+	zero := fmt.Sprintf("%+v", schema.Daily{})
+	h := RecentHistory(opts, s, 3, "v1")
+	for i, d := range h.Tools[schema.ToolCodex] {
+		if d == nil || fmt.Sprintf("%+v", *d) != zero {
+			t.Errorf("codex on %s = %+v, want a day without usage", h.Days[i], d)
+		}
+	}
+	if got := claudeTokens(h, 2); got != 50 {
+		t.Errorf("claude tokens today = %d, want the status's 50", got)
+	}
+
+	codexToday := func(opts Options, codex schema.Tool) *schema.Daily {
+		codex.Tool = schema.ToolCodex
+		return RecentHistory(opts, schema.Status{Tools: []schema.Tool{s.Tools[0], codex}}, 3, "v1").Tools[schema.ToolCodex][2]
+	}
+	for _, available := range []bool{true, false} {
+		if d := codexToday(opts, schema.Tool{Available: available, Error: &schema.Error{Code: "read_error"}}); d != nil {
+			t.Errorf("codex today after an error (available: %v) = %+v, want unknown", available, d)
+		}
+	}
+	if d := codexToday(opts, schema.Tool{Available: true}); d != nil {
+		t.Errorf("codex today without a daily total = %+v, want unknown", d)
+	}
+	if runtime.GOOS != "windows" { // where a plain file in the directory's place reads as missing
+		hideRoot(t, opts.CodexRoot)
+		if d := codexToday(opts, schema.Tool{}); d != nil {
+			t.Errorf("codex today with logs that can't be read = %+v, want unknown", d)
+		}
+	}
+	// The tool started being used, or left subagent transcripts only, after
+	// the status was put together: the logs' figure, not 0.
+	claude := RecentHistory(opts, schema.Status{Tools: []schema.Tool{{Tool: schema.ToolClaudeCode}}}, 3, "v1").Tools[schema.ToolClaudeCode][2]
+	if claude == nil || claude.Tokens != 50 {
+		t.Errorf("claude today = %+v, want the logs' 50 tokens", claude)
+	}
+}
+
 // A different key (release or pricing change) discards the cache and
 // recomputes; an unknown tool is shown as nil, not cached, and filled in on
 // the next call once its logs are readable again.

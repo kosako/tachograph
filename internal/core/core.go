@@ -423,17 +423,17 @@ const unknownRetry = time.Hour
 
 // RecentHistory returns the last n local days ending today, for the SwiftBar
 // dropdown (#243). Today's entries come from s (the live status) so the row
-// matches the rest of the dropdown; closed days come from a rolling cache in
-// the cache dir that is filled, per tool, with the days it lacks — normally
-// just yesterday, once a day — and pruned to the window, so tacho never holds
-// more than n-1 days of history. build identifies the binary and keys the
-// cache together with the schema version and the pricing override, so a new
-// build or a price change recomputes instead of serving figures `tacho daily`
-// would no longer produce. Likewise the cache is tied to the config roots the
-// days were read from (Roots), and each day is cached under the instants it
-// spans (daySpan): after switching profiles or timezones the closed days are
-// recomputed, not served from another profile or another timezone's midnights
-// (#337).
+// matches the rest of the dropdown (see todayDaily); closed days come from a
+// rolling cache in the cache dir that is filled, per tool, with the days it
+// lacks — normally just yesterday, once a day — and pruned to the window, so
+// tacho never holds more than n-1 days of history. build identifies the binary
+// and keys the cache together with the schema version and the pricing override,
+// so a new build or a price change recomputes instead of serving figures
+// `tacho daily` would no longer produce. Likewise the cache is tied to the
+// config roots the days were read from (Roots), and each day is cached under
+// the instants it spans (daySpan): after switching profiles or timezones the
+// closed days are recomputed, not served from another profile or another
+// timezone's midnights (#337).
 func RecentHistory(opts Options, s schema.Status, n int, build string) DailyHistory {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
@@ -508,7 +508,7 @@ func RecentHistory(opts Options, s schema.Status, n int, build string) DailyHist
 		for i, day := range out.Days[:len(out.Days)-1] {
 			col[i] = closed[day][tool].Daily
 		}
-		col[len(col)-1] = todayDaily(s, tool)
+		col[len(col)-1] = todayDaily(opts, s, tool, today)
 		out.Tools[tool] = col
 	}
 	return out
@@ -532,13 +532,23 @@ func retryDue(checkedAt string, now time.Time) bool {
 	return err != nil || now.Sub(t) >= unknownRetry
 }
 
-// todayDaily is the tool's daily total as the status carries it: nil when
-// the tool is absent, errored, or its total is unknown.
-func todayDaily(s schema.Status, tool string) *schema.Daily {
+// todayDaily is the tool's daily total for today. It is the status's, and nil
+// when that is unknown: the tool couldn't be read, or its logs couldn't be
+// totalled. A tool that isn't there (available: false, no error) has no total
+// in the status, but it is no unknown either: the logs give its figure as they
+// do for the closed days and `tacho daily`, 0 where there are none. Left
+// unknown, it would keep the window's total across the tools at "--" for as
+// long as only one of them is in use (#609).
+func todayDaily(opts Options, s schema.Status, tool string, today time.Time) *schema.Daily {
 	for _, t := range s.Tools {
-		if t.Tool == tool && t.Available && t.Error == nil {
+		if t.Tool != tool || t.Error != nil {
+			continue
+		}
+		if t.Available {
 			return t.Daily
 		}
+		totals, err := toolDays(tool, opts, today, daily.DayStartFrom(today, 1), pricing.Load())
+		return historyColumn([]string{daily.DayKey(today)}, totals, err)[0]
 	}
 	return nil
 }
