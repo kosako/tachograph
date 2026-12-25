@@ -38,7 +38,7 @@ func Status(opts Options) schema.Status {
 	if s, ok := cachedStatus(opts); ok {
 		return s
 	}
-	s, _ := assemble(opts)
+	s, _ := assemble(opts, false)
 	if !opts.NoCache {
 		_ = cache.WriteStatus(&s, Roots(opts)) // serving the live result matters more than caching it
 	}
@@ -58,7 +58,7 @@ func StatusWithModels(opts Options) (schema.Status, map[string][]ModelRow) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
-	return assemble(opts)
+	return assemble(opts, true)
 }
 
 // cachedStatus is the TTL cache's document, when opts lets it be read and it
@@ -91,7 +91,11 @@ func Roots(opts Options) map[string]string {
 	return roots
 }
 
-func assemble(opts Options) (schema.Status, map[string][]ModelRow) {
+// assemble reads the logs. Today's total of a tool that has no row to put it in
+// (addDaily) is left out unless models asks for its models all the same: with
+// only subagent transcripts left, say, it would read every one of today's for
+// nothing.
+func assemble(opts Options, models bool) (schema.Status, map[string][]ModelRow) {
 	prices := pricing.Load()
 	claudeT := claudeTool(opts)
 	codexT := codexTool(opts, prices)
@@ -99,18 +103,26 @@ func assemble(opts Options) (schema.Status, map[string][]ModelRow) {
 	// written between the two passes is then missing from the part, not from
 	// the whole, so session_today doesn't come out above daily (#602).
 	AddSessionTree(&claudeT, opts.Now, prices)
-	claudeDaily, claudeModels, claudeDailyErr := daily.ClaudeTotals(opts.ClaudeRoot, opts.Now, prices)
-	addDaily(&claudeT, claudeDaily, claudeDailyErr)
-	codexDaily, codexModels, codexDailyErr := daily.CodexTotals(opts.CodexRoot, opts.Now, prices)
-	addDaily(&codexT, codexDaily, codexDailyErr)
-	AddProjections(&claudeT, opts.Now)
 	rows := map[string][]ModelRow{}
-	if claudeDailyErr == nil {
-		rows[claudeT.Tool] = modelRows(claudeModels, prices)
+	for _, d := range []struct {
+		t     *schema.Tool
+		root  string
+		today func(string, time.Time, pricing.Table) (daily.Totals, daily.Models, error)
+	}{
+		{&claudeT, opts.ClaudeRoot, daily.ClaudeTotals},
+		{&codexT, opts.CodexRoot, daily.CodexTotals},
+	} {
+		if !models && (!d.t.Available || d.t.Error != nil) {
+			continue // no daily to attach (addDaily)
+		}
+		tot, used, err := d.today(d.root, opts.Now, prices)
+		if err != nil {
+			continue // unknown: daily stays null instead of reading as zero usage
+		}
+		addDaily(d.t, tot)
+		rows[d.t.Tool] = modelRows(used, prices)
 	}
-	if codexDailyErr == nil {
-		rows[codexT.Tool] = modelRows(codexModels, prices)
-	}
+	AddProjections(&claudeT, opts.Now)
 	return newStatus(opts, claudeT, codexT), rows
 }
 
@@ -142,10 +154,9 @@ func codexTool(opts Options, prices pricing.Table) schema.Tool {
 }
 
 // addDaily attaches today's aggregate to an available tool. Cost is set only
-// when non-zero (a priced model was seen). A scan error means the total is
-// unknown, so Daily stays null instead of reading as zero usage.
-func addDaily(t *schema.Tool, tot daily.Totals, err error) {
-	if !t.Available || t.Error != nil || err != nil {
+// when non-zero (a priced model was seen).
+func addDaily(t *schema.Tool, tot daily.Totals) {
+	if !t.Available || t.Error != nil {
 		return
 	}
 	t.Daily = tot.Schema()
@@ -428,17 +439,17 @@ const unknownRetry = time.Hour
 
 // RecentHistory returns the last n local days ending today, for the SwiftBar
 // dropdown (#243). Today's entries come from s (the live status) so the row
-// matches the rest of the dropdown; closed days come from a rolling cache in
-// the cache dir that is filled, per tool, with the days it lacks — normally
-// just yesterday, once a day — and pruned to the window, so tacho never holds
-// more than n-1 days of history. build identifies the binary and keys the
-// cache together with the schema version and the pricing override, so a new
-// build or a price change recomputes instead of serving figures `tacho daily`
-// would no longer produce. Likewise the cache is tied to the config roots the
-// days were read from (Roots), and each day is cached under the instants it
-// spans (daySpan): after switching profiles or timezones the closed days are
-// recomputed, not served from another profile or another timezone's midnights
-// (#337).
+// matches the rest of the dropdown (see todayDaily); closed days come from a
+// rolling cache in the cache dir that is filled, per tool, with the days it
+// lacks — normally just yesterday, once a day — and pruned to the window, so
+// tacho never holds more than n-1 days of history. build identifies the binary
+// and keys the cache together with the schema version and the pricing override,
+// so a new build or a price change recomputes instead of serving figures
+// `tacho daily` would no longer produce. Likewise the cache is tied to the
+// config roots the days were read from (Roots), and each day is cached under
+// the instants it spans (daySpan): after switching profiles or timezones the
+// closed days are recomputed, not served from another profile or another
+// timezone's midnights (#337).
 func RecentHistory(opts Options, s schema.Status, n int, build string) DailyHistory {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
@@ -513,7 +524,7 @@ func RecentHistory(opts Options, s schema.Status, n int, build string) DailyHist
 		for i, day := range out.Days[:len(out.Days)-1] {
 			col[i] = closed[day][tool].Daily
 		}
-		col[len(col)-1] = todayDaily(s, tool)
+		col[len(col)-1] = todayDaily(opts, s, tool, today)
 		out.Tools[tool] = col
 	}
 	return out
@@ -537,13 +548,23 @@ func retryDue(checkedAt string, now time.Time) bool {
 	return err != nil || now.Sub(t) >= unknownRetry
 }
 
-// todayDaily is the tool's daily total as the status carries it: nil when
-// the tool is absent, errored, or its total is unknown.
-func todayDaily(s schema.Status, tool string) *schema.Daily {
+// todayDaily is the tool's daily total for today. It is the status's, and nil
+// when that is unknown: the tool couldn't be read, or its logs couldn't be
+// totalled. A tool that isn't there (available: false, no error) has no total
+// in the status, but it is no unknown either: the logs give its figure as they
+// do for the closed days and `tacho daily`, 0 where there are none. Left
+// unknown, it would keep the window's total across the tools at "--" for as
+// long as only one of them is in use (#609).
+func todayDaily(opts Options, s schema.Status, tool string, today time.Time) *schema.Daily {
 	for _, t := range s.Tools {
-		if t.Tool == tool && t.Available && t.Error == nil {
+		if t.Tool != tool || t.Error != nil {
+			continue
+		}
+		if t.Available {
 			return t.Daily
 		}
+		totals, err := toolDays(tool, opts, today, daily.DayStartFrom(today, 1), pricing.Load())
+		return historyColumn([]string{daily.DayKey(today)}, totals, err)[0]
 	}
 	return nil
 }

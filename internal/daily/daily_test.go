@@ -645,12 +645,9 @@ func TestClaudeTotalsZeroWhenProjectsMissing(t *testing.T) {
 }
 
 func TestClaudeTotalsErrorWhenProjectsUnreadable(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a plain file where the directory goes reads as missing on Windows, so it can't stand in for an unreadable directory there")
-	}
 	root := t.TempDir()
-	// projects as a regular file makes os.ReadDir fail with a non-NotExist
-	// error on macOS and Linux — the "unknown, keep daily null" case.
+	// projects as a regular file can't be listed: the "unknown, keep daily
+	// null" case.
 	if err := os.WriteFile(filepath.Join(root, "projects"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}

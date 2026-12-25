@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -119,7 +118,8 @@ func TestStatusWithModelsWithoutASession(t *testing.T) {
 		fmt.Sprintf(`{"type":"assistant","timestamp":%q,"requestId":"r","message":{"id":"m","model":"claude-sonnet-5-6","role":"assistant","usage":{"input_tokens":100,"output_tokens":10}}}`, at))
 	writeLog(t, filepath.Join(codexRoot, "sessions", "2026", "12", "24", "rollout-2026-12-24T11-00-00-019e5933-2289-7e72-88fd-cdcdcdcdcdcd.jsonl"), now,
 		fmt.Sprintf(`{"timestamp":%q,"type":"token_usage_record","payload":{"response_id":"r","model":"gpt-5.5","usage":{"input_tokens":7,"output_tokens":1,"total_tokens":8}}}`, at))
-	s, got := StatusWithModels(Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now})
+	opts := Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now}
+	s, got := StatusWithModels(opts)
 	for _, tool := range s.Tools {
 		if tool.Available && tool.Error == nil || tool.Daily != nil {
 			t.Fatalf("%s = %+v, want no session of it, nor a daily", tool.Tool, tool)
@@ -131,6 +131,11 @@ func TestStatusWithModelsWithoutASession(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("models = %v, want %v", got, want)
+	}
+	// Status has nowhere to put these totals, so it doesn't go through the logs
+	// for them (#609).
+	if _, got := assemble(opts, false); len(got) != 0 {
+		t.Errorf("without asking for the models: %v, want nothing totalled", got)
 	}
 }
 
@@ -158,15 +163,12 @@ func TestStatusWithModelsNoneAndUnknown(t *testing.T) {
 
 	// The two scans fail as in TestStatusKeepsClaudeDailyNullWhenDayScanFails
 	// and its Codex counterpart, while the sessions still show.
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation needs privileges, and a plain file where a directory goes reads as missing")
-	}
 	nested := filepath.Join(claudeRoot, "projects", "p", "nested")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(claudeRoot, "gone"), filepath.Join(nested, "broken.jsonl")); err != nil {
-		t.Fatal(err)
+		t.Skipf("no symlinks here: %v", err)
 	}
 	writeLog(t, day(now), now, "not a directory")
 	s, got := StatusWithModels(opts)

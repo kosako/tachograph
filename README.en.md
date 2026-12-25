@@ -444,7 +444,9 @@ Below them, the **last 7 days of cost/tokens** appear one row per day
 (`09/17  C $150.76/179M  X $0.13/27k`). The figures are defined exactly like
 `tacho daily`, and today's row equals the cost / tokens rows above (both read
 `$0.00` / `0` on a day with no usage yet); they differ only when today's total
-is unknown and the rows above fall back to the current session's value. Each
+is unknown and the rows above fall back to the current session's value. A tool
+whose logs aren't there (one you haven't used) counts as `$0.00` / `0` on every
+day, so the totals below still show when you use only one of the tools. Each
 tool's three costliest days are shown in blue so the heavy days stand out
 (days with a zero or unknown cost don't compete). The last row
 (`7日計  C $812.40  X $31.07  計 $843.47`) totals each tool's cost over those
