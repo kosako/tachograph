@@ -5,8 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/kosako/tachograph/internal/schema"
 )
 
 // bucketTcLine builds a token_count tagged with a rate_limits.limit_id. Codex
@@ -222,17 +226,17 @@ func TestLastEventsLimitsSearchBounded(t *testing.T) {
 		[]byte(ctxLine("2026-09-26T09:59:00.000Z", "gpt-x", "/x")),
 		[]byte(tcLine("2026-09-26T10:00:00.000Z", 100)),
 	}
-	tc, lim, turn := lastEvents(lines)
-	if tc == nil || turn == nil {
-		t.Fatalf("tc = %v, turn = %v, want both found", tc, turn)
+	found := lastEvents(lines)
+	if found.tc == nil || found.turn == nil {
+		t.Fatalf("tc = %v, turn = %v, want both found", found.tc, found.turn)
 	}
-	if lim != nil {
-		t.Errorf("lim = %+v, want nil (7h before the session, past the window)", lim)
+	if found.windows != nil || found.account != nil {
+		t.Errorf("windows = %+v, account = %+v, want nil (7h before the session, past the window)", found.windows, found.account)
 	}
 	// Within the window the same line is found.
 	lines[0] = []byte(bucketTcLine("2026-09-26T06:00:00.000Z", "codex", 50, 10080, 40))
-	if _, lim, _ := lastEvents(lines); lim == nil {
-		t.Error("lim = nil, want the codex bucket 4h before the session")
+	if found := lastEvents(lines); found.windows == nil || found.account == nil {
+		t.Errorf("windows = %v, account = %v, want the codex bucket 4h before the session", found.windows, found.account)
 	}
 }
 
@@ -437,6 +441,160 @@ func TestCollectLimitsReadPastUnreadableRollout(t *testing.T) {
 				mins, used = got.Limits[0].WindowMinutes, got.Limits[0].UsedPct
 			}
 			onlyLimit(t, len(got.Limits), 10080, mins, used, 50)
+		})
+	}
+}
+
+// planTcLine is the account's token_count as Codex writes one now and then: a
+// plan, but both windows null (#599). balance is the credits', "" for none.
+func planTcLine(ts, plan, balance string, total int64) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"cached_input_tokens":0,"output_tokens":0,"total_tokens":%d},"model_context_window":200000},"rate_limits":{"limit_id":"codex","primary":null,"secondary":null,"credits":{"has_credits":%t,"unlimited":false,"balance":%q},"plan_type":%q}}}`,
+		ts, total, total, balance != "", balance, plan)
+}
+
+// A token_count of the account with a plan and no windows doesn't take back
+// the windows read just before it, in its own rollout or another: they stay,
+// dated by their own token_count, which the row is then as old as, while the
+// plan, the credits, and the session are the later one's. With no windows in
+// reach the plan shows alone (#599).
+func TestCollectKeepsWindowsBesidePlanOnlyLimits(t *testing.T) {
+	const sessionID = "019e5933-2289-7e72-88fd-"
+	windows := func(ts string) string { return bucketTcLine(ts, "codex", 100, 10080, 40) }
+	plan := planTcLine("2026-09-26T10:05:20.000Z", "pro", "12.5", 110)
+	type rollout struct {
+		lines string
+		mod   string // the file's mtime, which orders the visit: newest first
+	}
+	for _, c := range []struct {
+		name        string
+		rollouts    []rollout
+		windows     bool
+		collectedAt string
+	}{
+		{"one rollout", []rollout{
+			{windows("2026-09-26T10:05:00.000Z") + "\n" + plan, "10:05:20"},
+		}, true, "10:05:00"},
+		{"windows in a rollout visited second", []rollout{
+			{plan, "10:05:20"}, {windows("2026-09-26T10:05:00.000Z"), "10:05:00"},
+		}, true, "10:05:00"},
+		{"windows in a rollout visited first", []rollout{
+			{plan, "10:05:20"}, {windows("2026-09-26T10:05:00.000Z"), "10:06:00"},
+		}, true, "10:05:00"},
+		{"later windows elsewhere", []rollout{
+			{windows("2026-09-26T10:04:00.000Z") + "\n" + plan, "10:05:20"},
+			{windows("2026-09-26T10:05:00.000Z"), "10:05:00"},
+		}, true, "10:05:00"},
+		{"a window as secondary", []rollout{
+			{strings.NewReplacer(`"primary":{`, `"secondary":{`, `"secondary":null`, `"primary":null`).
+				Replace(windows("2026-09-26T10:05:00.000Z")) + "\n" + plan, "10:05:20"},
+		}, true, "10:05:00"},
+		{"no windows", []rollout{{plan, "10:05:20"}}, false, "10:05:20"},
+		{"windows too old beside the session, one rollout", []rollout{
+			{windows("2026-09-26T05:05:00.000Z") + "\n" + plan, "10:05:20"},
+		}, false, "10:05:20"},
+		// The walk doesn't go on for windows past the stale threshold: a
+		// rollout last written before it isn't read, or the reading planted in
+		// this one, later than its mtime, would show.
+		{"windows in a rollout too old to read", []rollout{
+			{plan, "10:05:20"}, {windows("2026-09-26T10:05:00.000Z"), "05:05:00"},
+		}, false, "10:05:20"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, day := bucketDay(t)
+			for i, r := range c.rollouts {
+				mod, err := time.Parse(time.RFC3339, "2026-09-26T"+r.mod+"Z")
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeRollout(t, day, fmt.Sprintf("rollout-2026-09-26T05-00-00-%s%012d.jsonl", sessionID, i),
+					ctxLine("2026-09-26T05:00:00.000Z", "gpt-x", "/x")+"\n"+r.lines, mod)
+			}
+			now, _ := time.Parse(time.RFC3339, "2026-09-26T10:06:00Z")
+			got := Collect(Options{Root: root, Now: now})
+			if got.Error != nil {
+				t.Fatalf("Error = %+v", got.Error)
+			}
+			if got.Plan == nil || *got.Plan != "pro" || got.Credits == nil || *got.Credits != 12.5 || got.Backend != schema.BackendSubscription {
+				t.Errorf("Plan = %v, Credits = %v, Backend = %q, want the later token_count's pro, 12.5, subscription", got.Plan, got.Credits, got.Backend)
+			}
+			if got.Session == nil || got.Session.ID == nil || *got.Session.ID != sessionID+"000000000000" || got.Session.Tokens == nil || got.Session.Tokens.Total != 110 {
+				t.Errorf("Session = %+v, want the later token_count's, with 110 tokens", got.Session)
+			}
+			want, _ := time.Parse(time.RFC3339, "2026-09-26T"+c.collectedAt+"Z")
+			if got.CollectedAt == nil || *got.CollectedAt != want.Local().Format(time.RFC3339) || got.Stale {
+				t.Errorf("CollectedAt = %v, Stale = %v, want %s and fresh", got.CollectedAt, got.Stale, c.collectedAt)
+			}
+			if !c.windows {
+				if got.Limits != nil {
+					t.Errorf("Limits = %+v, want none", got.Limits)
+				}
+				return
+			}
+			if len(got.Limits) != 1 {
+				t.Fatalf("Limits = %+v, want the weekly window", got.Limits)
+			}
+			l := got.Limits[0]
+			onlyLimit(t, 1, 10080, l.WindowMinutes, l.UsedPct, 40)
+			if l.ObservedAt == nil || *l.ObservedAt != want.Local().Format(time.RFC3339) {
+				t.Errorf("ObservedAt = %v, want the windows' own %s", l.ObservedAt, c.collectedAt)
+			}
+		})
+	}
+}
+
+// An account without windows costs no more reading than one without limits: a
+// rollout is read past its tail only until that reaches back past the stale
+// threshold, its own or that of a fresher rollout read before it, or past the
+// windows already found. Only for the session on display is all of it read, for
+// the model (#599).
+func TestCollectPlanOnlyLimitsBoundTheReading(t *testing.T) {
+	// output is more than a tail of it, from at.
+	output := func(at string) string {
+		filler := `{"timestamp":"2026-09-26T` + at + `.000Z","type":"response_item","payload":{"text":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+		return strings.Repeat(filler, tailBytes*3/2/len(filler))
+	}
+	turn := func(at string) string { return ctxLine("2026-09-26T"+at+".000Z", "gpt-x", "/x") + "\n" }
+	plan := func(at string) string { return planTcLine("2026-09-26T"+at+".000Z", "pro", "", 110) }
+	windows := func(at string) string { return bucketTcLine("2026-09-26T"+at+".000Z", "codex", 100, 10080, 40) }
+	latest := turn("10:05:20") + plan("10:05:20")
+	const all = -1
+	for _, c := range []struct {
+		name     string
+		rollouts []string // visited in this order
+		reads    []int64  // after the tails'
+		windows  bool
+	}{
+		{"its own threshold", []string{output("05:00:00") + latest}, nil, false},
+		{"a fresher rollout's", []string{latest, output("05:00:00") + turn("06:05:20") + plan("06:05:20")}, nil, false},
+		{"a fresher rollout's, the turn out of the tail", []string{latest, turn("04:59:00") + output("05:00:00") + plan("05:06:00")}, nil, false},
+		{"a fresher rollout's, no token_count in the tail", []string{latest, turn("04:59:00") + output("05:00:00")}, nil, false},
+		{"a fresher rollout's, out of the tail", []string{latest, turn("03:59:00") + strings.Repeat(output("04:00:00"), 4) + output("06:00:00") + plan("06:05:20")}, []int64{2 * tailBytes}, false},
+		{"a fresher rollout's, windows out of the tail", []string{latest, turn("06:00:00") + windows("06:00:00") + "\n" + output("06:01:00")}, []int64{2 * tailBytes}, true},
+		{"a fresher rollout's, windows out of the tail and the turn between", []string{turn("10:05:20") + bucketTcLine("2026-09-26T10:05:20.000Z", "premium", 110, 0, 0),
+			windows("10:00:00") + "\n" + output("10:01:00") + turn("10:02:00") + output("10:03:00") + tcLine("2026-09-26T10:04:00.000Z", 100)}, []int64{2 * tailBytes, 4 * tailBytes}, true},
+		{"a fresher rollout's, windows in the tail and the turn out of it", []string{latest, turn("10:00:00") + output("10:01:00") + windows("10:05:00")}, nil, true},
+		{"the windows already found", []string{turn("10:05:20") + windows("10:05:20"), output("10:05:10") + latest}, nil, true},
+		{"none, while there is no session", []string{latest + "\n" + output("10:05:30")}, []int64{all}, false},
+		{"none, for the session on display", []string{turn("10:05:00") + windows("10:05:00"), turn("04:59:00") + output("05:00:00") + plan("10:05:20")}, []int64{all}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, day := bucketDay(t)
+			for i, lines := range c.rollouts {
+				writeRollout(t, day, fmt.Sprintf("rollout-2026-09-26T04-00-00-019e5933-2289-7e72-88fd-%012d.jsonl", i), lines,
+					time.Date(2026, 9, 26, 10, 5, 40-i, 0, time.UTC))
+			}
+			var reads []int64
+			rereadHook = func(size int64) { reads = append(reads, size) }
+			t.Cleanup(func() { rereadHook = nil })
+
+			now, _ := time.Parse(time.RFC3339, "2026-09-26T10:06:00Z")
+			got := Collect(Options{Root: root, Now: now})
+			if !slices.Equal(reads, c.reads) {
+				t.Errorf("read past the tails: %v, want %v", reads, c.reads)
+			}
+			if got.Plan == nil || (got.Limits != nil) != c.windows || got.Model == nil || got.Model.ID != "gpt-x" {
+				t.Errorf("Plan = %v, Limits = %+v, Model = %+v; want a plan, windows: %v, and gpt-x", got.Plan, got.Limits, got.Model, c.windows)
+			}
 		})
 	}
 }

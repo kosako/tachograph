@@ -668,6 +668,12 @@ func (tc *TokenCount) AccountLimits() bool {
 	return ok
 }
 
+// accountWindows reports whether the token_count carries a window of the
+// account's rate limits, which AccountLimits doesn't promise.
+func (tc *TokenCount) accountWindows() bool {
+	return tc.AccountLimits() && (tc.RateLimits.Primary != nil || tc.RateLimits.Secondary != nil)
+}
+
 // creditsBalance returns the balance a rate_limits.credits value carries.
 // Current Codex writes an object — {"has_credits", "unlimited", "balance"},
 // with the balance as a decimal string — while older versions wrote a plain

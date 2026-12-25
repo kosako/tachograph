@@ -68,22 +68,34 @@ func Collect(opts Options) schema.Tool {
 		}
 		return t
 	}
-	return build(res.path, res.tc, res.lim, res.turn, now)
+	return build(res.path, res.latest, now)
+}
+
+// latest is the most recent of each kind of event the row is built from, in
+// one rollout or across them. A nil one wasn't found.
+type latest struct {
+	tc   *TokenCount // usable: the session's
+	turn *TurnContext
+	// account is the account's limits (AccountLimits), whose plan and credits
+	// are shown, and windows the account's limits that hold a window. They are
+	// one token_count but for the moments when Codex writes one with a plan and
+	// no windows, seconds after one with them: its silence about the windows
+	// doesn't take back the last reading (#599).
+	account, windows *TokenCount
 }
 
 // pick is the freshest usable session found while walking the date tree,
-// plus the freshest token_count carrying the account's rate limits (lim),
-// which can sit in an older rollout than the session (#258).
+// plus the freshest token_counts carrying the account's rate limits, which
+// can sit in an older rollout than the session (#258).
 type pick struct {
-	tc      *TokenCount
-	turn    *TurnContext
-	path    string
-	ts      time.Time
-	lim     *TokenCount
-	limTS   time.Time
-	sawFile bool  // any .jsonl was seen (to distinguish no_token_count vs unavailable)
-	readErr error // last read error, surfaced only when no usable session was found
-	listErr error // first listing error, surfaced only when nothing was listed
+	latest
+	path      string
+	ts        time.Time // tc's
+	accountTS time.Time
+	windowsTS time.Time
+	sawFile   bool  // any .jsonl was seen (to distinguish no_token_count vs unavailable)
+	readErr   error // last read error, surfaced only when no usable session was found
+	listErr   error // first listing error, surfaced only when nothing was listed
 }
 
 // pickSession returns the rollout with the freshest token_count by event
@@ -102,54 +114,66 @@ type pick struct {
 // token_count is valid); a rollout without a token_count yet (just-started
 // session) is skipped so it can't hide older valid data. The account's rate
 // limits are tracked the same way but separately: the freshest session may
-// hold only non-account buckets (#258), so the walk continues until a file
-// can improve neither the session nor the limits. Limits are only taken
-// from within Codex's stale threshold (schema.StaleAfter) before the session's
-// token_count — older ones would make a fresh session render stale — so the
-// walk never looks back past that window, and sessions that never carry
-// limits (API-key use) don't make every rollout get read.
+// hold only non-account buckets (#258), or the account's without windows
+// (#599), so the walk continues until a file can improve neither the session
+// nor the windows. Limits are only taken from within Codex's stale threshold
+// (schema.StaleAfter) before the session's token_count — older ones would make
+// a fresh session render stale — so the walk never looks back past that
+// window, and sessions that never carry limits (API-key use), or never
+// windows, don't make every rollout get read.
 func pickSession(dir string) pick {
 	files, listErr := rolloutsByMtime(dir)
 	acc := pick{sawFile: len(files) > 0, listErr: listErr}
 	for _, f := range files {
+		var limCutoff time.Time // windows from before it are of no use
 		if acc.tc != nil {
 			info, err := os.Stat(f.Path)
 			if err != nil {
 				acc.readErr = err
 				continue
 			}
-			limCutoff := limitsFloor(acc.ts)
-			if acc.lim != nil && acc.limTS.After(limCutoff) {
-				limCutoff = acc.limTS
+			limCutoff = limitsFloor(acc.ts)
+			if acc.windows != nil && acc.windowsTS.After(limCutoff) {
+				limCutoff = acc.windowsTS
 			}
 			if info.ModTime().Before(acc.ts) && info.ModTime().Before(limCutoff) {
 				continue
 			}
 		}
-		tc, lim, turn, err := sessionEvents(f.Path)
+		found, err := sessionEvents(f.Path, acc.ts, limCutoff)
 		if err != nil {
 			acc.readErr = err
 			continue
 		}
-		if tc != nil {
-			if ts, err := time.Parse(time.RFC3339Nano, tc.timestamp); err == nil &&
-				(acc.tc == nil || ts.After(acc.ts)) {
-				acc.tc, acc.turn, acc.path, acc.ts = tc, turn, f.Path, ts
-			}
+		if ts, ok := later(found.tc, acc.tc, acc.ts); ok {
+			acc.tc, acc.turn, acc.path, acc.ts = found.tc, found.turn, f.Path, ts
 		}
-		if lim != nil {
-			if ts, err := time.Parse(time.RFC3339Nano, lim.timestamp); err == nil &&
-				(acc.lim == nil || ts.After(acc.limTS)) {
-				acc.lim, acc.limTS = lim, ts
-			}
+		if ts, ok := later(found.account, acc.account, acc.accountTS); ok {
+			acc.account, acc.accountTS = found.account, ts
+		}
+		if ts, ok := later(found.windows, acc.windows, acc.windowsTS); ok {
+			acc.windows, acc.windowsTS = found.windows, ts
 		}
 	}
 	// Judged against the final session: a fresher session found later in the
 	// walk can push earlier-accepted limits out of the window.
-	if acc.tc != nil && acc.lim != nil && acc.limTS.Before(limitsFloor(acc.ts)) {
-		acc.lim = nil
+	if acc.account != nil && acc.accountTS.Before(limitsFloor(acc.ts)) {
+		acc.account = nil
+	}
+	if acc.windows != nil && acc.windowsTS.Before(limitsFloor(acc.ts)) {
+		acc.windows = nil
 	}
 	return acc
+}
+
+// later reports whether c is a token_count to take in place of cur (at curTS,
+// nil when there is none yet), and c's timestamp.
+func later(c, cur *TokenCount, curTS time.Time) (time.Time, bool) {
+	if c == nil {
+		return time.Time{}, false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, c.timestamp)
+	return ts, err == nil && (cur == nil || ts.After(curTS))
 }
 
 // limitsFloor is the oldest account-limits timestamp still used alongside a
@@ -178,66 +202,86 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 	return out, err
 }
 
-// sessionEvents reads one rollout's most recent usable token_count, most
-// recent token_count carrying the account's rate limits, and turn_context,
-// reading the tail first and falling back to a full scan when the tail misses
-// the token_count or turn_context. turn_context is emitted at turn start and
-// token_count at the end, so a single turn longer than the tail can leave
-// turn_context out of reach (model/cwd would silently go null) — the full scan
-// recovers it.
+// sessionEvents reads one rollout's latest events, reading the tail first and
+// falling back to a full scan when the tail misses the token_count or
+// turn_context. turn_context is emitted at turn start and token_count at the
+// end, so a single turn longer than the tail can leave turn_context out of
+// reach (model/cwd would silently go null) — the full scan recovers it.
 //
-// A missing lim alone doesn't trigger the full scan: sessions without limits
+// Missing windows alone don't trigger the full scan: sessions without limits
 // (API-key use) would otherwise be read in full on every call, and
 // pickSession looks for limits in other rollouts too. But when the tail holds
-// another bucket's rate limits (the session writes limits) and still not the
-// account's, the account's token_count can sit just before the tail — the
-// tail may even start inside its line (#437). The tail is then widened
-// backwards, doubling, until the limits are found, the file's start is
-// reached, or the tail already reaches back past limitsFloor (older limits
+// other rate limits (the session writes limits) — another bucket's, or the
+// account's without a window (#599) — the account's windows can sit just
+// before the tail — the tail may even start inside their line (#437). The tail
+// is then widened backwards, doubling, until they are found, the file's start
+// is reached, or the tail already reaches back past limitsFloor (older limits
 // would be dropped anyway). The widened reads end where the first one did, so
 // lines appended meanwhile can't push the token_count already found out of
-// them; should a re-read still miss it (the file was replaced), the full scan
+// them; should a re-read still miss it (the file was replaced), what follows
 // decides as above.
-func sessionEvents(path string) (tc, lim *TokenCount, turn *TurnContext, err error) {
+//
+// session is the time of the token_count the caller has already, and cutoff the
+// one before which it has no use for limits; both are zero when it has none. The
+// full scan is for the session on display. A rollout that can't better that one
+// is read for its windows alone: what its tail misses is looked for by widening
+// too, until the windows are found or the reading is back past cutoff (#599).
+func sessionEvents(path string, session, cutoff time.Time) (latest, error) {
 	size := int64(tailBytes)
 	lines, whole, end, err := tailLines(path, -1, size)
 	if err != nil {
-		return nil, nil, nil, err
+		return latest{}, err
 	}
-	tc, lim, turn = lastEvents(lines)
-	if tc == nil || turn == nil {
-		if lines, err = allLines(path); err != nil {
-			return nil, nil, nil, err
+	found := lastEvents(lines)
+	scan := func() bool {
+		if found.tc == nil {
+			return session.IsZero()
 		}
-		tc, lim, turn = lastEvents(lines)
-		return tc, lim, turn, nil
+		return found.turn == nil && tcTime(found.tc).After(session)
 	}
-	for lim == nil && !whole && otherBucketLimits(lines) && !reachesBefore(lines, tcFloor(tc)) {
+	// A tail that misses either event says nothing of the limits before it, even
+	// once the event has been found further back.
+	partial := found.tc == nil || found.turn == nil
+	widen := func() bool {
+		floor := cutoff
+		if found.tc != nil {
+			if own := limitsFloor(tcTime(found.tc)); own.After(floor) {
+				floor = own
+			}
+		}
+		return found.windows == nil && !reachesBefore(lines, floor) &&
+			(partial || found.account != nil || otherBucketLimits(lines))
+	}
+	for !whole && !scan() && widen() {
 		size *= 2
-		if widenHook != nil {
-			widenHook()
+		if rereadHook != nil {
+			rereadHook(size)
 		}
 		if lines, whole, _, err = tailLines(path, end, size); err != nil {
-			return nil, nil, nil, err
+			return latest{}, err
 		}
-		if tc, lim, turn = lastEvents(lines); tc == nil || turn == nil {
-			if lines, err = allLines(path); err != nil {
-				return nil, nil, nil, err
-			}
-			tc, lim, turn = lastEvents(lines)
-			break
-		}
+		found = lastEvents(lines)
 	}
-	return tc, lim, turn, nil
+	if scan() {
+		if rereadHook != nil {
+			rereadHook(-1)
+		}
+		if lines, err = allLines(path); err != nil {
+			return latest{}, err
+		}
+		found = lastEvents(lines)
+	}
+	return found, nil
 }
 
-// widenHook, when set by a test, runs before each widened tail read.
-var widenHook func()
+// rereadHook, when set by a test, runs before each read of a rollout after its
+// tail's: a widened one, of size bytes, or the full scan (-1).
+var rereadHook func(size int64)
 
-// tcFloor is limitsFloor of tc's timestamp, which lastEvents has parsed.
-func tcFloor(tc *TokenCount) time.Time {
+// tcTime is tc's timestamp, which lastEvents has parsed.
+func tcTime(tc *TokenCount) time.Time {
 	ts, _ := time.Parse(time.RFC3339Nano, tc.timestamp)
-	return limitsFloor(ts)
+	return ts
 }
 
 // otherBucketLimits reports whether lines hold a token_count with rate limits
@@ -317,22 +361,22 @@ func allLines(path string) ([][]byte, error) {
 	return bytes.Split(b, []byte("\n")), nil
 }
 
-// lastEvents scans backwards for the most recent usable token_count, the most
-// recent token_count carrying the account's rate limits, and turn_context. An
-// empty token_count (a usage-limit-refused request, #205) is skipped so it
-// can't hide the session's — or an older session's — last valid data; a
-// non-account bucket's token_count (#258) can supply session usage but never
-// the limits. Once the token_count and turn_context are found, the search for
-// limits stops at limitsFloor: older limits would be discarded anyway, and a
-// session without limits (API-key use) must not be parsed back to its start.
-func lastEvents(lines [][]byte) (tc, lim *TokenCount, turn *TurnContext) {
+// lastEvents scans backwards for the latest events. An empty token_count (a
+// usage-limit-refused request, #205) is skipped so it can't hide the session's
+// — or an older session's — last valid data; a non-account bucket's
+// token_count (#258) can supply session usage but never the limits. Once the
+// token_count and turn_context are found, the search for limits stops at
+// limitsFloor: older limits would be discarded anyway, and a session without
+// limits (API-key use) must not be parsed back to its start.
+func lastEvents(lines [][]byte) latest {
+	var found latest
 	var floor time.Time
 	for i := len(lines) - 1; i >= 0; i-- {
 		ev, evOK := ParseEvent(lines[i])
 		if !evOK {
 			continue
 		}
-		if tc != nil && turn != nil && !floor.IsZero() {
+		if found.tc != nil && found.turn != nil && !floor.IsZero() {
 			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil && ts.Before(floor) {
 				break
 			}
@@ -343,28 +387,37 @@ func lastEvents(lines [][]byte) (tc, lim *TokenCount, turn *TurnContext) {
 			// timestamp and drops one it can't parse, so settling on such an
 			// event here would hide the file's earlier, well-formed ones (#320).
 			if ts, err := time.Parse(time.RFC3339Nano, c.timestamp); err == nil {
-				if tc == nil && c.Usable() {
-					tc, floor = c, limitsFloor(ts)
+				if found.tc == nil && c.Usable() {
+					found.tc, floor = c, limitsFloor(ts)
 				}
-				if lim == nil && c.AccountLimits() {
-					lim = c
+				if found.account == nil && c.AccountLimits() {
+					found.account = c
+				}
+				if found.windows == nil && c.accountWindows() {
+					found.windows = c
 				}
 			}
 		}
-		if turn == nil {
-			turn = ev.TurnContext()
+		if found.turn == nil {
+			found.turn = ev.TurnContext()
 		}
-		if tc != nil && lim != nil && turn != nil {
-			break
+		if found.tc != nil && found.windows != nil && found.turn != nil {
+			break // and the account's, no older than its windows
 		}
 	}
-	return tc, lim, turn
+	return found
 }
 
-// build assembles the tool from the session's token_count (tc) and the
-// account's rate limits (lim, nil when none was found). The row is as old as
-// its older source, so collected_at and stale follow the older timestamp.
-func build(path string, tc, lim *TokenCount, turn *TurnContext, now time.Time) schema.Tool {
+// build assembles the tool from the session's events and the account's rate
+// limits in from, path being the session's rollout. The row is as old as its
+// older source, so collected_at and stale follow the older timestamp: the
+// session's or the windows' (the plan's, when there are no windows).
+func build(path string, from latest, now time.Time) schema.Tool {
+	tc, turn, account, windows := from.tc, from.turn, from.account, from.windows
+	limits := windows
+	if limits == nil {
+		limits = account
+	}
 	t := schema.Tool{
 		Tool:      schema.ToolCodex,
 		Available: true,
@@ -372,8 +425,8 @@ func build(path string, tc, lim *TokenCount, turn *TurnContext, now time.Time) s
 	}
 
 	if ts, err := time.Parse(time.RFC3339Nano, tc.timestamp); err == nil {
-		if lim != nil {
-			if lts, err := time.Parse(time.RFC3339Nano, lim.timestamp); err == nil && lts.Before(ts) {
+		if limits != nil {
+			if lts, err := time.Parse(time.RFC3339Nano, limits.timestamp); err == nil && lts.Before(ts) {
 				ts = lts
 			}
 		}
@@ -414,10 +467,8 @@ func build(path string, tc, lim *TokenCount, turn *TurnContext, now time.Time) s
 	}
 	t.Session = sess
 
-	if lim == nil {
-		return t
-	}
-	if rl := lim.RateLimits; rl != nil {
+	if account != nil {
+		rl := account.RateLimits
 		t.Plan = rl.PlanType
 		if rl.PlanType != nil {
 			t.Backend = schema.BackendSubscription
@@ -425,28 +476,29 @@ func build(path string, tc, lim *TokenCount, turn *TurnContext, now time.Time) s
 		if c, ok := creditsBalance(rl.Credits); ok {
 			t.Credits = &c
 		}
-		var limits []schema.Limit
+	}
+	if windows != nil {
+		rl := windows.RateLimits
 		if rl.Primary != nil {
-			limits = append(limits, toLimit(rl.Primary))
+			t.Limits = append(t.Limits, toLimit(rl.Primary))
 		}
 		if rl.Secondary != nil {
-			limits = append(limits, toLimit(rl.Secondary))
+			t.Limits = append(t.Limits, toLimit(rl.Secondary))
 		}
 		// primary / secondary is the server's assignment, not a size order
 		// (the weekly window moved to primary when the 5h one was lifted in
 		// 2026-07); schema.md promises ascending window_minutes (#268).
-		sort.SliceStable(limits, func(i, j int) bool {
-			return *limits[i].WindowMinutes < *limits[j].WindowMinutes
+		sort.SliceStable(t.Limits, func(i, j int) bool {
+			return *t.Limits[i].WindowMinutes < *t.Limits[j].WindowMinutes
 		})
 		// The windows were observed when their token_count was written, which
 		// can be later than the usage snapshot collected_at follows (#295).
-		if lts, err := time.Parse(time.RFC3339Nano, lim.timestamp); err == nil {
-			observed := lts.Local().Format(time.RFC3339)
-			for i := range limits {
-				limits[i].ObservedAt = &observed
+		if ts, err := time.Parse(time.RFC3339Nano, windows.timestamp); err == nil {
+			observed := ts.Local().Format(time.RFC3339)
+			for i := range t.Limits {
+				t.Limits[i].ObservedAt = &observed
 			}
 		}
-		t.Limits = limits
 	}
 	return t
 }
