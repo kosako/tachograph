@@ -57,6 +57,17 @@ func (t Totals) Schema() *schema.Daily {
 	return d
 }
 
+// Models is a set of models tokens were used with, by the id the logs tell. ""
+// is one they don't: Codex's of a rollout without a turn_context. Nothing is
+// added to a nil one.
+type Models map[string]bool
+
+func (m Models) add(model string, tokens int64) {
+	if m != nil && tokens > 0 {
+		m[model] = true
+	}
+}
+
 // DayStart returns the first instant of t's local calendar day, never later
 // than t. Day windows passed to ClaudeDays / CodexDays are built from it and
 // DayStartFrom, so a window boundary is always where a local day begins.
@@ -192,7 +203,7 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 		inFile := map[response]bool{}
 		err = eachUsageLine(path, func(line claude.TranscriptLine) {
 			hasUsage = true
-			t := claudeLineTotals(line, prices)
+			t := claudeLineTotals(line, prices, nil)
 			key, hasKey := usageKeyHash(line)
 			addCum(key, hasKey, t)
 			if _, in := dayIn(line.Timestamp, from, to); !in {
@@ -309,7 +320,7 @@ func readFileUsage(path string) (fileUsage, error) {
 	var u fileUsage
 	seen := map[uint64]bool{}
 	err := eachUsageLine(path, func(line claude.TranscriptLine) {
-		t := claudeLineTotals(line, nil)
+		t := claudeLineTotals(line, nil, nil)
 		key, hasKey := usageKeyHash(line)
 		if !hasKey {
 			u.unkeyed.input += t.Input
@@ -420,14 +431,16 @@ func decodeFileUsage(b []byte) (fileUsage, bool) {
 
 // ClaudeTotals sums today's tokens and estimated cost across every Claude
 // transcript message under <root>/projects: the single-day case of
-// ClaudeDays, so today's figure is the same whichever entry point asks.
-func ClaudeTotals(root string, now time.Time, prices pricing.Table) (Totals, error) {
+// ClaudeDays, so today's figure is the same whichever entry point asks. models
+// are the ones the tokens were used with, the advisor's included.
+func ClaudeTotals(root string, now time.Time, prices pricing.Table) (tot Totals, models Models, err error) {
 	from := DayStart(now)
-	days, err := ClaudeDays(root, from, DayStartFrom(from, 1), prices)
+	models = Models{}
+	days, err := claudeDays(root, from, DayStartFrom(from, 1), prices, models)
 	if err != nil {
-		return Totals{}, err
+		return Totals{}, nil, err
 	}
-	return days[DayKey(now)], nil
+	return days[DayKey(now)], models, nil
 }
 
 // ClaudeDays sums tokens and estimated cost per local calendar day across
@@ -435,6 +448,11 @@ func ClaudeTotals(root string, now time.Time, prices pricing.Table) (Totals, err
 // [from, to) (local midnights, see DayStart). Days without usage are absent
 // from the result. root defaults to CLAUDE_CONFIG_DIR or ~/.claude.
 func ClaudeDays(root string, from, to time.Time, prices pricing.Table) (map[string]Totals, error) {
+	return claudeDays(root, from, to, prices, nil)
+}
+
+// claudeDays is ClaudeDays, adding the models used in the window to models.
+func claudeDays(root string, from, to time.Time, prices pricing.Table, models Models) (map[string]Totals, error) {
 	var ok bool
 	root, ok = agentpath.ClaudeRoot(root)
 	if !ok {
@@ -460,7 +478,7 @@ func ClaudeDays(root string, from, to time.Time, prices pricing.Table) (map[stri
 		if info.ModTime().Before(from) {
 			return nil // a file last written before the window can't hold its messages
 		}
-		return claudeFileDays(path, from, to, prices, seen, out)
+		return claudeFileDays(path, from, to, prices, seen, out, models)
 	})
 	if err != nil {
 		return nil, err
@@ -470,10 +488,10 @@ func ClaudeDays(root string, from, to time.Time, prices pricing.Table) (map[stri
 
 // claudeFileDays sums one transcript's entries within [from, to) into days,
 // keyed by local calendar day, recording counted responses in that day's set
-// of seen so the caller can dedup across files. A read failure is an error: a
-// transcript that was listed but can't be read means the totals are unknown,
-// not smaller.
-func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen map[string]claude.UsageSet, days map[string]Totals) error {
+// of seen so the caller can dedup across files, and their models in models. A
+// read failure is an error: a transcript that was listed but can't be read
+// means the totals are unknown, not smaller.
+func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen map[string]claude.UsageSet, days map[string]Totals, models Models) error {
 	return eachUsageLine(path, func(line claude.TranscriptLine) {
 		day, ok := dayIn(line.Timestamp, from, to)
 		if !ok {
@@ -486,17 +504,20 @@ func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen 
 			return
 		}
 		acc := days[day]
-		acc.add(claudeLineTotals(line, prices))
+		acc.add(claudeLineTotals(line, prices, models))
 		days[day] = acc
 	})
 }
 
 // claudeLineTotals is one transcript usage line's tokens and estimated cost,
-// its advisor calls included, each at its own model's rate (#577).
-func claudeLineTotals(line claude.TranscriptLine, prices pricing.Table) Totals {
+// its advisor calls included, each at its own model's rate (#577). The models
+// are added to models.
+func claudeLineTotals(line claude.TranscriptLine, prices pricing.Table, models Models) Totals {
 	var t Totals
 	line.Message.EachCall(func(model string, u *claude.Usage) {
-		t.add(claudeCallTotals(model, u, prices))
+		call := claudeCallTotals(model, u, prices)
+		t.add(call)
+		models.add(model, call.Tokens)
 	})
 	return t
 }
@@ -522,14 +543,15 @@ func claudeCallTotals(model string, u *claude.Usage, prices pricing.Table) Total
 
 // CodexTotals sums today's tokens and estimated cost across Codex sessions:
 // the single-day case of CodexDays, so today's figure is the same whichever
-// entry point asks.
-func CodexTotals(root string, now time.Time, prices pricing.Table) (Totals, error) {
+// entry point asks. models are the ones the tokens were used with.
+func CodexTotals(root string, now time.Time, prices pricing.Table) (tot Totals, models Models, err error) {
 	from := DayStart(now)
-	days, err := CodexDays(root, from, DayStartFrom(from, 1), prices)
+	models = Models{}
+	days, err := codexDays(root, from, DayStartFrom(from, 1), prices, models)
 	if err != nil {
-		return Totals{}, err
+		return Totals{}, nil, err
 	}
-	return days[DayKey(now)], nil
+	return days[DayKey(now)], models, nil
 }
 
 // CodexDays sums tokens and estimated cost per local calendar day across
@@ -544,6 +566,11 @@ func CodexTotals(root string, now time.Time, prices pricing.Table) (Totals, erro
 // opened can hold growth inside it. Compressed and archived rollouts count as
 // they did before (#583).
 func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[string]Totals, error) {
+	return codexDays(root, from, to, prices, nil)
+}
+
+// codexDays is CodexDays, adding the models used in the window to models.
+func codexDays(root string, from, to time.Time, prices pricing.Table, models Models) (map[string]Totals, error) {
 	var ok bool
 	root, ok = agentpath.CodexRoot(root)
 	if !ok {
@@ -601,7 +628,7 @@ func CodexDays(root string, from, to time.Time, prices pricing.Table) (map[strin
 	// every thread has just one: its lines aren't held any longer than that.
 	out := map[string]Totals{}
 	count := func(u codexUses) {
-		for day, used := range u.byDay(window, prices) {
+		for day, used := range u.byDay(window, prices, models) {
 			acc := out[day]
 			acc.add(used)
 			out[day] = acc

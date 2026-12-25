@@ -55,7 +55,7 @@ func TestClaudeLineTotalsAdvisor(t *testing.T) {
 		}
 		var got []Totals
 		if err := claude.EachUsageLine(strings.NewReader(msg), func(l claude.TranscriptLine) {
-			got = append(got, claudeLineTotals(l, prices))
+			got = append(got, claudeLineTotals(l, prices, nil))
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +93,7 @@ func TestAdvisorCallsCountInEveryTotal(t *testing.T) {
 			t.Errorf("%s = %d tokens $%v, want %d $%v", name, got.Tokens, got.Cost, advisedTokens, cost)
 		}
 	}
-	got, err := ClaudeTotals(root, now, prices)
+	got, _, err := ClaudeTotals(root, now, prices)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -514,7 +514,7 @@ func TestCodexDaysErrorWhenDayCannotBeListedAgain(t *testing.T) {
 		}
 		return prev(f)
 	}
-	if got, err := CodexTotals(root, now, noPrices); err == nil {
+	if got, _, err := CodexTotals(root, now, noPrices); err == nil {
 		t.Errorf("%+v, want an error", got)
 	}
 }
@@ -610,7 +610,7 @@ func TestCodexTotalsErrorWhenADirectoryIsUnlistable(t *testing.T) {
 				cantPut(t, what, err)
 				continue
 			}
-			if got, err := CodexTotals(root, now, noPrices); err == nil {
+			if got, _, err := CodexTotals(root, now, noPrices); err == nil {
 				t.Errorf("%s in place of %s: %+v, want an error", what, c.name, got)
 			}
 			if err := os.Remove(c.dir(root)); err != nil {

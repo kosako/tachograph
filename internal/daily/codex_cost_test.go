@@ -28,7 +28,7 @@ func TestCodexDayCostBillsCachedInputOnce(t *testing.T) {
 			{ts: today, order: today, usage: last, model: "gpt-a", src: "a"},
 		},
 	} {
-		if got := u.byDay(day, prices)[DayKey(today)]; got.Cost != want || got.Tokens != 1_100_000 {
+		if got := u.byDay(day, prices, nil)[DayKey(today)]; got.Cost != want || got.Tokens != 1_100_000 {
 			t.Errorf("%s: %+v, want $%v for 1.1M tokens", name, got, want)
 		}
 	}

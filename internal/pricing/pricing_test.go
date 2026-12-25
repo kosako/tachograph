@@ -381,3 +381,41 @@ func TestCostByTTL(t *testing.T) {
 		t.Errorf("Cost = %v, want CostByTTL without 1h/unknown writes %v", got, want)
 	}
 }
+
+// Key names the row For prices a model by, whichever way it is found: a row of
+// its own, its family's, one behind the Bedrock prefix, or one written for a
+// provider's id (#585).
+func TestKeyNamesTheRowUsed(t *testing.T) {
+	table := Table{
+		"claude-opus":     {In: 1},
+		"claude-opus-5-6": {In: 2},
+		"openai.gpt-5":    {In: 3},
+		"gpt-5":           {In: 4},
+		"free":            {},
+		"":                {In: 9},
+	}
+	for model, want := range map[string]string{
+		"claude-opus-5-6":                            "claude-opus-5-6",
+		"claude-opus-5-6-20261101":                   "claude-opus-5-6",
+		"claude-opus-5-60":                           "claude-opus",
+		"claude-opus-5-7":                            "claude-opus",
+		"us.anthropic.claude-opus-5-6-20261101-v1:0": "claude-opus-5-6",
+		"openai.gpt-5.5":                             "openai.gpt-5",
+		"gpt-5.5":                                    "gpt-5",
+		"free-model":                                 "free",
+		"gpt-6":                                      "",
+		"":                                           "",
+	} {
+		key, ok := table.Key(model)
+		if key != want || ok != (want != "") {
+			t.Errorf("Key(%q) = %q, %v; want %q", model, key, ok, want)
+		}
+		wantRate := table[want]
+		if want == "" {
+			wantRate = Rate{}
+		}
+		if r, found := table.For(model); r != wantRate || found != ok {
+			t.Errorf("For(%q) = %+v, %v; want the row %q", model, r, found, want)
+		}
+	}
+}

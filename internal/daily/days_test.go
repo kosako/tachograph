@@ -377,7 +377,7 @@ func TestCodexTotalsErrorWhenOldDirUnreadable(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
-			if _, err := CodexTotals(root, now, noPrices); err == nil {
+			if _, _, err := CodexTotals(root, now, noPrices); err == nil {
 				t.Errorf("CodexTotals = nil error, want an error for the unlistable %s directory", level)
 			}
 		})

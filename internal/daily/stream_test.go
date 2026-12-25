@@ -114,11 +114,11 @@ func TestTotalsErrorWhenReadingFailsPartway(t *testing.T) {
 	writeFile(t, filepath.Join(codexDayDir(root, now, 0), name), codexSessionAt([2]any{today.Add(time.Minute).Format(time.RFC3339), 1000}), now)
 
 	breakLog(t, "broken.jsonl")
-	if got, err := ClaudeTotals(root, now, noPrices); err == nil {
+	if got, _, err := ClaudeTotals(root, now, noPrices); err == nil {
 		t.Errorf("ClaudeTotals = %+v, nil, want an error", got)
 	}
 	breakLog(t, name)
-	if got, err := CodexTotals(root, now, noPrices); err == nil {
+	if got, _, err := CodexTotals(root, now, noPrices); err == nil {
 		t.Errorf("CodexTotals = %+v, nil, want an error", got)
 	}
 }

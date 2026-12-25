@@ -214,7 +214,8 @@ set it — `--write` targets the same file):
 If something isn't working, `tacho doctor` reports the real binary path, PATH
 status, config files, data-source freshness, cache state, SwiftBar
 integration, each tool's current collection state (ok / stale / an error with
-a hint), and whether the statusLine is configured.
+a hint), the models used today with their price table rows, and whether the
+statusLine is configured.
 
 Claude Code pipes its session JSON (model, context, rate limits) to
 `tacho statusline`, which prints one line combining it with Codex usage.
@@ -590,7 +591,11 @@ standard speed is priced at the standard rate even with `/fast` on, and a
 premium. Models not in the price table still count toward the
 token total, but are excluded from the cost calculation and the cost total (if
 a day with usage has an estimated cost of 0, because no priced model ran or
-every rate it used is 0, its cost shows as unknown, `--`). If `pricing.json`
+every rate it used is 0, its cost shows as unknown, `--`). `tacho doctor` lists
+the models used today and the row each was priced by under `models used today`,
+as in `claude-opus-5-6 → claude-opus-5-6`: one with `no row` isn't in the cost,
+and a new model priced by an older generation's row of its family shows there
+too (tacho doesn't judge whether the row is the right one). If `pricing.json`
 can't be parsed (bad JSON, a value of the wrong type, or a negative rate), the
 whole file is ignored and the built-in prices stand; `tacho doctor` flags syntax
 errors, wrongly typed values, and negative rates.
