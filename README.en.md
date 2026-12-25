@@ -175,11 +175,12 @@ later runs never overwrite; one whose `statusLine` is already in the form tacho
 writes needs no such backup, and gets none. When a later run replaces a
 `statusLine` that isn't in that form (arguments added to `command`, another
 program, a relative path, and so on), or drops one of two entries of the same
-name, it first keeps `settings.json` as it was in
-`settings.json.<UTC YYYYmmddTHHMMSSZ>.bak` in the same folder, and prints where
-that is; copy your arguments back from there. No new backup is made when only
-tacho's path changes, or when `settings.json.bak` already holds the same
-content. If the backup can't be written, or a file by that name exists,
+name, it first keeps `settings.json` as it was, and prints where that is: in
+`settings.json.bak` if there is none yet, and in
+`settings.json.<UTC YYYYmmddTHHMMSSZ>.bak` in the same folder if there is one
+with other content. Copy your arguments back from there. No new backup is made
+when only tacho's path changes, or when `settings.json.bak` already holds the
+same content. If the backup can't be written, or a file by that name exists,
 `--write` stops without touching `settings.json`.
 
 When `--write` replaces a non-empty `settings.json` and its backup
@@ -638,8 +639,9 @@ note: recomputed from the logs still on disk; days past Claude Code's transcript
   analysis, use a dedicated tool.
 - Logs that Codex has compressed (`.jsonl.zst`, about 7 days after the last
   write) and those of archived threads (`archived_sessions`) count too. Both
-  are used only for the daily totals and this table, not for the limits, the
-  model, or the current session.
+  go into the daily totals, this table, and `models used today` in
+  `tacho doctor`, but not into the limits, the current session, or that
+  session's model.
 - `--` means that tool's logs could not be read (unknown); 0 means the logs
   hold no usage. Cost is `--` on a day with usage whose estimated cost is 0
   (no priced model, or every rate it used is 0), and
