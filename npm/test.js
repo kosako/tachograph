@@ -319,8 +319,9 @@ for (const [name, scenario, want, extracted] of [
 
 // runLauncher runs a copy of bin/tacho.js the way npm's bin shim does, next to
 // a stand-in binary: a shell script running script, written with mode (null
-// leaves the binary out). It reports what the launcher exited with (#444).
-function runLauncher(script, { mode = 0o755, args = [] } = {}) {
+// leaves the binary out), with input as its stdin. It reports what the launcher
+// exited with (#444).
+function runLauncher(script, { mode = 0o755, args = [], input } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacho-launcher-test-"));
   try {
     const bin = path.join(root, "bin");
@@ -331,7 +332,7 @@ function runLauncher(script, { mode = 0o755, args = [] } = {}) {
       fs.writeFileSync(binPath, "#!/bin/sh\n" + script + "\n");
       fs.chmodSync(binPath, mode);
     }
-    return spawnSync(process.execPath, [path.join(bin, "tacho.js"), ...args], { encoding: "utf8" });
+    return spawnSync(process.execPath, [path.join(bin, "tacho.js"), ...args], { encoding: "utf8", input });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -347,6 +348,15 @@ test("launcher forwards the arguments, the output, and a non-zero exit status", 
   assert.strictEqual(r.status, 3, r.stderr);
   assert.strictEqual(r.stdout, "2\na\nb c\n");
   assert.strictEqual(r.stderr, "to stderr\n");
+});
+
+// Claude Code pipes the session's JSON to `tacho statusline`, which is this
+// launcher when settings.json names it by hand (#594).
+test("launcher forwards stdin", { skip: noShell }, () => {
+  const input = '{"session_id":"s","model":{"display_name":"モデル"}}\n';
+  const r = runLauncher("cat", { input });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(r.stdout, input);
 });
 
 test("launcher exits 0 when the binary does", { skip: noShell }, () => {
