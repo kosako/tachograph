@@ -90,11 +90,14 @@ func assemble(opts Options) (schema.Status, map[string][]ModelRow) {
 	prices := pricing.Load()
 	claudeT := claudeTool(opts)
 	codexT := codexTool(opts, prices)
+	// The session's portion of today is counted before the day's total: a line
+	// written between the two passes is then missing from the part, not from
+	// the whole, so session_today doesn't come out above daily (#602).
+	AddSessionTree(&claudeT, opts.Now, prices)
 	claudeDaily, claudeModels, claudeDailyErr := daily.ClaudeTotals(opts.ClaudeRoot, opts.Now, prices)
 	addDaily(&claudeT, claudeDaily, claudeDailyErr)
 	codexDaily, codexModels, codexDailyErr := daily.CodexTotals(opts.CodexRoot, opts.Now, prices)
 	addDaily(&codexT, codexDaily, codexDailyErr)
-	AddSessionTree(&claudeT, opts.Now, prices)
 	AddProjections(&claudeT, opts.Now)
 	rows := map[string][]ModelRow{}
 	if claudeDailyErr == nil {

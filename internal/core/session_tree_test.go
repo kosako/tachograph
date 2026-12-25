@@ -116,3 +116,46 @@ func TestAddSessionTreeUnknownTreeNullsTokens(t *testing.T) {
 		t.Error("session_today should still be attached (its own contract)")
 	}
 }
+
+// The current session's portion of today is never above today's total, though
+// Claude Code goes on writing while a status is put together: the portion is
+// counted first (#602). The other order fails here only when a line lands
+// between the two passes, which some round all but certainly gets.
+func TestStatusSessionTodayWithinDailyWhileWritten(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	clearClaudeBackendEnvCore(t)
+	now := time.Now()
+	root := t.TempDir()
+	writeClaudeMessage(t, root, now, 1)
+	f, err := os.OpenFile(filepath.Join(root, "projects", "p", now.Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	line := `{"type":"assistant","timestamp":"` + now.Format(time.RFC3339) + `","message":{"model":"claude-fable-5","usage":{"input_tokens":1}}}` + "\n"
+
+	for range 40 {
+		written := make(chan error, 1)
+		go func() { // a bounded number of lines, so a slow machine doesn't get ever longer logs
+			for range 50 {
+				if _, err := f.WriteString(line); err != nil {
+					written <- err
+					return
+				}
+				time.Sleep(20 * time.Microsecond)
+			}
+			written <- nil
+		}()
+		got := Status(Options{ClaudeRoot: root, CodexRoot: t.TempDir(), Now: now, NoCache: true}).Tools[0]
+		if err := <-written; err != nil {
+			t.Fatal(err)
+		}
+		if got.SessionToday == nil || got.Daily == nil {
+			t.Fatalf("session_today = %+v, daily = %+v, want both", got.SessionToday, got.Daily)
+		}
+		if got.SessionToday.Tokens > got.Daily.Tokens {
+			t.Fatalf("session_today = %d tokens, above the day's %d", got.SessionToday.Tokens, got.Daily.Tokens)
+		}
+	}
+}
