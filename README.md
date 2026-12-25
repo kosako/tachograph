@@ -116,7 +116,7 @@ tacho setup claude           # 貼り付け用スニペットを表示するだ�
 
 `--write` は、既にある `statusLine` の `type` と `command` だけを書き換えます。`padding` や `refreshInterval` など、ほかの項目はそのまま残ります。`command` に自分で足した引数や、自作のスクリプトは引き継ぎません。
 
-空でない既存の `settings.json` は、最初に `settings.json.bak` へ退避します。この退避は、やり直しても上書きしません。退避が無くても、`statusLine` がすでに tacho の書いた形なら作りません。やり直しで tacho の書いていないものが消えるときは、書き換える前の `settings.json` を、同じフォルダに `settings.json.<UTC の YYYYmmddTHHMMSSZ>.bak` として残し、その場所を表示します。当たるのは、`command` に引数を足した、別のプログラムに替えた、相対パスで書いた、同じ名前の項目を 2 つ書いた、などの場合です。引数は、そのファイルから書き戻してください。tacho のパスだけが変わるときと、`settings.json.bak` と内容が同じときは、新しい退避を作りません。退避に失敗したときと、同じ名前のファイルが既にあるときは、`settings.json` を書き換えずに止まります。
+空でない既存の `settings.json` は、最初に `settings.json.bak` へ退避します。この退避は、やり直しても上書きしません。退避が無くても、`statusLine` がすでに tacho の書いた形なら作りません。やり直しで tacho の書いていないものが消えるときは、書き換える前の `settings.json` を残し、その場所を表示します。残す先は、`settings.json.bak` がまだ無ければそこ、内容の違う `settings.json.bak` があれば、同じフォルダの `settings.json.<UTC の YYYYmmddTHHMMSSZ>.bak` です。当たるのは、`command` に引数を足した、別のプログラムに替えた、相対パスで書いた、同じ名前の項目を 2 つ書いた、などの場合です。引数は、そのファイルから書き戻してください。tacho のパスだけが変わるときと、`settings.json.bak` と内容が同じときは、新しい退避を作りません。退避に失敗したときと、同じ名前のファイルが既にあるときは、`settings.json` を書き換えずに止まります。
 
 空でない既存の `settings.json` を書き換えるとき、`--write` の退避先 `settings.json.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、指す先に関わらず `settings.json` を書き換えずに止まります。退避のつもりのリンクが `settings.json` 自身を指していると、元の内容が残らないためです。退避先を別の場所へ動かしてから実行し直してください。逆に、`settings.json` が `settings.json.bak` を指すリンクのときも、退避した内容を上書きしないように止まります。
 
@@ -304,7 +304,7 @@ note: recomputed from the logs still on disk; days past Claude Code's transcript
 
 - 値の定義は当日合計(`cost.all` / `tokens.all`、SwiftBar の `/d`)と同じです。今日の行は `tacho status` の `daily` と一致し、昨日の行は、昨日の時点で「今日」だった値をログから計算し直したものです。ただし、ツールが見つからない(`available: false`)か取得に失敗した(`error` が非 null)ときは、`tacho status` の `daily` は null になります。日次一覧の今日の行は、ログを読めればその値(ログが無ければ 0)、読めなければ `--` です。表示するツールは `tools` 設定に従います
 - **tacho は履歴を保存しません。** 毎回 Claude Code の transcript と Codex のセッションログから再計算します(30 日で数秒)。Codex の圧縮されたログが多いと、展開のために 10 秒を超えることがあります。表に出るのはディスクに残っているログの分だけで、Claude Code が保持期間を過ぎた transcript を削除した日は小さく出ます(脚注はその注意です)。長期保存や分析が要る場合は、別のツールに任せてください
-- Codex は、最後の書き込みから約 7 日たったログを圧縮します。圧縮されたログ(`.jsonl.zst`)と、アーカイブしたスレッドのログ(`archived_sessions`)も数えます。どちらも当日合計と日次一覧だけで使い、残量・モデル・現在のセッションには使いません
+- Codex は、最後の書き込みから約 7 日たったログを圧縮します。圧縮されたログ(`.jsonl.zst`)と、アーカイブしたスレッドのログ(`archived_sessions`)も数えます。どちらも当日合計・日次一覧・`tacho doctor` の `models used today`(今日使ったモデル)に入り、残量と、現在のセッションやそのモデルを調べるのには使いません
 - `--` はそのツールのログが読めなかった(不明)印です。0 は「ログ上に使用が無い」を意味します。コストは、使用があっても推定額が 0 の日(価格付きモデルが一つも無い日や、使ったモデルの単価がすべて 0 の日)は `--`、使用が 0 の日は `$0.00` です。`total` 行は、不明な日を 1 日でも含むとそのツールの列が `--` に、コストが `--` の日を含むとコストが `--` になります
 
 ### Codex TUI
