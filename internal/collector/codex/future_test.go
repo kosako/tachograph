@@ -176,6 +176,8 @@ func TestCollectFutureReadingsBoundTheReading(t *testing.T) {
 		used     float64 // of the weekly window; -1 when none is to show
 	}{
 		{"readings from before, out of the tail", []string{turn(-time.Hour) + limits(-time.Hour, 90) + output(ahead) + latest}, ahead, nil, 40, 40},
+		{"readings from before, come by in looking for the turn", []string{turn(-time.Hour) + limits(-time.Hour, 90) + turn(ahead) + output(ahead) + limits(ahead, 40)}, ahead, []int64{all}, 90, 90},
+		{"readings from before, a line of theirs come by in looking for windows", []string{turn(ahead) + usage(ahead, 45), turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Minute) + output(ahead-time.Hour)}, ahead, []int64{2 * tailBytes, all}, 90, 90},
 		{"an older one's, no token_count in the tail", []string{latest, turn(ahead-2*time.Hour) + output(ahead-time.Hour)}, ahead, nil, 40, 40},
 		{"an older one's, the turn out of the tail", []string{latest, turn(ahead-2*time.Hour) + output(ahead-time.Hour) + limits(ahead-time.Minute, 30)}, ahead, nil, 40, 40},
 		{"none found, windows too old to use", []string{turn(ahead) + usage(ahead, 45), turn(ahead-7*time.Hour) + output(ahead-6*time.Hour) + usage(ahead-time.Minute, 30)}, ahead, nil, 45, -1},
@@ -238,5 +240,32 @@ func TestCollectWithoutAClock(t *testing.T) {
 	writeRollout(t, day, name, ctxLine("2026-09-26T12:01:00.000Z", "gpt-x", "/x")+"\n"+tcLine("2026-09-26T12:01:00.000Z", 5), now)
 	if got := Collect(Options{Root: root, Now: now}); !got.Stale {
 		t.Errorf("a minute after Now: Stale = false, want true (%s)", filepath.Join(day, name))
+	}
+}
+
+// A tail is judged by one time, the clock's once it has been read. Judged again
+// after the clock has been set back, the output here, a second old, would be from
+// the future and the tail with it, and the usage before it not looked for (#601).
+func TestSessionEventsJudgesATailByOneTime(t *testing.T) {
+	now := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
+	ts := func(d time.Duration) string { return now.Add(d).Format("2006-01-02T15:04:05.000Z") }
+	filler := `{"timestamp":"` + ts(-time.Second) + `","type":"response_item","payload":{"text":"` + strings.Repeat("x", 1000) + `"}}` + "\n"
+	_, day := bucketDay(t)
+	name := "rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000000.jsonl"
+	writeRollout(t, day, name, ctxLine(ts(-10*time.Minute), "gpt-x", "/x")+"\n"+tcLine(ts(-10*time.Minute), 90)+"\n"+strings.Repeat(filler, tailBytes*3/2/len(filler)), now)
+	calls := 0
+	clock := func() time.Time {
+		if calls++; calls > 1 {
+			return now.Add(-5 * time.Second)
+		}
+		return now
+	}
+	ahead := now.Add(48 * time.Hour)
+	found, err := sessionEvents(filepath.Join(day, name), clock, &reading{at: ahead, future: true}, limitsFloor(ahead))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found.tc.current() {
+		t.Errorf("token_count = %+v, want the one from ten minutes ago", found.tc)
 	}
 }

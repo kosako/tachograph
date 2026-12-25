@@ -273,18 +273,26 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 // isn't. That would be from before the clock ran ahead, an older observation, and
 // looking for it would read such a rollout whole, on every run, until the clock
 // caught up with it. It is read on, by the rules above, only as long as nothing
-// but the future has a session to show. A tail that is not is read on as though
-// neither its readings from the future nor such a session were there (#601).
+// but the future has a session to show, and what isn't from it is taken when that
+// comes by it. A tail that is not is read on as though neither its readings from
+// the future nor such a session were there (#601).
 func sessionEvents(path string, clock func() time.Time, session *reading, cutoff time.Time) (latest, error) {
 	size := int64(tailBytes)
 	lines, whole, end, err := tailLines(path, -1, size)
 	if err != nil {
 		return latest{}, err
 	}
-	found := lastEvents(lines, clock())
+	var found latest
+	var ahead bool
+	judge := func() { // by one time, the clock's once lines have been read
+		read := clock()
+		found = lastEvents(lines, read)
+		ahead = tailAhead(found, lines, read)
+	}
+	judge()
 	scan := func() bool {
 		if found.tc == nil {
-			return session == nil || session.future && !tailAhead(found, lines, clock())
+			return session == nil || session.future && !ahead
 		}
 		return found.turn == nil && found.tc.supersedes(session)
 	}
@@ -294,7 +302,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 	widen := func() bool {
 		missing, floor := found.windows == nil, cutoff
 		if session.current() || found.tc.current() { // no use for windows from the future
-			if tailAhead(found, lines, clock()) {
+			if ahead {
 				return false
 			}
 			missing = missing || found.windows.future
@@ -318,7 +326,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		if lines, whole, _, err = tailLines(path, end, size); err != nil {
 			return latest{}, err
 		}
-		found = lastEvents(lines, clock())
+		judge()
 	}
 	if scan() {
 		if rereadHook != nil {
@@ -327,7 +335,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		if lines, err = allLines(path); err != nil {
 			return latest{}, err
 		}
-		found = lastEvents(lines, clock())
+		judge()
 	}
 	return found, nil
 }

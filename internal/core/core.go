@@ -246,7 +246,7 @@ func claudeTool(opts Options) schema.Tool {
 		return *snap
 	}
 	tr := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now, Clock: opts.Clock})
-	if ok && !fresher(tr, *snap, opts.Now) {
+	if ok && !fresher(tr, *snap) {
 		dropSessionScope(snap)
 		return *snap
 	}
@@ -265,7 +265,7 @@ func claudeTool(opts Options) schema.Tool {
 // second; a fresh transcript then wins the tie, since it is fresh where the
 // stale snapshot is not and so was observed after it (#437). A transcript whose
 // responses are all from the future is not: it was observed nobody knows when (#601).
-func fresher(tr, snap schema.Tool, now time.Time) bool {
+func fresher(tr, snap schema.Tool) bool {
 	if !tr.Available || tr.Error != nil || tr.CollectedAt == nil || snap.CollectedAt == nil {
 		return false
 	}
