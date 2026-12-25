@@ -617,6 +617,38 @@ func TestCollectTurnContextBeyondTail(t *testing.T) {
 	}
 }
 
+// A turn's id is read for the daily figures only: one that isn't text leaves the
+// current model and directory as they are, and the turn's times.
+func TestTurnIDOfAnotherType(t *testing.T) {
+	root := t.TempDir()
+	day := filepath.Join(root, "sessions", "2026", "05", "24")
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"timestamp":"2026-05-24T10:00:00.000Z","type":"turn_context","payload":{"cwd":"/tmp/a","model":"gpt-a","turn_id":"t1"}}
+{"timestamp":"2026-05-24T10:01:00.000Z","type":"turn_context","payload":{"cwd":"/tmp/b","model":"gpt-b","turn_id":7}}
+{"timestamp":"2026-05-24T10:05:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":50,"total_tokens":150}}}}
+`
+	file := filepath.Join(day, "rollout-2026-05-24T10-00-00-019e5933-2289-7e72-88fd-c494201693fa.jsonl")
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now, _ := time.Parse(time.RFC3339, "2026-05-24T10:06:00Z")
+	got := Collect(Options{Root: root, Now: now})
+	if got.Model == nil || got.Model.ID != "gpt-b" || got.Session == nil || got.Session.CWD == nil || *got.Session.CWD != "/tmp/b" {
+		t.Errorf("model %+v, session %+v, want gpt-b in /tmp/b", got.Model, got.Session)
+	}
+
+	ev, _ := ParseEvent([]byte(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":{"n":7},"completed_at":5}}`))
+	turn := ev.Turn()
+	if turn == nil || turn.TurnID != "" {
+		t.Fatalf("turn %+v, want one without an id", turn)
+	}
+	if at, ok := turn.Ended(); !ok || at.Unix() != 5 {
+		t.Errorf("ended %v, %v, want 5", at, ok)
+	}
+}
+
 // Current Codex writes rate_limits.credits as an object; its balance must
 // reach Tool.Credits (it was always null, #267), and an account without
 // limited credits must stay null.

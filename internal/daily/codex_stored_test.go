@@ -226,13 +226,13 @@ func TestCodexDaysSameHoweverLongTheWindow(t *testing.T) {
 			{1, 20, [][]any{model("gpt-b"), total(1, 20, 100_000)}},
 			{0, 1, [][]any{total(0, 1, 150_000)}},
 		}, 50_000, 0.5},
-		// Without timestamps it is of its day's end, after the later one.
+		// Without timestamps it is of the time its name tells.
 		{"resumed the day of the one without timestamps", []rollout{
 			{10, 20, [][]any{model("gpt-a"), noTime(100_000)}},
 			{10, 22, [][]any{model("gpt-b"), total(10, 22, 150_000)}},
 			{1, 20, [][]any{total(1, 20, 150_000)}},
 			{0, 1, [][]any{total(0, 1, 200_000)}},
-		}, 50_000, 0.05},
+		}, 50_000, 0.5},
 		{"a smaller total last", []rollout{
 			{10, 20, [][]any{model("gpt-b"), total(10, 20, 150_000)}},
 			{10, 22, [][]any{model("gpt-a"), total(10, 22, 100_000)}},
@@ -344,7 +344,9 @@ func TestCodexDaysDamagedCompressedRolloutIsUnknown(t *testing.T) {
 			{"before the window", nil, 6, 0, false},
 			{"before the window, its session resumed", &storedRollout{0, 0, id, codexSessionAt([2]any{at(0), 150})}, 6, 0, true},
 			{"before the window, its session resumed on the last day", &storedRollout{1, 1, id, codexSessionAt([2]any{at(1), 150})}, 6, 1, true},
+			{"before the window, a response of its session recorded in it", &storedRollout{0, 0, id, recordLine(at(0), id, "resp-1", "gpt-5.5", 1)}, 6, 0, true},
 			{"before the window, its session resumed after it", &storedRollout{0, 0, id, codexSessionAt([2]any{at(0), 150})}, 6, 1, false},
+			{"before the window, its session gone on with but not used", &storedRollout{0, 0, id, metaLine(at(0), id, `,"forked_from_id":"`+other+`"`)}, 6, 0, false},
 			{"before the window, as all its session used", &storedRollout{9, 0, id, codexSessionAt([2]any{at(9), 150})}, 6, 0, false},
 		} {
 			root := t.TempDir()

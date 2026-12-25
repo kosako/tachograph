@@ -87,19 +87,32 @@ func (f RolloutFile) places() []string {
 	return []string{name, archived, name + compressedExt, archived + compressedExt}
 }
 
+// startLayout is how a rollout's name tells when it was started, in local time:
+// rollout-<start time>-<thread id>.jsonl.
+const startLayout = "2006-01-02T15-04-05"
+
+// Started is when the rollout was started, as its name tells.
+func (f RolloutFile) Started() (time.Time, bool) {
+	name, ok := strings.CutPrefix(filepath.Base(f.Path), "rollout-")
+	if !ok || len(name) < len(startLayout) {
+		return time.Time{}, false
+	}
+	at, err := time.ParseInLocation(startLayout, name[:len(startLayout)], time.Local)
+	return at, err == nil
+}
+
 // archivedFrom is the day directory under sessions that held the archived
 // rollout name, which its name tells: rollout-<start time>-<thread id>.jsonl,
 // or with _<rollout id> after the thread's. It is "" for another name: Codex
 // archives no such file.
 func archivedFrom(sessions, name string) string {
-	const layout = "2006-01-02T15-04-05"
 	name = strings.TrimSuffix(strings.TrimSuffix(name, compressedExt), ".jsonl")
 	name, ok := strings.CutPrefix(name, "rollout-")
-	if !ok || len(name) <= len(layout) || name[len(layout)] != '-' {
+	if !ok || len(name) <= len(startLayout) || name[len(startLayout)] != '-' {
 		return ""
 	}
-	start, err := time.Parse(layout, name[:len(layout)])
-	thread, rollout, two := strings.Cut(name[len(layout)+1:], "_")
+	start, err := time.Parse(startLayout, name[:len(startLayout)])
+	thread, rollout, two := strings.Cut(name[len(startLayout)+1:], "_")
 	if err != nil || !isUUID(thread) || two && !isUUID(rollout) {
 		return ""
 	}
@@ -477,6 +490,112 @@ func (e Event) TurnContext() *TurnContext {
 	return &p
 }
 
+// UsageRecord decodes the payload of a token_usage_record; nil for any other
+// event, and for one without usage.
+func (e Event) UsageRecord() *UsageRecord {
+	if e.Type != "token_usage_record" {
+		return nil
+	}
+	var p UsageRecord
+	if json.Unmarshal(e.Payload, &p) != nil || p.Usage == nil {
+		return nil
+	}
+	return &p
+}
+
+// SessionMeta decodes the payload of a session_meta event; nil for any other
+// event.
+func (e Event) SessionMeta() *SessionMeta {
+	if e.Type != "session_meta" {
+		return nil
+	}
+	var p SessionMeta
+	if json.Unmarshal(e.Payload, &p) != nil {
+		return nil
+	}
+	return &p
+}
+
+// Turn decodes the payload of an event_msg that starts or ends a turn; nil for
+// any other event.
+func (e Event) Turn() *Turn {
+	if e.Type != "event_msg" {
+		return nil
+	}
+	var p Turn
+	if json.Unmarshal(e.Payload, &p) != nil || p.Type != "task_started" && p.Type != "task_complete" && p.Type != "turn_aborted" {
+		return nil
+	}
+	return &p
+}
+
+// TurnID is a turn's id; empty if it isn't text, which leaves the rest of its
+// event readable.
+type TurnID string
+
+func (id *TurnID) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) != nil {
+		s = ""
+	}
+	*id = TurnID(s)
+	return nil
+}
+
+// Turn is the payload of a task_started, task_complete, or turn_aborted event.
+// Its times, in Unix seconds, are the turn's own, unlike the envelope's: in a
+// rollout with another thread's lines, that is when they were copied.
+type Turn struct {
+	Type        string `json:"type"`
+	TurnID      TurnID `json:"turn_id"`
+	StartedAt   *int64 `json:"started_at"`
+	CompletedAt *int64 `json:"completed_at"`
+}
+
+// Started is when the turn started, for the event that tells its start.
+func (t *Turn) Started() (at time.Time, ok bool) {
+	if t.Type != "task_started" || t.StartedAt == nil {
+		return time.Time{}, false
+	}
+	return time.Unix(*t.StartedAt, 0), true
+}
+
+// Ended is when the turn ended, for an event that tells its end.
+func (t *Turn) Ended() (at time.Time, ok bool) {
+	if t.Type == "task_started" || t.CompletedAt == nil {
+		return time.Time{}, false
+	}
+	return time.Unix(*t.CompletedAt, 0), true
+}
+
+// UsageRecord is a token_usage_record's payload: one response's own usage,
+// which Codex 0.153 and later write for every response. ThreadID is the thread
+// that asked for it: a rollout can hold copies of another thread's. Model is
+// missing from the records of some versions. The thread_token_usage beside it
+// starts from the history the thread goes on from, like total_token_usage.
+type UsageRecord struct {
+	ThreadID   string      `json:"thread_id"`
+	ResponseID string      `json:"response_id"`
+	Model      string      `json:"model"`
+	Usage      *TokenUsage `json:"usage"`
+}
+
+// SessionMeta is a session_meta's payload, a rollout's first line: when the
+// thread was made and where its history comes from.
+type SessionMeta struct {
+	Timestamp      string           `json:"timestamp"`
+	ForkedFromID   string           `json:"forked_from_id"`
+	ParentThreadID string           `json:"parent_thread_id"`
+	HistoryBase    *json.RawMessage `json:"history_base"`
+}
+
+// Continues reports whether the rollout can go on from the history of another
+// (a fork's, a subagent's, or a reverted thread's), whose cumulative usage its
+// own then starts from.
+func (m *SessionMeta) Continues() bool {
+	return m != nil && (m.ForkedFromID != "" || m.ParentThreadID != "" || m.HistoryBase != nil)
+}
+
 // TokenCount is a token_count event's payload: cumulative usage plus the
 // account-global rate limits as of that turn.
 type TokenCount struct {
@@ -582,8 +701,9 @@ func creditsBalance(v any) (balance float64, ok bool) {
 
 // TurnContext is a turn_context event's payload (emitted at turn start).
 type TurnContext struct {
-	CWD   string `json:"cwd"`
-	Model string `json:"model"`
+	CWD    string `json:"cwd"`
+	Model  string `json:"model"`
+	TurnID TurnID `json:"turn_id"`
 }
 
 // SessionID returns the session UUID embedded in a rollout filename

@@ -108,8 +108,8 @@
 | `limits` | nullable。`window_minutes` の昇順(Claude は 5h → weekly。Codex は `rate_limits.primary` / `secondary` をサーバーの割り当て順ではなく長さで並べる、#268)。枠は配列の位置ではなく `window` / `window_minutes` で引く |
 | `used_pct` | 「使った割合」(%)。ツールが報告した値をそのまま入れる(通常は 0–100 だが範囲外の補正はせず、0–100 に丸めるのは表示のときだけ)。ツールが値を報告しない枠(キー欠落 / null)は null のまま(0 とはみなさない、#322)。JSON はこの意味のまま。レンダラは既定で残量 `100 - used_pct` を表示し(`limits.display: used` で使用率)、色分けは `used_pct` 基準(#223 / #228) |
 | `fallback` | `limits: null` のときの主表示(セッショントークン数+推定コスト)。値自体は `limits` の有無に関わらず取れる限り入る(`session_tokens` は `session.tokens.total` と同じ値) |
-| `daily.tokens` / `session_today.tokens` | 課金対象トークン(`input` + `output`。`input` は cache write / cache read 込み)で、`session.tokens.total` および `cost_usd` と分母が同じ(#234)。`input` / `cached_input` / `output` の内訳を併せて持つ。Claude は、応答の途中で呼ばれた advisor の分(usage の `iterations` のうち `type` が `advisor_message` のもの。応答の最上位の usage には入っていない)も含む(#577)。ほかの `type` の iteration は足さない。Codex は `total_token_usage` の増分をそのまま使う |
-| `daily.cost_usd` / `session_today.cost_usd` | 料金表の `cache_read` / `cache_write` を使う推定値。Claude transcript が `cache_creation.ephemeral_1h_input_tokens` を持つ場合、1h cache write は input 単価の2倍として計算。Claude の fast mode の応答(usage の `speed` が `fast`)は、Fable 5.2 / Mythos 5.2 / Opus 5.6 / Opus 5.5 / Opus 5 / Opus 4.8 に限り単価の 4 項目を 2 倍にして計算(#407、#484、#573)。Claude の advisor の分は、呼び出した応答の model や速度に関わらず、advisor の model の標準の単価で計算(#577)。Codex の daily は `token_count` イベント単位の増分をその時点の `turn_context.model` 単価で積算(セッション内のモデル切替に追随)。Codex の `fallback.estimated_cost_usd`(session cost)は累積値しか持たないため「現在モデル × 全累積」の概算 |
+| `daily.tokens` / `session_today.tokens` | 課金対象トークン(`input` + `output`。`input` は cache write / cache read 込み)で、`session.tokens.total` および `cost_usd` と分母が同じ(#234)。`input` / `cached_input` / `output` の内訳を併せて持つ。Claude は、応答の途中で呼ばれた advisor の分(usage の `iterations` のうち `type` が `advisor_message` のもの。応答の最上位の usage には入っていない)も含む(#577)。ほかの `type` の iteration は足さない。Codex は、応答ごとの使用量の記録(`token_usage_record`)を足す。数え方と、`session.tokens` との違いは下の「Codex のトークン集計規約」(#584) |
+| `daily.cost_usd` / `session_today.cost_usd` | 料金表の `cache_read` / `cache_write` を使う推定値。Claude transcript が `cache_creation.ephemeral_1h_input_tokens` を持つ場合、1h cache write は input 単価の2倍として計算。Claude の fast mode の応答(usage の `speed` が `fast`)は、Fable 5.2 / Mythos 5.2 / Opus 5.6 / Opus 5.5 / Opus 5 / Opus 4.8 に限り単価の 4 項目を 2 倍にして計算(#407、#484、#573)。Claude の advisor の分は、呼び出した応答の model や速度に関わらず、advisor の model の標準の単価で計算(#577)。Codex の daily は、応答ごとの記録の使用量を、その応答のモデルの単価で積算する。記録の無い分は、`token_count` イベント単位の累計の増分を、その時点の `turn_context.model` の単価で積算する(どちらもセッション内のモデル切替に追随する、#584)。Codex の `fallback.estimated_cost_usd`(session cost)は累積値しか持たないため「現在モデル × 全累積」の概算 |
 
 ## データソース対応表
 
@@ -142,6 +142,25 @@ transcript も集計する。ログディレクトリの走査自体に失敗し
 ディレクトリ配下の subagents / workflows transcript を集計する(Claude の `session.tokens` も同じツリーを数え、`session_today` はその当日分)。ただし `session_today` は `daily` と違い、
 不明と 0 を区別しない(読めない transcript は 0 として扱う)。`session.transcript_path` が無いとき
 (Codex、stale な snapshot など)は null。
+
+Codex のトークン集計規約: `daily` と `tacho daily` の各日の値は、応答ごとの使用量の記録(rollout の `token_usage_record` の `usage`)を、
+記録の時刻の日に足す(#584)。同じ応答は、スレッドの ID と応答の ID で重複を除いて 1 回だけ数える。モデルは記録にあるものを使い、
+無ければ直前の `turn_context`、それも無ければスレッドの前の応答のものにする。記録の無い応答(Codex 0.152 以前の rollout など)は、
+累計(`total_token_usage`)の増分から、記録で数えた分を除いて足す。累計の増分は、次のように数える。
+
+- fork・巻き戻し・subagent のスレッドの累計は、引き継いだ会話の分から始まることがある。その分は、元のスレッドの使用量なので数えない。
+  元のスレッドの行が rollout に写されているときも同じ(スレッドを作る前に終わったか、前に始まって終わっていないターンを、写された行とみなす)
+- 会話を前の時点に戻すと、累計も減る。そのときは、直前の応答の分(`last_token_usage`)を累計から引いた値を起点にして、増分を数える。
+  `last_token_usage` に前の応答の値が残っているときは、代わりに最後の記録の分を引く。減る前に使った分は残す
+- 同じスレッドの rollout が複数あり、同じ累計が繰り返されるときは、最初のものだけを数える
+- ログの値だけでは区別できない応答は、少なく数えることがある。会話を戻した後の応答で累計が戻す前と同じ値になったときと、記録の無い応答の
+  使用量が直前の圧縮の応答と同じときが当たる。引き継いだ累計が、スレッドの最初の応答より前にもう一度書かれると、元のスレッドの最後の応答を
+  数えることがある
+
+時刻を読めない記録と累計は、同じ rollout の直前の記録か累計の日に足す。直前に無ければ直後の日、どれも読めなければ rollout の開始日にする。
+
+`session.tokens`(と、それを元にする `fallback`)は、Codex が書いた累計をそのまま載せるので、日ごとの値の合計と一致しないことがある。
+fork などのスレッドでは、引き継いだ会話の分を含む。会話の圧縮(compaction)の応答は、累計には入らないことがあり、日ごとの値には入る。
 
 Codex のトークン集計が読むログ: `daily` と `tacho daily` の各日の値は、`sessions` 配下の rollout(`.jsonl`)に加えて、
 Codex が圧縮した rollout(`.jsonl.zst`)と、アーカイブしたスレッドの rollout(`archived_sessions`)も数える(#583)。
