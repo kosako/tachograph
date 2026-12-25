@@ -438,12 +438,15 @@ func configKeys(t *testing.T) (defaults, unknown map[string]string) {
 			case []string:
 				defaults[key], unknown[key] = strings.Join(value, ","), `["no-such-value"]`
 			case []int:
-				defaults[key], unknown[key] = strings.Trim(fmt.Sprint(value), "[]"), `[-1]`
+				defaults[key], unknown[key] = strings.ReplaceAll(strings.Trim(fmt.Sprint(value), "[]"), " ", ","), `[-1]`
 			default:
-				if f.Type.Kind() != reflect.Struct {
+				n := len(defaults)
+				if f.Type.Kind() == reflect.Struct {
+					walk(key+".", v.Field(i))
+				}
+				if len(defaults) == n { // not a section of keys: a value, like a time.Time
 					t.Fatalf("%s is a %s: say here what its default and a value it doesn't know look like", key, f.Type)
 				}
-				walk(key+".", v.Field(i))
 			}
 		}
 	}
@@ -474,7 +477,6 @@ func TestConfigKeysAreHandledEverywhere(t *testing.T) {
 				t.Errorf("not in the help's keys")
 			}
 			t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
-			t.Setenv("TACHO_CACHE_DIR", t.TempDir()) // the lock's
 			file := unknown[key]
 			parts := strings.Split(key, ".")
 			for i := len(parts) - 1; i >= 0; i-- {
