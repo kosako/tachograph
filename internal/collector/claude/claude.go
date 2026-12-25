@@ -26,11 +26,17 @@ type Options struct {
 	Now             time.Time // defaults to time.Now()
 	StatuslineInput []byte    // raw stdin JSON; when set it is the primary source
 	Getenv          func(string) string
+	// Clock tells the time a transcript is read at (schema.FromFuture); one
+	// standing at Now by default.
+	Clock func() time.Time
 }
 
 func Collect(opts Options) schema.Tool {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
+	}
+	if opts.Clock == nil {
+		opts.Clock = func() time.Time { return opts.Now }
 	}
 	if opts.Getenv == nil {
 		opts.Getenv = os.Getenv
@@ -193,7 +199,8 @@ func fromStatusline(opts Options) schema.Tool {
 	// the transcripts. Here the transcript only dates the rate limits.
 	var lastResponse time.Time // the session's latest API response on record
 	if in.TranscriptPath != "" {
-		if last, ok, err := lastUsageLineOf(in.TranscriptPath); err == nil && ok {
+		// One from the future will do: limitsObservedAt dates it at receipt.
+		if last, _, ok, err := lastUsageLineOf(in.TranscriptPath, nil); err == nil && ok {
 			if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
 				lastResponse = ts
 			}
@@ -296,15 +303,19 @@ func fromTranscripts(opts Options) schema.Tool {
 	// file's mtime, give or take the file system's mtime precision — and the
 	// skip re-stats at decision time, so a response appended after the listing
 	// is still seen. A usage line whose timestamp doesn't parse can't be
-	// compared; when the first one found is like that, it is used as before.
+	// compared; when the first one found is like that, it is used as before. One
+	// from the future (schema.FromFuture) gives way to any other that can be
+	// dated, and until one is found no transcript is skipped: its date says
+	// nothing about theirs. The row it makes for want of one is stale (#601).
 	var (
 		last    *TranscriptLine
 		lastTS  time.Time
+		future  bool // last is from the future
 		path    string
 		readErr error
 	)
 	for _, p := range paths {
-		if last != nil {
+		if last != nil && !future {
 			if lastTS.IsZero() {
 				break
 			}
@@ -312,7 +323,7 @@ func fromTranscripts(opts Options) schema.Tool {
 				continue
 			}
 		}
-		l, ok, err := lastUsageLineOf(p)
+		l, ahead, ok, err := lastUsageLineOf(p, opts.Clock)
 		if err != nil {
 			readErr = err
 			continue
@@ -323,12 +334,13 @@ func fromTranscripts(opts Options) schema.Tool {
 		ts, err := time.Parse(time.RFC3339Nano, l.Timestamp)
 		switch {
 		case last == nil:
-			last, path = &l, p
+			last, path, future = &l, p, ahead
 			if err == nil {
 				lastTS = ts
 			}
-		case err == nil && ts.After(lastTS):
-			last, lastTS, path = &l, ts, p
+		case err != nil || ahead && !future: // last stands
+		case future && !ahead, ts.After(lastTS):
+			last, lastTS, path, future = &l, ts, p, ahead
 		}
 	}
 	if last == nil {
@@ -359,7 +371,7 @@ func fromTranscripts(opts Options) schema.Tool {
 	if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
 		s := ts.Local().Format(time.RFC3339)
 		t.CollectedAt = &s
-		t.Stale = opts.Now.Sub(ts) > schema.StaleAfter(schema.ToolClaudeCode)
+		t.Stale = future || opts.Now.Sub(ts) > schema.StaleAfter(schema.ToolClaudeCode)
 	}
 	t.Session = sess
 	// Rate limits are only delivered via the statusline stdin; this route

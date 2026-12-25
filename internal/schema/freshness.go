@@ -2,6 +2,21 @@ package schema
 
 import "time"
 
+// ClockSlack is how far after the time it is read at a record may be dated and
+// still be taken as just made: a file another program has just written can
+// carry a timestamp the file system took from a clock a tick ahead (#415).
+const ClockSlack = 2 * time.Second
+
+// FromFuture reports whether a record dated at is, at the time it is read, too
+// far ahead (ClockSlack) to trust: the clock has been set back since it was
+// made. How old it is can't be told, and going by its date it would pass as the
+// latest until the clock caught up with it (#438). read is the clock's time once
+// the record has been read, not the time the run started at: what others write
+// while the run is at work is no record from the future (#595).
+func FromFuture(at, read time.Time) bool {
+	return at.Sub(read) > ClockSlack
+}
+
 // StaleAfter is tool's stale threshold: Codex's windows stay trustworthy for
 // hours after its last turn (CodexStaleAfterMinutes), the others' for
 // StaleAfterMinutes.

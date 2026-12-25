@@ -141,6 +141,8 @@ value is the headroom as last observed; it does not reflect a reset since then
 (which raises it) or consumption elsewhere (which lowers it).
 The threshold is per tool: Claude is 60 minutes (about an hour); Codex is 5
 hours, since it has no live feed and its limit windows stay valid for hours.
+A line is also stale, with a bare `⚠`, when the only logs are dated in the
+future, written while the clock ran ahead.
 On a line that isn't stale, a 5h / weekly window observed longer ago than that
 threshold is dimmed on its own and shows its age (e.g. `⚠3h`); on a stale
 line the mark at its head covers it. A window whose reset time has passed

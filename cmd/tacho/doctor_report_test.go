@@ -168,10 +168,12 @@ func TestReportDataSourcesUnlistable(t *testing.T) {
 }
 
 // doctor's current-status lines tell a tool that isn't found, one that
-// errors, one that is ok, and one whose reading is stale apart (#445).
+// errors, one that is ok, and one whose reading is stale apart (#445), the last also when
+// its reading is from the future and has no age (#601).
 func TestReportToolStatus(t *testing.T) {
 	now := time.Now()
 	old := now.Add(-3 * time.Hour).Format(time.RFC3339)
+	ahead := now.Add(48 * time.Hour).Format(time.RFC3339)
 	for _, c := range []struct {
 		name string
 		tool schema.Tool
@@ -180,7 +182,8 @@ func TestReportToolStatus(t *testing.T) {
 		{"not found", schema.Tool{Tool: schema.ToolCodex}, "Codex:   not found — "},
 		{"error", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Error: &schema.Error{Code: "no_usage"}}, "Claude:  error no_usage — "},
 		{"ok", schema.Tool{Tool: schema.ToolCodex, Available: true}, "Codex:   ok\n"},
-		{"stale", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Stale: true, CollectedAt: &old}, "Claude:  ok, but stale ("},
+		{"stale", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Stale: true, CollectedAt: &old}, "Claude:  ok, but stale (3h)\n"},
+		{"from the future", schema.Tool{Tool: schema.ToolCodex, Available: true, Stale: true, CollectedAt: &ahead}, "Codex:   ok, but stale (dated in the future; "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			out := capture(t, &os.Stdout, func() { reportToolStatus(c.tool, now) })

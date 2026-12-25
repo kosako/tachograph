@@ -88,7 +88,7 @@ func FuzzUsageLines(f *testing.F) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		last, ok := lastUsageLine(b)
+		last, _, ok := lastUsageLine(b, time.Time{})
 		if ok != (len(responses) > 0) {
 			t.Fatalf("lastUsageLine found a line: %v, EachUsageLine visited %d responses", ok, len(responses))
 		}

@@ -122,7 +122,7 @@ func assemble(opts Options, models bool) (schema.Status, map[string][]ModelRow) 
 		addDaily(d.t, tot)
 		rows[d.t.Tool] = modelRows(used, prices)
 	}
-	AddProjections(&claudeT, opts.Now)
+	AddProjections(&claudeT, opts.Now, opts.Clock)
 	return newStatus(opts, claudeT, codexT), rows
 }
 
@@ -147,9 +147,9 @@ func newStatus(opts Options, claudeT, codexT schema.Tool) schema.Status {
 // codexTool is the Codex row, complete but for today's totals (Daily), which
 // take reading every log of the day.
 func codexTool(opts Options, prices pricing.Table) schema.Tool {
-	t := codex.Collect(codex.Options{Root: opts.CodexRoot, Now: opts.Now})
+	t := codex.Collect(codex.Options{Root: opts.CodexRoot, Now: opts.Now, Clock: opts.Clock})
 	addCodexSessionCost(&t, prices)
-	AddProjections(&t, opts.Now)
+	AddProjections(&t, opts.Now, opts.Clock)
 	return t
 }
 
@@ -245,8 +245,8 @@ func claudeTool(opts Options) schema.Tool {
 	if ok && !snap.Stale {
 		return *snap
 	}
-	tr := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now})
-	if ok && !fresher(tr, *snap) {
+	tr := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now, Clock: opts.Clock})
+	if ok && !fresher(tr, *snap, opts.Now) {
 		dropSessionScope(snap)
 		return *snap
 	}
@@ -263,14 +263,19 @@ func claudeTool(opts Options) schema.Tool {
 // than the snapshot did. collected_at keeps whole seconds, so a transcript
 // response a fraction of a second after the snapshot reads as the same
 // second; a fresh transcript then wins the tie, since it is fresh where the
-// stale snapshot is not and so was observed after it (#437).
-func fresher(tr, snap schema.Tool) bool {
+// stale snapshot is not and so was observed after it (#437). A transcript whose
+// responses are all from the future is not: stale though dated after now, it
+// was observed nobody knows when (#601).
+func fresher(tr, snap schema.Tool, now time.Time) bool {
 	if !tr.Available || tr.Error != nil || tr.CollectedAt == nil || snap.CollectedAt == nil {
 		return false
 	}
 	a, errA := time.Parse(time.RFC3339, *tr.CollectedAt)
 	b, errB := time.Parse(time.RFC3339, *snap.CollectedAt)
-	return errA == nil && errB == nil && (a.After(b) || (a.Equal(b) && !tr.Stale))
+	if errA != nil || errB != nil || tr.Stale && a.After(now) {
+		return false
+	}
+	return a.After(b) || (a.Equal(b) && !tr.Stale)
 }
 
 // carryLimits moves the snapshot's rate limits onto the transcript route's

@@ -226,7 +226,8 @@ func TestLastEventsLimitsSearchBounded(t *testing.T) {
 		[]byte(ctxLine("2026-09-26T09:59:00.000Z", "gpt-x", "/x")),
 		[]byte(tcLine("2026-09-26T10:00:00.000Z", 100)),
 	}
-	found := lastEvents(lines)
+	read := time.Date(2026, 9, 26, 10, 0, 0, 0, time.UTC)
+	found := lastEvents(lines, read)
 	if found.tc == nil || found.turn == nil {
 		t.Fatalf("tc = %v, turn = %v, want both found", found.tc, found.turn)
 	}
@@ -235,7 +236,7 @@ func TestLastEventsLimitsSearchBounded(t *testing.T) {
 	}
 	// Within the window the same line is found.
 	lines[0] = []byte(bucketTcLine("2026-09-26T06:00:00.000Z", "codex", 50, 10080, 40))
-	if found := lastEvents(lines); found.windows == nil || found.account == nil {
+	if found := lastEvents(lines, read); found.windows == nil || found.account == nil {
 		t.Errorf("windows = %v, account = %v, want the codex bucket 4h before the session", found.windows, found.account)
 	}
 }
