@@ -203,7 +203,7 @@ func runSwiftbar(args []string) int {
 	}
 	ignoredArgs("tacho swiftbar", fs.Args())
 
-	now := time.Now()
+	now := statusClock()
 	dark := appearanceDark()
 	cfg := config.Load()
 	// The dropdown follows the system appearance; its settings click the
@@ -243,9 +243,13 @@ func runSwiftbar(args []string) int {
 		hist = core.RecentHistory(core.Options{Now: now}, s, swiftbar.HistoryDays, build)
 	}
 	fmt.Print(r.Render(s, now, dark, cfg, hist))
-	notifyLimits(shown, cfg, now, cache.LockNotifyState, notify.Open)
+	notifyLimits(shown, cfg, now, cache.LockNotifyState, sendNotification)
 	return 0
 }
+
+// sendNotification sends a tick's notification. It's a var so that a test can
+// run a whole tick under SwiftBar without sending a real one (#592).
+var sendNotification = notify.Open
 
 // notifyLimits raises the headroom notifications (#244) for the tools on
 // display. It only runs under SwiftBar — SWIFTBAR_PLUGIN_PATH is the
@@ -261,7 +265,7 @@ func runSwiftbar(args []string) int {
 // notification permission).
 //
 // lock and send are handed to notify.Notify: cache.LockNotifyState and
-// notify.Open in the tick, stand-ins in tests, which must not send a real
+// sendNotification in the tick, stand-ins in tests, which must not send a real
 // notification.
 func notifyLimits(shown schema.Status, cfg config.Config, now time.Time, lock func() (func(), error), send func(string) error) {
 	plugin := os.Getenv("SWIFTBAR_PLUGIN_PATH")
@@ -569,7 +573,7 @@ func runOnce(args []string) int {
 		return 2
 	}
 
-	now := time.Now()
+	now := statusClock()
 	cfg := config.Load()
 	s := cfg.FilterStatus(core.Status(core.Options{Now: now, NoCache: *noCache}))
 	fmt.Println(render.StatusLines(s, now, style(*noColor, cfg)))
@@ -700,8 +704,9 @@ func loadTemplate() string {
 	return render.DefaultTemplate
 }
 
-// statusClock is the time `tacho status` reads its status at; tests fix it,
-// so the status cache they write is the day's when it is read (#552).
+// statusClock is the time `tacho status`, the bare `tacho`, and a SwiftBar tick
+// read their status at; tests fix it, so the status cache they write is the
+// day's when it is read (#552).
 var statusClock = time.Now
 
 func runStatus(args []string) int {
