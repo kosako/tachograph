@@ -46,8 +46,9 @@ func Status(opts Options) schema.Status {
 type ModelRow struct{ Model, Row string }
 
 // StatusWithModels is a Status assembled from the logs, whatever the cache
-// holds, with the models behind each tool's daily totals, sorted by id. A tool
-// whose totals are unknown has no entry (#585).
+// holds, with the models each tool's logs tell of use of today, sorted by id: also
+// of one whose daily isn't in the document, for want of a session to go with it.
+// A tool whose logs can't be totalled has no entry (#585).
 func StatusWithModels(opts Options) (schema.Status, map[string][]ModelRow) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
@@ -96,10 +97,10 @@ func assemble(opts Options) (schema.Status, map[string][]ModelRow) {
 	AddSessionTree(&claudeT, opts.Now, prices)
 	AddProjections(&claudeT, opts.Now)
 	rows := map[string][]ModelRow{}
-	if claudeT.Daily != nil {
+	if claudeDailyErr == nil {
 		rows[claudeT.Tool] = modelRows(claudeModels, prices)
 	}
-	if codexT.Daily != nil {
+	if codexDailyErr == nil {
 		rows[codexT.Tool] = modelRows(codexModels, prices)
 	}
 	return newStatus(opts, claudeT, codexT), rows

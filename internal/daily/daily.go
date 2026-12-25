@@ -203,7 +203,7 @@ func ClaudeSessionTree(transcriptPath string, now time.Time, prices pricing.Tabl
 		inFile := map[response]bool{}
 		err = eachUsageLine(path, func(line claude.TranscriptLine) {
 			hasUsage = true
-			t := claudeLineTotals(line, prices)
+			t := claudeLineTotals(line, prices, nil)
 			key, hasKey := usageKeyHash(line)
 			addCum(key, hasKey, t)
 			if _, in := dayIn(line.Timestamp, from, to); !in {
@@ -320,7 +320,7 @@ func readFileUsage(path string) (fileUsage, error) {
 	var u fileUsage
 	seen := map[uint64]bool{}
 	err := eachUsageLine(path, func(line claude.TranscriptLine) {
-		t := claudeLineTotals(line, nil)
+		t := claudeLineTotals(line, nil, nil)
 		key, hasKey := usageKeyHash(line)
 		if !hasKey {
 			u.unkeyed.input += t.Input
@@ -504,22 +504,20 @@ func claudeFileDays(path string, from, to time.Time, prices pricing.Table, seen 
 			return
 		}
 		acc := days[day]
-		acc.add(claudeLineTotals(line, prices))
+		acc.add(claudeLineTotals(line, prices, models))
 		days[day] = acc
-		if models != nil {
-			line.Message.EachCall(func(model string, u *claude.Usage) {
-				models.add(model, claudeCallTotals(model, u, nil).Tokens)
-			})
-		}
 	})
 }
 
 // claudeLineTotals is one transcript usage line's tokens and estimated cost,
-// its advisor calls included, each at its own model's rate (#577).
-func claudeLineTotals(line claude.TranscriptLine, prices pricing.Table) Totals {
+// its advisor calls included, each at its own model's rate (#577). The models
+// are added to models.
+func claudeLineTotals(line claude.TranscriptLine, prices pricing.Table, models Models) Totals {
 	var t Totals
 	line.Message.EachCall(func(model string, u *claude.Usage) {
-		t.add(claudeCallTotals(model, u, prices))
+		call := claudeCallTotals(model, u, prices)
+		t.add(call)
+		models.add(model, call.Tokens)
 	})
 	return t
 }

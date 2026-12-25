@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -761,17 +762,18 @@ func reportCurrentStatus(now time.Time) {
 // reportModels lists the models behind today's totals, each with the row of
 // the price table its cost comes from: the only place that tells a model the
 // table has no row for, or one an older row matches (#585). Whether the row is
-// the right one is left to the reader: a family's is right for some.
+// the right one is left to the reader: a family's is right for some. A tool that
+// isn't found is left out, unless its logs tell of use today all the same.
 func reportModels(tools []schema.Tool, models map[string][]core.ModelRow) {
 	fmt.Println("models used today (→ the price table row used for the cost):")
 	found := false
 	for _, t := range tools {
-		if !t.Available {
+		rows, known := models[t.Tool]
+		if !t.Available && known && len(rows) == 0 {
 			continue
 		}
 		found = true
 		label := doctorToolName(t.Tool) + ":"
-		rows, known := models[t.Tool]
 		switch {
 		case !known:
 			fmt.Printf("  %-8s unknown — today's totals can't be counted\n", label)
@@ -779,8 +781,8 @@ func reportModels(tools []schema.Tool, models map[string][]core.ModelRow) {
 			fmt.Printf("  %-8s none\n", label)
 		}
 		for _, r := range rows {
-			model, row := render.DisplayText(r.Model), render.DisplayText(r.Row)
-			if model == "" {
+			model, row := shownID(r.Model), shownID(r.Row)
+			if r.Model == "" {
 				model = "(the log names no model)"
 			}
 			if r.Row == "" {
@@ -793,6 +795,15 @@ func reportModels(tools []schema.Tool, models map[string][]core.ModelRow) {
 	if !found {
 		fmt.Println("  none")
 	}
+}
+
+// shownID is an id of a log or pricing.json as it is, or quoted if it doesn't
+// show as it is: with a control character or a space, say.
+func shownID(id string) string {
+	if q := strconv.Quote(id); strings.Contains(id, " ") || q != `"`+id+`"` {
+		return q
+	}
+	return id
 }
 
 func reportToolStatus(t schema.Tool, now time.Time) {

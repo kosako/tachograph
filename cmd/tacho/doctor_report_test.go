@@ -193,8 +193,9 @@ func TestReportToolStatus(t *testing.T) {
 
 // doctor lists the models behind today's totals with the price table's row for
 // each, and tells no use today, totals that are unknown, and a model without a
-// row or an id apart. A tool that isn't found is left out, and no control
-// character of a log reaches the terminal (#585).
+// row or an id apart. A tool that isn't found is left out, unless its logs tell
+// of use today. An id that doesn't show as it is comes quoted: no control
+// character of a log reaches the terminal, and no two look alike (#585).
 func TestReportModels(t *testing.T) {
 	const head = "models used today (→ the price table row used for the cost):\n"
 	claude := schema.Tool{Tool: schema.ToolClaudeCode, Available: true}
@@ -214,11 +215,22 @@ func TestReportModels(t *testing.T) {
 			"           gpt-6.4-astra → no row — its tokens are counted, but not its cost\n"},
 		{"none today, and unknown", []schema.Tool{claude, codex}, map[string][]core.ModelRow{schema.ToolClaudeCode: {}},
 			"  Claude:  none\n  Codex:   unknown — today's totals can't be counted\n"},
-		{"one not found", []schema.Tool{{Tool: schema.ToolClaudeCode}, codex}, map[string][]core.ModelRow{schema.ToolCodex: {{Model: "gpt-5.5", Row: "gpt-5.5"}}},
+		{"one not found", []schema.Tool{{Tool: schema.ToolClaudeCode}, codex}, map[string][]core.ModelRow{schema.ToolClaudeCode: {}, schema.ToolCodex: {{Model: "gpt-5.5", Row: "gpt-5.5"}}},
 			"  Codex:   gpt-5.5 → gpt-5.5\n"},
-		{"neither found", []schema.Tool{{Tool: schema.ToolClaudeCode}, {Tool: schema.ToolCodex}}, nil, "  none\n"},
-		{"control characters", []schema.Tool{codex}, map[string][]core.ModelRow{schema.ToolCodex: {{Model: "a\x1b[31m\nb", Row: "a\x1b"}, {Model: "\x1b"}}},
-			"  Codex:   a[31mb → a\n           (the log names no model) → no row — its tokens are counted, but not its cost\n"},
+		{"neither found", []schema.Tool{{Tool: schema.ToolClaudeCode}, {Tool: schema.ToolCodex}},
+			map[string][]core.ModelRow{schema.ToolClaudeCode: {}, schema.ToolCodex: {}}, "  none\n"},
+		{"not found, but used or unknown", []schema.Tool{{Tool: schema.ToolClaudeCode}, {Tool: schema.ToolCodex}},
+			map[string][]core.ModelRow{schema.ToolClaudeCode: {{Model: "claude-opus-5-6", Row: "claude-opus-5-6"}}},
+			"  Claude:  claude-opus-5-6 → claude-opus-5-6\n  Codex:   unknown — today's totals can't be counted\n"},
+		{"ids that don't show as they are", []schema.Tool{codex}, map[string][]core.ModelRow{schema.ToolCodex: {
+			{Model: "a\x1b[31m\nb", Row: "a\x1b"}, {Model: "\x1b"}, {Model: "gpt-5|.5", Row: "|"}, {Model: `a"b`, Row: `"a"`}, {Model: "a → b", Row: " "}, {Model: "モデル\u202e", Row: "モデル"}}},
+			`  Codex:   "a\x1b[31m\nb" → "a\x1b"
+           "\x1b" → no row — its tokens are counted, but not its cost
+           gpt-5|.5 → |
+           "a\"b" → "\"a\""
+           "a → b" → " "
+           "モデル\u202e" → モデル
+`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if out := capture(t, &os.Stdout, func() { reportModels(c.tools, c.models) }); out != head+c.want {
