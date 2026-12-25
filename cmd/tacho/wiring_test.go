@@ -241,8 +241,8 @@ func TestRunDoctorWarnings(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := setting{self, self, self, `{"tools":["codex"]}`, `{"gpt-x":{"input":1}}`}
 			c.off(&s)
-			if runtime.GOOS == "windows" && (s.plugin == other || s.statusLine == other) {
-				t.Skip("the shells' paths aren't Windows's")
+			if runtime.GOOS == "windows" && s.plugin == other {
+				t.Skip("SwiftBar's plugin isn't for Windows")
 			}
 			_, folder := isolateSwiftBar(t)
 			*folder = t.TempDir()
