@@ -193,6 +193,15 @@ func TestRecentHistoryTodayOfAToolNotFound(t *testing.T) {
 			t.Errorf("codex today with logs that can't be read = %+v, want unknown", d)
 		}
 	}
+	// Claude Code's logs behind a link that leads nowhere can't be read either.
+	dangling := Options{ClaudeRoot: t.TempDir(), CodexRoot: t.TempDir(), Now: opts.Now}
+	if err := os.Symlink(filepath.Join(dangling.ClaudeRoot, "gone"), filepath.Join(dangling.ClaudeRoot, "projects")); err == nil { // Windows may not allow one
+		for i, d := range RecentHistory(dangling, Status(dangling), 3, "v1").Tools[schema.ToolClaudeCode] {
+			if d != nil {
+				t.Errorf("claude %d days ago behind a dangling link = %+v, want unknown", 2-i, d)
+			}
+		}
+	}
 	// The tool started being used, or left subagent transcripts only, after
 	// the status was put together: the logs' figure, not 0.
 	claude := RecentHistory(opts, schema.Status{Tools: []schema.Tool{{Tool: schema.ToolClaudeCode}}}, 3, "v1").Tools[schema.ToolClaudeCode][2]

@@ -33,7 +33,7 @@ func Status(opts Options) schema.Status {
 	if s, ok := cachedStatus(opts); ok {
 		return s
 	}
-	s, _ := assemble(opts)
+	s, _ := assemble(opts, false)
 	if !opts.NoCache {
 		_ = cache.WriteStatus(&s, Roots(opts)) // serving the live result matters more than caching it
 	}
@@ -53,7 +53,7 @@ func StatusWithModels(opts Options) (schema.Status, map[string][]ModelRow) {
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
-	return assemble(opts)
+	return assemble(opts, true)
 }
 
 // cachedStatus is the TTL cache's document, when opts lets it be read and it
@@ -86,7 +86,11 @@ func Roots(opts Options) map[string]string {
 	return roots
 }
 
-func assemble(opts Options) (schema.Status, map[string][]ModelRow) {
+// assemble reads the logs. Today's total of a tool that has no row to put it in
+// (addDaily) is left out unless models asks for its models all the same: with
+// only subagent transcripts left, say, it would read every one of today's for
+// nothing.
+func assemble(opts Options, models bool) (schema.Status, map[string][]ModelRow) {
 	prices := pricing.Load()
 	claudeT := claudeTool(opts)
 	codexT := codexTool(opts, prices)
@@ -94,18 +98,26 @@ func assemble(opts Options) (schema.Status, map[string][]ModelRow) {
 	// written between the two passes is then missing from the part, not from
 	// the whole, so session_today doesn't come out above daily (#602).
 	AddSessionTree(&claudeT, opts.Now, prices)
-	claudeDaily, claudeModels, claudeDailyErr := daily.ClaudeTotals(opts.ClaudeRoot, opts.Now, prices)
-	addDaily(&claudeT, claudeDaily, claudeDailyErr)
-	codexDaily, codexModels, codexDailyErr := daily.CodexTotals(opts.CodexRoot, opts.Now, prices)
-	addDaily(&codexT, codexDaily, codexDailyErr)
-	AddProjections(&claudeT, opts.Now)
 	rows := map[string][]ModelRow{}
-	if claudeDailyErr == nil {
-		rows[claudeT.Tool] = modelRows(claudeModels, prices)
+	for _, d := range []struct {
+		t     *schema.Tool
+		root  string
+		today func(string, time.Time, pricing.Table) (daily.Totals, daily.Models, error)
+	}{
+		{&claudeT, opts.ClaudeRoot, daily.ClaudeTotals},
+		{&codexT, opts.CodexRoot, daily.CodexTotals},
+	} {
+		if !models && (!d.t.Available || d.t.Error != nil) {
+			continue // no daily to attach (addDaily)
+		}
+		tot, used, err := d.today(d.root, opts.Now, prices)
+		if err != nil {
+			continue // unknown: daily stays null instead of reading as zero usage
+		}
+		addDaily(d.t, tot)
+		rows[d.t.Tool] = modelRows(used, prices)
 	}
-	if codexDailyErr == nil {
-		rows[codexT.Tool] = modelRows(codexModels, prices)
-	}
+	AddProjections(&claudeT, opts.Now)
 	return newStatus(opts, claudeT, codexT), rows
 }
 
@@ -137,10 +149,9 @@ func codexTool(opts Options, prices pricing.Table) schema.Tool {
 }
 
 // addDaily attaches today's aggregate to an available tool. Cost is set only
-// when non-zero (a priced model was seen). A scan error means the total is
-// unknown, so Daily stays null instead of reading as zero usage.
-func addDaily(t *schema.Tool, tot daily.Totals, err error) {
-	if !t.Available || t.Error != nil || err != nil {
+// when non-zero (a priced model was seen).
+func addDaily(t *schema.Tool, tot daily.Totals) {
+	if !t.Available || t.Error != nil {
 		return
 	}
 	t.Daily = tot.Schema()
