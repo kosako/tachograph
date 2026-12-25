@@ -333,11 +333,11 @@ reads + output), the same denominator as `cost` (since v0.5.0; before that,
 session's today-only share for Codex, so it renders `--`.
 
 In the status line, `*.session.today` is counted on every draw, while
-`tokens.all` / `cost.all` can be up to 30 seconds old (they come from the
-30-second cache it shares with SwiftBar and `tacho`). Claude Code doesn't
-redraw the status line while nothing happens, so those values stay on screen
-until the next draw. With both in one template, the session's share of today
-can therefore read higher than the all-session total. `daily` in
+`tokens.all` / `cost.all` come from the cache it shares with SwiftBar and
+`tacho`, which is reused for up to 30 seconds after it is saved. Claude Code
+doesn't redraw the status line while nothing happens, so those values stay on
+screen until the next draw. With both in one template, the session's share of
+today can therefore read higher than the all-session total. `daily` in
 `tacho status --json --no-cache` is the up-to-date total.
 
 Missing values render as `--`. So does a 5h / weekly window whose reset time

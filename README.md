@@ -193,7 +193,7 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 
 `tokens` 系はどのスコープも**課金対象トークン**(input + cache write + cache read + output)で、`cost` と同じ分母です(v0.5.0 以降。以前の `tokens.all` / `tokens.session.today` は cache read を除いた「新規トークン」でした)。`*.session.today` はClaudeのみです(tacho は Codex の現セッションの当日分を集計しないため、Codex では `--`)。
 
-ステータスラインでは、`*.session.today` は描画のたびに数えますが、`tokens.all` / `cost.all` は最大 30 秒前の値(SwiftBar や `tacho` と共有する 30 秒のキャッシュ)です。Claude Code は、動きが無い間はステータスラインを描き直さないので、その値は次に描き直されるまで残ります。そのため、両方を並べると、一部であるはずの `*.session.today` が合計を上回って見えることがあります。最新の当日合計は `tacho status --json --no-cache` の `daily` で分かります。
+ステータスラインでは、`*.session.today` は描画のたびに数えますが、`tokens.all` / `cost.all` は SwiftBar や `tacho` と共有するキャッシュの値で、保存から最大 30 秒の間は同じ値を使います。Claude Code は、動きが無い間はステータスラインを描き直さないので、その値は次に描き直されるまで残ります。そのため、両方を並べると、一部であるはずの `*.session.today` が合計を上回って見えることがあります。最新の当日合計は `tacho status --json --no-cache` の `daily` で分かります。
 
 `limits` は、報告のある枠だけを並べます。`5h.pct` や `wk.pct` は、ツールがその枠を報告していないと `--` になります。`limits` なら、報告の無い枠は場所を取らず、報告が戻れば自動で現れます。
 
