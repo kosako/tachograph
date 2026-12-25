@@ -83,8 +83,18 @@ func statuslineRows(opts Options, needs StatuslineNeeds) schema.Status {
 	return newStatus(opts, schema.Unavailable(schema.ToolClaudeCode), codexTool(opts, pricing.Load()))
 }
 
+// shouldWriteStatuslineSnapshot reports whether the row collected from input is
+// worth saving as the snapshot: one with a value in it. A row that reads as api
+// only because ANTHROPIC_API_KEY is set isn't saved before its session's first
+// response: a subscription's rate limits come with that response, so until then
+// the key alone doesn't tell the two apart, and saving would erase the
+// subscription's windows from the snapshot, which an api row doesn't carry
+// over (#625). After it, a payload still without them is an API session's.
 func shouldWriteStatuslineSnapshot(input []byte, t schema.Tool) bool {
 	if strings.TrimSpace(string(input)) == "" || !t.Available || t.Error != nil {
+		return false
+	}
+	if t.Backend == schema.BackendAPI && claude.AwaitsResponse(input) {
 		return false
 	}
 	if len(t.Limits) > 0 || t.Model != nil || t.Plan != nil || t.Credits != nil {

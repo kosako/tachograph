@@ -124,7 +124,7 @@
 | `observed_at` | transcript に記録された最後の API 応答と session の開始のうち新しい方(どちらも無い payload は statusline の `collected_at`。snapshot から持ち越した枠は元の観測時刻、#330) | limits を含む `token_count` の timestamp |
 | `projection` | 上の `limits` / `observed_at` から計算(両ツール共通。`projection` の項) | 同左 |
 | `plan` | —(null、statusline JSONに含まれない) | `rate_limits.plan_type` |
-| `backend` | 環境変数から判定: `CLAUDE_CODE_USE_BEDROCK` → `bedrock`、`CLAUDE_CODE_USE_VERTEX` → `vertex`、`ANTHROPIC_API_KEY` → `api`、いずれも無ければ `subscription`(上から優先。statusline 経路では `api` と判定してもレートリミット枠があれば `subscription`。transcripts経路では tacho を実行したプロセスの環境変数を見る) | `rate_limits.plan_type` があれば `subscription`、無ければ `unknown` |
+| `backend` | 環境変数から判定: `CLAUDE_CODE_USE_BEDROCK` → `bedrock`、`CLAUDE_CODE_USE_VERTEX` → `vertex`、`ANTHROPIC_API_KEY` → `api`、いずれも無ければ `subscription`(上から優先。statusline 経路では `api` と判定してもレートリミット枠があれば `subscription`。枠が無くても、payload の `context_window.current_usage` が null か、無い間(セッションの最初の応答の前と `/compact` の直後)は `api` の行を snapshot に保存せず、前の snapshot の枠を残す。`context_window` 自体が無い payload は保存する、#625。transcripts経路では tacho を実行したプロセスの環境変数を見る) | `rate_limits.plan_type` があれば `subscription`、無ければ `unknown` |
 | `credits` | —(null) | `rate_limits.credits.balance`(文字列を数値にする。`has_credits` が true で `unlimited` が false のときだけ。それ以外は null。旧形式の数値の `credits` もそのまま読む、#267) |
 | `fallback.estimated_cost_usd` | statusline `cost.total_cost_usd`(Claude Code 自身が算出した値で、tacho の料金表は使わない。transcripts経路では null) | 料金表 × `total_token_usage`(現在モデル × 全累積の概算) |
 

@@ -71,6 +71,84 @@ func snapshotUsed(t *testing.T, now time.Time, root string) map[string]float64 {
 	return used
 }
 
+// With ANTHROPIC_API_KEY set (for another tool, say), a payload without
+// rate_limits reads as api, but before the session's first response it may as
+// well be a subscription's: it leaves the snapshot, and its windows, alone.
+// Once there is a response, the row is saved as the API session it is. Bedrock
+// and Vertex don't depend on the payload, nor does a subscription without the
+// key, which carries the windows over (#625).
+func TestStatuslineKeepsSnapshotUntilAPISessionResponds(t *testing.T) {
+	const (
+		awaiting   = `{"context_window_size":200000,"used_percentage":null,"current_usage":null}`
+		omitted    = `{"context_window_size":200000}`
+		responded  = `{"context_window_size":200000,"used_percentage":8,"current_usage":{"input_tokens":3,"output_tokens":5}}`
+		zeroed     = `{"context_window_size":200000,"used_percentage":0,"current_usage":{"input_tokens":0,"output_tokens":0}}`
+		withWindow = `,"rate_limits":{"seven_day":{"used_percentage":95,"resets_at":%d}}`
+	)
+	for _, c := range []struct {
+		name          string
+		env           string // set to 1
+		contextWindow string // "" leaves it out of the payload
+		rateLimits    string
+		backend       string // the line's
+		saved         string // the snapshot's session: the payload's "new", or "old"
+		weekly        float64
+	}{
+		{"api key, before the first response", "ANTHROPIC_API_KEY", awaiting, "", schema.BackendAPI, "old", 92},
+		{"api key, current_usage left out", "ANTHROPIC_API_KEY", omitted, "", schema.BackendAPI, "old", 92},
+		{"api key, after a response", "ANTHROPIC_API_KEY", responded, "", schema.BackendAPI, "new", 0},
+		{"api key, all-zero usage", "ANTHROPIC_API_KEY", zeroed, "", schema.BackendAPI, "new", 0},
+		{"api key, no context_window", "ANTHROPIC_API_KEY", "", "", schema.BackendAPI, "new", 0},
+		{"api key, rate limits before the first response", "ANTHROPIC_API_KEY", awaiting, withWindow, schema.BackendSubscription, "new", 95},
+		{"bedrock, before the first response", "CLAUDE_CODE_USE_BEDROCK", awaiting, "", schema.BackendBedrock, "new", 0},
+		{"vertex, before the first response", "CLAUDE_CODE_USE_VERTEX", awaiting, "", schema.BackendVertex, "new", 0},
+		{"no key, before the first response", "", awaiting, "", schema.BackendSubscription, "new", 92},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := statuslineEnv(t)
+			if c.env != "" {
+				t.Setenv(c.env, "1")
+			}
+			now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
+			resets := now.Add(time.Hour)
+			collected, old := now.Add(-2*time.Minute).Format(time.RFC3339), "old"
+			seeded := schema.Tool{
+				Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, CollectedAt: &collected,
+				Session: &schema.Session{ID: &old}, Limits: []schema.Limit{limitWindow(schema.WindowWeekly, 10080, 92, resets)},
+			}
+			if err := cache.WriteSnapshot(seeded, now.Add(-time.Hour), root); err != nil {
+				t.Fatal(err)
+			}
+
+			payload := `{"session_id":"new","model":{"id":"claude-x"}`
+			if c.contextWindow != "" {
+				payload += `,"context_window":` + c.contextWindow
+			}
+			if c.rateLimits != "" {
+				payload += fmt.Sprintf(c.rateLimits, resets.Unix())
+			}
+			opts := Options{ClaudeRoot: root, CodexRoot: t.TempDir(), Now: now, NoCache: true}
+			line := Statusline(opts, []byte(payload+"}"), StatuslineNeeds{}).Tools[0]
+			if line.Backend != c.backend || line.Session == nil || line.Session.ID == nil || *line.Session.ID != "new" {
+				t.Errorf("line: backend = %q, session = %+v, want %q and the payload's session", line.Backend, line.Session, c.backend)
+			}
+
+			// What the other views show from now on.
+			row := Status(opts).Tools[0]
+			if row.Session == nil || row.Session.ID == nil || *row.Session.ID != c.saved {
+				t.Errorf("snapshot session = %+v, want %q", row.Session, c.saved)
+			}
+			var weekly float64
+			for _, l := range row.Limits {
+				weekly += *l.UsedPct
+			}
+			if weekly != c.weekly {
+				t.Errorf("snapshot limits = %+v, want weekly %v", row.Limits, c.weekly)
+			}
+		})
+	}
+}
+
 // The snapshot is read only once its lock is held, and saved before it is
 // let go: a session that saved a newer reading while this one waited is
 // merged with, not overwritten (#330).
