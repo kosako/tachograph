@@ -131,11 +131,11 @@ type StatusReport struct {
 }
 
 // InspectStatus reports what ReadStatus makes of status.json for ttl, now,
-// and roots. Both go through the same checks, so doctor says why the cache
+// clock, and roots. Both go through the same checks, so doctor says why the cache
 // is not used exactly when the reader doesn't use it (#446, as #379 for the
 // snapshot).
-func InspectStatus(ttl time.Duration, now time.Time, roots map[string]string) StatusReport {
-	_, r := inspectStatus(ttl, now, nil, roots)
+func InspectStatus(ttl time.Duration, now time.Time, clock func() time.Time, roots map[string]string) StatusReport {
+	_, r := inspectStatus(ttl, now, clock, roots)
 	return r
 }
 
@@ -279,53 +279,55 @@ type SnapshotReport struct {
 }
 
 // InspectSnapshot reports what ReadSnapshot makes of tool's snapshot for
-// root at now. Both go through the same checks, so doctor says why a
+// root at now and clock. Both go through the same checks, so doctor says why a
 // snapshot is not used exactly when the readers don't use it (#379).
-func InspectSnapshot(tool string, maxAge time.Duration, now time.Time, root string) SnapshotReport {
-	_, r := inspectSnapshot(tool, maxAge, now, nil, root)
+func InspectSnapshot(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) SnapshotReport {
+	_, r, _ := inspectSnapshot(tool, maxAge, now, clock, root)
 	return r
 }
 
 // inspectSnapshot reads tool's snapshot and judges it for root at now. The
 // snapshot is returned only when it is served: fresh, or stale by age
-// (schema.StaleAfter) but within maxAge.
-func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) (*snapshotFile, SnapshotReport) {
+// (schema.StaleAfter) but within maxAge. at is the time it was read at
+// (readAt), which everything in it is judged by.
+func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) (served *snapshotFile, r SnapshotReport, at time.Time) {
 	snap, r := readSnapshotFile(tool)
+	at = readAt(clock, now)
 	if snap == nil {
-		return nil, r
+		return nil, r, at
 	}
 	r.Root = snap.Root
 	if !sameRoot(snap.Root, root) {
 		r.State = SnapshotOtherRoot
-		return nil, r
+		return nil, r, at
 	}
 	if snap.CollectedAt == nil {
 		r.State = SnapshotInvalid
-		return nil, r
+		return nil, r, at
 	}
 	ts, err := time.Parse(time.RFC3339, *snap.CollectedAt)
 	if err != nil {
 		r.State = SnapshotInvalid
-		return nil, r
+		return nil, r, at
 	}
 	r.CollectedAt = ts
 	age := now.Sub(ts)
 	switch {
-	case AfterClockSlack(ts, readAt(clock, now)):
+	case AfterClockSlack(ts, at):
 		// The clock was set back since the write, so the snapshot's age can't
 		// be told and it would pass as fresh until the clock caught up (#438,
 		// as #415 for status.json).
 		r.State = SnapshotFuture
-		return nil, r
+		return nil, r, at
 	case age > maxAge:
 		r.State = SnapshotExpired
-		return nil, r
+		return nil, r, at
 	case age > schema.StaleAfter(tool):
 		r.State = SnapshotStale
 	default:
 		r.State = SnapshotFresh
 	}
-	return snap, r
+	return snap, r, at
 }
 
 // ReadSnapshot returns a tool snapshot no older than maxAge, with its
@@ -335,14 +337,13 @@ func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, clock fun
 // past the ceiling for up to another maxAge (#186). Only a snapshot observed
 // from root is served (#321).
 func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, clock func() time.Time, root string) (*schema.Tool, bool) {
-	snap, r := inspectSnapshot(tool, maxAge, now, clock, root)
+	snap, r, at := inspectSnapshot(tool, maxAge, now, clock, root)
 	if snap == nil {
 		return nil, false
 	}
 	t := snap.Tool
 	t.Stale = r.State == SnapshotStale
 	if len(t.Limits) > 0 {
-		at := readAt(clock, now)
 		observed, ok := snap.limitsObservedAt()
 		if !ok || AfterClockSlack(observed, at) || now.Sub(observed) > maxAge {
 			t.Limits = nil

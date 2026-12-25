@@ -37,7 +37,7 @@ func runDoctor(args []string) int {
 	}
 	exe := resolveExe()
 	onPath := tachoOnPath()
-	now := time.Now()
+	now := statusClock()
 
 	fmt.Println("tachograph doctor")
 	fmt.Println()
@@ -77,13 +77,13 @@ func runDoctor(args []string) int {
 	reportDataSources(now)
 	fmt.Println()
 
-	reportCache(time.Now()) // the time the files are read at, not the time doctor started at (#595)
+	reportCache(now, statusClock)
 	fmt.Println()
 
 	reportIntegrations(exe)
 	fmt.Println()
 
-	reportCurrentStatus(now)
+	reportCurrentStatus(now, statusClock)
 	fmt.Println()
 
 	reportClaudeStatusLine(claudeSettingsPath(), exe)
@@ -222,7 +222,10 @@ func newestJSONL(root string) (time.Time, int, error) {
 	return newest, count, err
 }
 
-func reportCache(now time.Time) {
+// reportCache reports the cache dir's files as the readers judge them: at now,
+// the time doctor started at, and, for whether one is from the future, by clock
+// as it is read (#595).
+func reportCache(now time.Time, clock func() time.Time) {
 	fmt.Println("cache:")
 	dir, err := cache.Dir()
 	if err != nil {
@@ -230,8 +233,8 @@ func reportCache(now time.Time) {
 		return
 	}
 	fmt.Println("  dir:       " + dir)
-	reportStatusCache(now)
-	reportSnapshot(now)
+	reportStatusCache(now, clock)
+	reportSnapshot(now, clock)
 }
 
 // reportStatusCache reports status.json as the reader judges it, by the same
@@ -241,11 +244,14 @@ func reportCache(now time.Time) {
 // (#446). A file modified in the future (the clock was set back since) isn't
 // used however recent it looks (#415), nor is one generated on another day:
 // its daily totals are that day's (#552).
-func reportStatusCache(now time.Time) {
+func reportStatusCache(now time.Time, clock func() time.Time) {
 	const key = "status.json:"
 	const rewrite = "the next `tacho` run rewrites it"
 	roots := core.Roots(core.Options{}) // the roots core.Status reads (#321)
-	r := cache.InspectStatus(cache.StatusTTL, now, roots)
+	r := cache.InspectStatus(cache.StatusTTL, now, clock, roots)
+	if r.ModTime.After(now) {
+		now = clock() // it may have been written since doctor started
+	}
 	switch r.State {
 	case cache.StatusFileMissing:
 		fmt.Printf("  %-16s missing — run `tacho` or `tacho status --json` once\n", key)
@@ -294,11 +300,14 @@ func reportStatusCache(now time.Time) {
 // same checks (cache.InspectSnapshot): a snapshot written for another config
 // dir or schema version is there but never used, which its modification
 // time can't tell (#379). Its age is its collected_at, as the readers use.
-func reportSnapshot(now time.Time) {
+func reportSnapshot(now time.Time, clock func() time.Time) {
 	const key = "Claude snapshot:"
 	const rewrite = "the next `tacho statusline` run rewrites it"
 	root := core.Roots(core.Options{})[schema.ToolClaudeCode] // the root the readers use (#321)
-	r := cache.InspectSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, root)
+	r := cache.InspectSnapshot(schema.ToolClaudeCode, cache.SnapshotMaxAge, now, clock, root)
+	if r.CollectedAt.After(now) {
+		now = clock()
+	}
 	switch r.State {
 	case cache.SnapshotMissing:
 		fmt.Printf("  %-16s missing — run Claude Code with `tacho statusline` configured\n", key)
@@ -749,9 +758,9 @@ func isRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func reportCurrentStatus(now time.Time) {
+func reportCurrentStatus(now time.Time, clock func() time.Time) {
 	fmt.Println("current status:")
-	s, models := core.StatusWithModels(core.Options{Now: now})
+	s, models := core.StatusWithModels(core.Options{Now: now, Clock: clock})
 	for _, t := range s.Tools {
 		reportToolStatus(t, now)
 	}

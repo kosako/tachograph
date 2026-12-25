@@ -196,7 +196,7 @@ func TestStatusServesSnapshotSavedWhileItRan(t *testing.T) {
 	if s, _ := StatusWithModels(opts); len(s.Tools[0].Limits) != 1 {
 		t.Errorf("claude for doctor = %+v, want the snapshot's weekly", s.Tools[0])
 	}
-	opts.Clock = nil // goes on from now, as after the clock was set back
+	opts.Clock = func() time.Time { return now } // set back since
 	if got := Status(opts).Tools[0]; got.Available {
 		t.Errorf("claude = %+v, want the snapshot from the future left out", got)
 	}
@@ -220,23 +220,6 @@ func TestStatusServesCacheWrittenWhileItRan(t *testing.T) {
 		if _, ok := cachedStatus(opts); ok != c.served {
 			t.Errorf("read at %v, written at %v: served = %v, want %v", c.clock, written, ok, c.served)
 		}
-	}
-}
-
-// A run given only the time it started at has a clock going on from there, so
-// no command has to pass one for what others write meanwhile (#595).
-func TestOptionsClockGoesOnFromNow(t *testing.T) {
-	now := time.Date(2026, 6, 12, 12, 0, 0, 0, time.UTC)
-	const wait = 20 * time.Millisecond
-	began := time.Now()
-	clock := Options{Now: now}.timed().Clock
-	time.Sleep(wait)
-	if got, most := clock().Sub(now), time.Since(began); got < wait/2 || got > most+wait { // the wall clock is coarser than the sleep on Windows
-		t.Errorf("clock = now + %v after %v, want it to have gone on that long", got, wait)
-	}
-	opts := Options{}.timed()
-	if d := opts.Clock().Sub(opts.Now); opts.Now.Before(began) || d < 0 || d > time.Minute {
-		t.Errorf("Now = %v, Clock = now + %v, want both the time it is", opts.Now, d)
 	}
 }
 

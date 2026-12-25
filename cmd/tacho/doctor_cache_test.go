@@ -27,7 +27,7 @@ func TestReportStatusCache(t *testing.T) {
 	path := filepath.Join(dir, "status.json")
 	roots := core.Roots(core.Options{})
 	report := func() string {
-		return capture(t, &os.Stdout, func() { reportStatusCache(now) })
+		return capture(t, &os.Stdout, func() { reportStatusCache(now, func() time.Time { return now }) })
 	}
 	if out := report(); !strings.Contains(out, "status.json:     missing — run `tacho` or `tacho status --json` once") {
 		t.Errorf("missing file:\n%s", out)
@@ -143,7 +143,7 @@ func TestReportStatusCacheWithoutConfigDirs(t *testing.T) {
 	if err := cache.WriteStatus(&schema.Status{SchemaVersion: schema.Version}, roots); err != nil {
 		t.Fatal(err)
 	}
-	out := capture(t, &os.Stdout, func() { reportStatusCache(now) })
+	out := capture(t, &os.Stdout, func() { reportStatusCache(now, func() time.Time { return now }) })
 	if want := "but not used — this run's Claude Code and Codex config dirs can't be resolved"; !strings.Contains(out, want) {
 		t.Errorf("got:\n%s\nwant %q", out, want)
 	}
@@ -223,7 +223,7 @@ func TestReportSnapshot(t *testing.T) {
 			c.seed(t, dir)
 			here, _ := cache.NormalizeRoot(this())
 			want := strings.ReplaceAll(c.want, "{here}", here)
-			out := capture(t, &os.Stdout, func() { reportSnapshot(now) })
+			out := capture(t, &os.Stdout, func() { reportSnapshot(now, func() time.Time { return now }) })
 			if !strings.HasPrefix(out, "  Claude snapshot: ") || !strings.Contains(out, want) {
 				t.Errorf("reportSnapshot =\n%s\nwant a Claude snapshot line with %q", out, want)
 			}

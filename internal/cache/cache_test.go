@@ -117,7 +117,7 @@ func TestReadStatusOnAnotherDay(t *testing.T) {
 		if _, ok := ReadStatus(StatusTTL, now, nil, testRoots); ok != c.hit {
 			t.Errorf("%s: hit = %v, want %v", c.name, ok, c.hit)
 		}
-		if r := InspectStatus(StatusTTL, now, testRoots); c.hit != (r.State == StatusFileFresh) || !c.hit && r.State != StatusFileOtherDay {
+		if r := InspectStatus(StatusTTL, now, nil, testRoots); c.hit != (r.State == StatusFileFresh) || !c.hit && r.State != StatusFileOtherDay {
 			t.Errorf("%s: InspectStatus = %+v", c.name, r)
 		}
 	}
@@ -335,7 +335,7 @@ func TestStatusRejectsOtherSchemaVersion(t *testing.T) {
 	if _, ok := ReadStatus(StatusTTL, now, nil, testRoots); ok {
 		t.Error("ReadStatus accepted a different schema_version")
 	}
-	if r := InspectStatus(StatusTTL, now, testRoots); r.State != StatusFileOldSchema {
+	if r := InspectStatus(StatusTTL, now, nil, testRoots); r.State != StatusFileOldSchema {
 		t.Errorf("InspectStatus = %+v, want %s", r, StatusFileOldSchema)
 	}
 }
@@ -584,6 +584,28 @@ func TestReadersJudgeTheFutureByTheClockAtTheRead(t *testing.T) {
 	}
 	if _, ok := ReadStatus(StatusTTL, now, late, testRoots); !ok {
 		t.Error("ReadStatus missed a file fresh at now")
+	}
+}
+
+// One read judges all of a snapshot by one time: a window from the future when
+// the file was read isn't let through because the clock has gone on since.
+func TestReadSnapshotAsksTheClockOnce(t *testing.T) {
+	setCacheDir(t)
+	now := time.Now().Truncate(time.Second)
+	at, ahead, pct := now.Format(time.RFC3339), now.Add(2*statusClockSlack).Format(time.RFC3339), 42.0
+	tool := schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, CollectedAt: &at,
+		Limits: []schema.Limit{{Window: schema.WindowWeekly, UsedPct: &pct, ObservedAt: &ahead}}}
+	if err := WriteSnapshot(tool, now, snapRoot); err != nil {
+		t.Fatal(err)
+	}
+	read := now
+	clock := func() time.Time { defer func() { read = read.Add(time.Minute) }(); return read }
+	if got, ok := ReadSnapshot(tool.Tool, SnapshotMaxAge, now, clock, snapRoot); !ok || got.Limits != nil {
+		t.Errorf("ReadSnapshot = %+v, %v; want it without the window from the future", got, ok)
+	}
+	read = now
+	if got, _, _, ok := ReadSnapshotLimits(tool.Tool, SnapshotMaxAge, now, clock, snapRoot); ok {
+		t.Errorf("ReadSnapshotLimits = %+v, want none", got)
 	}
 }
 

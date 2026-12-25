@@ -220,7 +220,7 @@ func runSwiftbar(args []string) int {
 			build += "@" + fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
 		}
 	}
-	s := core.Status(core.Options{Now: now})
+	s := core.Status(core.Options{Now: now, Clock: statusClock})
 	shown := cfg.FilterStatus(s)
 	if *pngOut != "" {
 		b64, ok := swiftbar.MenubarImage(s, now, dark, cfg)
@@ -575,7 +575,7 @@ func runOnce(args []string) int {
 
 	now := statusClock()
 	cfg := config.Load()
-	s := cfg.FilterStatus(core.Status(core.Options{Now: now, NoCache: *noCache}))
+	s := cfg.FilterStatus(core.Status(core.Options{Now: now, Clock: statusClock, NoCache: *noCache}))
 	fmt.Println(render.StatusLines(s, now, style(*noColor, cfg)))
 	return 0
 }
@@ -630,7 +630,7 @@ func runWatch(args []string) int {
 
 	for {
 		now := time.Now()
-		s, cfg := watchStatus(now)
+		s, cfg := watchStatus(now, time.Now)
 		// Clear screen and home the cursor between refreshes.
 		fmt.Print("\x1b[H\x1b[2J")
 		fmt.Printf("tachograph  %s  (every %ds, ctrl-c to quit)\n\n", now.Format("15:04:05"), int(every/time.Second))
@@ -655,9 +655,9 @@ func watchInterval(sec int) (time.Duration, error) {
 
 // watchStatus reloads the config each tick, so a display setting changed
 // elsewhere (dropdown, `tacho config set`) applies without a restart.
-func watchStatus(now time.Time) (schema.Status, config.Config) {
+func watchStatus(now time.Time, clock func() time.Time) (schema.Status, config.Config) {
 	cfg := config.Load()
-	return cfg.FilterStatus(core.Status(core.Options{Now: now, NoCache: true})), cfg
+	return cfg.FilterStatus(core.Status(core.Options{Now: now, Clock: clock, NoCache: true})), cfg
 }
 
 // runStatusline is the R1 renderer: it consumes the session JSON Claude
@@ -705,8 +705,9 @@ func loadTemplate() string {
 	return render.DefaultTemplate
 }
 
-// statusClock is the time `tacho status`, the bare `tacho`, and a SwiftBar tick
-// read their status at; tests fix it, so the status cache they write is the
+// statusClock is the time `tacho status`, the bare `tacho`, a SwiftBar tick, and
+// `tacho doctor` read their status at, and the clock that goes on while they do
+// (core.Options.Clock); tests fix it, so the status cache they write is the
 // day's when it is read (#552).
 var statusClock = time.Now
 
@@ -725,7 +726,7 @@ func runStatus(args []string) int {
 		fmt.Fprintln(os.Stderr, "tacho status: use --json (or run bare `tacho` for the compact view)")
 		return 2
 	}
-	s := core.Status(core.Options{Now: statusClock(), NoCache: *noCache})
+	s := core.Status(core.Options{Now: statusClock(), Clock: statusClock, NoCache: *noCache})
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(s); err != nil {

@@ -23,27 +23,18 @@ type Options struct {
 	Now        time.Time
 	// Clock tells the time as the run goes on. What is after Now may still be
 	// before it: written by another run while this one was at work, not under a
-	// clock since set back (#595). Defaults to one going on from Now.
+	// clock since set back (#595). A command passes the one
+	// it took Now from; without one the time stands at Now.
 	Clock   func() time.Time
 	NoCache bool
-}
-
-// timed is opts with its defaults for the time.
-func (opts Options) timed() Options {
-	if opts.Now.IsZero() {
-		opts.Now = time.Now()
-	}
-	if opts.Clock == nil {
-		now, start := opts.Now, time.Now().Round(0) // the wall clock alone: the monotonic one may stand still while the machine sleeps
-		opts.Clock = func() time.Time { return now.Add(time.Now().Round(0).Sub(start)) }
-	}
-	return opts
 }
 
 // Status returns the unified document, served from the TTL cache when fresh
 // and assembled from the same config roots (#321).
 func Status(opts Options) schema.Status {
-	opts = opts.timed()
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
 	if s, ok := cachedStatus(opts); ok {
 		return s
 	}
@@ -64,7 +55,10 @@ type ModelRow struct{ Model, Row string }
 // of one whose daily isn't in the document, for want of a session to go with it.
 // A tool whose logs can't be totalled has no entry (#585).
 func StatusWithModels(opts Options) (schema.Status, map[string][]ModelRow) {
-	return assemble(opts.timed())
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	return assemble(opts)
 }
 
 // cachedStatus is the TTL cache's document, when opts lets it be read and it

@@ -33,7 +33,7 @@ func TestWatchStatusBypassesTTLCache(t *testing.T) {
 		t.Fatalf("precondition: an ordinary read at now got %d tools, want the cached document's 1", len(s.Tools))
 	}
 
-	got, _ := watchStatus(now)
+	got, _ := watchStatus(now, nil)
 	if len(got.Tools) == 1 {
 		t.Fatal("watchStatus used the TTL cache")
 	}

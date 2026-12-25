@@ -42,7 +42,9 @@ func Statusline(opts Options, input []byte, needs StatuslineNeeds) schema.Status
 
 // statusline is Statusline with the snapshot's lock passed in, for tests.
 func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(tool string) (func(), error)) schema.Status {
-	opts = opts.timed()
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
 	claudeT := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now, StatuslineInput: input})
 	// The live payload carries no cumulative tokens; count them over the
 	// session's main and subagent / workflow transcripts, and total today's
