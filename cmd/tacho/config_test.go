@@ -428,6 +428,9 @@ func configKeys(t *testing.T) (defaults, unknown map[string]string) {
 	walk = func(prefix string, v reflect.Value) {
 		for i := range v.NumField() {
 			f := v.Type().Field(i)
+			if f.Anonymous { // its keys are the outer struct's, even when its type is unexported
+				t.Fatalf("%s is embedded: read its keys here first", f.Type)
+			}
 			if !f.IsExported() {
 				continue
 			}
