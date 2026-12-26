@@ -404,12 +404,8 @@ func setupLeaves(setupDir string, found pluginDir, dir string) func(plugin strin
 	if setupDir == "" || dir == setupDir {
 		return func(string) bool { return false }
 	}
-	writes := slices.Concat(found.plugins, found.nested)
-	if len(writes) == 0 {
-		writes = []string{filepath.Join(setupDir, newPluginName)}
-	}
 	var written []fs.FileInfo
-	for _, p := range writes {
+	for _, p := range slices.Concat(found.plugins, found.nested) {
 		if info, err := os.Stat(p); err == nil {
 			written = append(written, info)
 		}
@@ -844,11 +840,12 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 				found.nested = append(found.nested, p)
 			}
 		}
-		if in == dir && len(direct) == 0 {
-			// setup would write to this one, which the folder can list in another case.
+		if in == dir && err == nil && len(direct) == 0 {
+			// setup replaces this one too, though the folder lists it in another case.
 			p := filepath.Join(dir, newPluginName)
 			info, err := os.Stat(p)
-			if itself, lerr := os.Lstat(p); err == nil && lerr == nil {
+			if itself, lerr := os.Lstat(p); err == nil && lerr == nil && info.Mode().IsRegular() {
+				found.plugins = append(found.plugins, p)
 				direct = append(direct, file{info, itself.Mode()&os.ModeSymlink != 0})
 			}
 		}
