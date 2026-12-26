@@ -827,9 +827,11 @@ func reportToolStatus(t schema.Tool, now time.Time) {
 	default:
 		status := "ok"
 		if t.Stale && t.CollectedAt != nil {
-			if age := render.Age(*t.CollectedAt, now); age != "" {
-				status = "ok, but stale (" + age + ")"
+			age := render.Age(*t.CollectedAt, now)
+			if age == "" {
+				age = "dated in the future; the clock was set back?"
 			}
+			status = "ok, but stale (" + age + ")"
 		}
 		fmt.Printf("  %-8s %s\n", label, status)
 	}

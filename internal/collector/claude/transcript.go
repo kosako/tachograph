@@ -10,8 +10,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"time"
 
 	"github.com/kosako/tachograph/internal/jsonl"
+	"github.com/kosako/tachograph/internal/schema"
 )
 
 // TranscriptLine is one transcript entry carrying assistant usage.
@@ -125,14 +127,28 @@ const syntheticModel = "<synthetic>"
 // was observed when it was written (#597). It is false when there is none. It
 // walks b from the end, so only the lines after that one are parsed, not the
 // whole transcript (#375).
-func lastUsageLine(b []byte) (TranscriptLine, bool) {
+//
+// A response from the future (schema.FromFuture) at read, the time b was read
+// at, is the one only when b holds no other that can be dated, and future is
+// then set (#601). With dated, for a caller that has no use for one that can't
+// be, neither is that taken while b holds any other.
+func lastUsageLine(b []byte, read time.Time, dated bool) (last TranscriptLine, future, ok bool) {
 	for {
 		i := bytes.LastIndexByte(b, '\n')
-		if line, ok := usageLine(b[i+1:]); ok && line.Message.Model != syntheticModel {
-			return line, true
+		if line, is := usageLine(b[i+1:]); is && line.Message.Model != syntheticModel {
+			ts, err := time.Parse(time.RFC3339Nano, line.Timestamp)
+			switch {
+			case err != nil && ok: // whatever else there is comes first
+			case err != nil && dated:
+				last, ok = line, true
+			case err != nil || !schema.FromFuture(ts, read):
+				return line, false, true
+			case !future:
+				last, future, ok = line, true, true
+			}
 		}
 		if i < 0 {
-			return TranscriptLine{}, false
+			return last, future, ok
 		}
 		b = b[:i]
 	}
@@ -145,41 +161,45 @@ const transcriptTailBytes = 256 << 10
 // lastUsageLineOf is lastUsageLine over the transcript at path. It reads the
 // file from its end, a larger part each time until the line is found or the
 // whole file has been read: a long session's transcript grows to hundreds of
-// megabytes, and its last response is almost always near the end (#581).
-func lastUsageLineOf(path string) (TranscriptLine, bool, error) {
+// megabytes, and its last response is almost always near the end (#581). clock
+// tells the time each part was read at. A part
+// whose responses are all from the future is the last one read: any before them
+// are older observations, and looking for one would read the transcript whole,
+// on every run, until the clock caught up with it (#601).
+func lastUsageLineOf(path string, clock func() time.Time, dated bool) (last TranscriptLine, future, ok bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return TranscriptLine{}, false, err
+		return last, false, false, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return TranscriptLine{}, false, err
+		return last, false, false, err
 	}
 	if !info.Mode().IsRegular() {
 		// Its size doesn't say where it ends. Reading a directory fails here;
 		// one whose size reads as 0 would otherwise pass as an empty file.
 		b, err := io.ReadAll(f)
 		if err != nil {
-			return TranscriptLine{}, false, err
+			return last, false, false, err
 		}
-		line, ok := lastUsageLine(b)
-		return line, ok, nil
+		last, future, ok = lastUsageLine(b, clock(), dated)
+		return last, future, ok, nil
 	}
 	for size := int64(transcriptTailBytes); ; size *= 4 {
 		off := max(info.Size()-size, 0)
 		b := make([]byte, info.Size()-off)
 		n, err := f.ReadAt(b, off)
 		if err != nil && !errors.Is(err, io.EOF) { // EOF: the file shrank since Stat
-			return TranscriptLine{}, false, err
+			return last, false, false, err
 		}
 		b = b[:n]
 		if off > 0 {
 			// The first line is most likely cut; the next, larger part has it whole.
 			_, b, _ = bytes.Cut(b, []byte("\n"))
 		}
-		if line, ok := lastUsageLine(b); ok || off == 0 {
-			return line, ok, nil
+		if last, future, ok = lastUsageLine(b, clock(), dated); ok || off == 0 {
+			return last, future, ok, nil
 		}
 	}
 }

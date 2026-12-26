@@ -23,13 +23,6 @@ import (
 // StatusTTL is how long an assembled status document stays fresh.
 const StatusTTL = 30 * time.Second
 
-// statusClockSlack is how far after the time a status.json is read at it may
-// have been modified (or a snapshot, or one of its windows, observed, #438)
-// and still be served: the file system can have stamped it from a clock a tick
-// ahead. Any further, the clock has been set back since the write, and the
-// file's age can't be told (#415).
-const statusClockSlack = 2 * time.Second
-
 // readAt is the time a file is read at, which decides whether it is from the
 // future: the readers of status.json and the snapshot take it from clock, once
 // they have the file. Everything else — ages, maxAge, the day — goes by now,
@@ -159,7 +152,7 @@ func inspectStatus(ttl time.Duration, now time.Time, clock func() time.Time, roo
 	}
 	r := StatusReport{ModTime: st.ModTime(), ReadAt: readAt(clock, now)}
 	switch {
-	case AfterClockSlack(st.ModTime(), r.ReadAt):
+	case schema.FromFuture(st.ModTime(), r.ReadAt):
 		// It would otherwise pass however old its document is, until the clock
 		// caught up with it (#415).
 		r.State = StatusFileFuture
@@ -317,7 +310,7 @@ func inspectSnapshot(tool string, maxAge time.Duration, now time.Time, clock fun
 	r.CollectedAt = ts
 	age := now.Sub(ts)
 	switch {
-	case AfterClockSlack(ts, r.ReadAt):
+	case schema.FromFuture(ts, r.ReadAt):
 		// The clock was set back since the write, so the snapshot's age can't
 		// be told and it would pass as fresh until the clock caught up (#438,
 		// as #415 for status.json).
@@ -349,7 +342,7 @@ func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, clock func()
 	t.Stale = r.State == SnapshotStale
 	if len(t.Limits) > 0 {
 		observed, ok := snap.limitsObservedAt()
-		if !ok || AfterClockSlack(observed, r.ReadAt) || now.Sub(observed) > maxAge {
+		if !ok || schema.FromFuture(observed, r.ReadAt) || now.Sub(observed) > maxAge {
 			t.Limits = nil
 		} else {
 			t.Limits = dropFutureLimits(t.Limits, r.ReadAt)
@@ -372,12 +365,12 @@ func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, clock 
 	}
 	at := readAt(clock, now)
 	if snap.CollectedAt != nil {
-		if collected, err := time.Parse(time.RFC3339, *snap.CollectedAt); err == nil && AfterClockSlack(collected, at) {
+		if collected, err := time.Parse(time.RFC3339, *snap.CollectedAt); err == nil && schema.FromFuture(collected, at) {
 			return nil, "", time.Time{}, false
 		}
 	}
 	observed, ok := snap.limitsObservedAt()
-	if !ok || AfterClockSlack(observed, at) || now.Sub(observed) > maxAge {
+	if !ok || schema.FromFuture(observed, at) || now.Sub(observed) > maxAge {
 		return nil, "", time.Time{}, false
 	}
 	limits := dropFutureLimits(snap.Limits, at)
@@ -385,14 +378,6 @@ func ReadSnapshotLimits(tool string, maxAge time.Duration, now time.Time, clock 
 		return nil, "", time.Time{}, false
 	}
 	return limits, snap.Backend, observed, true
-}
-
-// AfterClockSlack reports whether a timestamp is too far after now to trust,
-// the clock having been set back since (#438): beyond the slack a file just
-// written may carry. now is the time the timestamp is read at. The
-// notification record uses it too (#553).
-func AfterClockSlack(at, now time.Time) bool {
-	return now.Sub(at) < -statusClockSlack
 }
 
 // dropFutureLimits leaves out the windows whose own observed_at is after now
@@ -403,7 +388,7 @@ func dropFutureLimits(limits []schema.Limit, now time.Time) []schema.Limit {
 	var out []schema.Limit
 	for _, l := range limits {
 		if l.ObservedAt != nil {
-			if ts, err := time.Parse(time.RFC3339Nano, *l.ObservedAt); err == nil && AfterClockSlack(ts, now) {
+			if ts, err := time.Parse(time.RFC3339Nano, *l.ObservedAt); err == nil && schema.FromFuture(ts, now) {
 				continue
 			}
 		}

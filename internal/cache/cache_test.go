@@ -28,7 +28,7 @@ func setCacheDir(t *testing.T) string {
 
 // stampStatus sets the status.json in dir as modified at at. A test that
 // reads at a now it took before writing needs it: on a busy machine the write
-// can land more than statusClockSlack after that now, and ReadStatus refuses
+// can land more than schema.ClockSlack after that now, and ReadStatus refuses
 // such a file as one from the future (#415, #539, #559).
 func stampStatus(t *testing.T, dir string, at time.Time) {
 	t.Helper()
@@ -204,8 +204,8 @@ func TestReadStatusModifiedInFuture(t *testing.T) {
 		hit   bool
 	}{
 		{time.Second, true},
-		{statusClockSlack, true},
-		{statusClockSlack + time.Second, false},
+		{schema.ClockSlack, true},
+		{schema.ClockSlack + time.Second, false},
 		{15 * time.Minute, false},
 	} {
 		mod := now.Add(c.ahead)
@@ -309,7 +309,7 @@ func TestWriteStatusConcurrent(t *testing.T) {
 	<-readerDone
 
 	// Read at the payloads' noon, with the file stamped then: on a busy
-	// machine the writes can take longer than statusClockSlack, and ReadStatus
+	// machine the writes can take longer than schema.ClockSlack, and ReadStatus
 	// refuses a file modified that far after the now it is given (#539).
 	stampStatus(t, dir, base)
 	got, ok := ReadStatus(StatusTTL, base, nil, testRoots)
@@ -417,7 +417,7 @@ func TestReadSnapshotLimitsCollectedInFuture(t *testing.T) {
 		collected time.Time
 		want      bool
 	}{
-		{"past the clock slack", now.Add(statusClockSlack + time.Second), false},
+		{"past the clock slack", now.Add(schema.ClockSlack + time.Second), false},
 		{"within the clock slack", now.Add(time.Second), true},
 		{"old snapshot with recent limits", now.Add(-SnapshotMaxAge - time.Hour), true},
 	} {
@@ -522,7 +522,7 @@ func TestSnapshotFromTheFutureIsNotUsed(t *testing.T) {
 func TestReadersJudgeTheFutureByTheClockAtTheRead(t *testing.T) {
 	dir := setCacheDir(t)
 	now := time.Now().Truncate(time.Second)
-	written := now.Add(2 * statusClockSlack)
+	written := now.Add(2 * schema.ClockSlack)
 	at, pct := written.Format(time.RFC3339), 42.0
 	tool := schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, CollectedAt: &at,
 		Limits: []schema.Limit{{Window: schema.WindowWeekly, UsedPct: &pct, ObservedAt: &at}}}
@@ -546,8 +546,8 @@ func TestReadersJudgeTheFutureByTheClockAtTheRead(t *testing.T) {
 	}{
 		{"no clock", nil, false},
 		{"written before the clock's time", func() time.Time { return written.Add(time.Second) }, true},
-		{"within the slack after it", func() time.Time { return written.Add(-statusClockSlack) }, true},
-		{"past the slack after it", func() time.Time { return written.Add(-statusClockSlack - time.Second) }, false},
+		{"within the slack after it", func() time.Time { return written.Add(-schema.ClockSlack) }, true},
+		{"past the slack after it", func() time.Time { return written.Add(-schema.ClockSlack - time.Second) }, false},
 		{"from before the clock was set back", func() time.Time { return now.Add(-time.Hour) }, false},
 		{"asked after the read", func() time.Time {
 			// Whoever reads the files only now finds none to serve.
@@ -592,7 +592,7 @@ func TestReadersJudgeTheFutureByTheClockAtTheRead(t *testing.T) {
 func TestReadSnapshotAsksTheClockOnce(t *testing.T) {
 	setCacheDir(t)
 	now := time.Now().Truncate(time.Second)
-	at, ahead, pct := now.Format(time.RFC3339), now.Add(2*statusClockSlack).Format(time.RFC3339), 42.0
+	at, ahead, pct := now.Format(time.RFC3339), now.Add(2*schema.ClockSlack).Format(time.RFC3339), 42.0
 	tool := schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, CollectedAt: &at,
 		Limits: []schema.Limit{{Window: schema.WindowWeekly, UsedPct: &pct, ObservedAt: &ahead}}}
 	if err := WriteSnapshot(tool, now, snapRoot); err != nil {

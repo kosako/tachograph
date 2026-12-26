@@ -45,7 +45,12 @@ func statusline(opts Options, input []byte, needs StatuslineNeeds, lock func(too
 	if opts.Now.IsZero() {
 		opts.Now = time.Now()
 	}
-	claudeT := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now, StatuslineInput: input})
+	claudeT := claude.Collect(claude.Options{Root: opts.ClaudeRoot, Now: opts.Now, Clock: opts.Clock, StatuslineInput: input})
+	if len(input) == 0 && claudeT.Stale {
+		// Without a payload the row is the transcripts', whose session is only
+		// the most recently observed one, as in Status (#235).
+		dropSessionScope(&claudeT)
+	}
 	// The live payload carries no cumulative tokens; count them over the
 	// session's main and subagent / workflow transcripts, and total today's
 	// portion so {claude.*.session.today} works (#262, #375).

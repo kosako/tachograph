@@ -13,10 +13,11 @@ import (
 // reference for "if the average so far holds", not a guarantee of what can
 // still be spent. The assumptions and the null rules are in docs/schema.md.
 // A projection is withheld once its observation is older than the tool's own
-// stale threshold (schema.StaleAfter).
+// stale threshold (schema.StaleAfter), and on a row from the future, whose
+// observations read as recent (#601).
 func AddProjections(t *schema.Tool, now time.Time) {
 	for i := range t.Limits {
-		t.Limits[i].Projection = project(t.Limits[i], now, schema.StaleAfter(t.Tool))
+		t.Limits[i].Projection = project(t.Limits[i], now, schema.StaleAfter(t.Tool), t.FromFuture)
 	}
 }
 
@@ -32,8 +33,8 @@ func AddProjections(t *schema.Tool, now time.Time) {
 // observation falls inside it), even if the use is unknown. The reason is
 // then the first rule, in the order docs/schema.md lists them, that denies
 // the figures: missing input, an unsound window, an unsupported window, a
-// reset already passed, an observation gone stale.
-func project(l schema.Limit, now time.Time, staleAfter time.Duration) schema.Projection {
+// reset already passed, an observation gone stale or from the future.
+func project(l schema.Limit, now time.Time, staleAfter time.Duration, future bool) schema.Projection {
 	p := schema.Projection{Method: schema.ProjectionWindowAverage}
 
 	var resets, observed time.Time
@@ -68,7 +69,7 @@ func project(l schema.Limit, now time.Time, staleAfter time.Duration) schema.Pro
 		reason = schema.ProjectionUnsupportedWindow
 	case !resets.After(now):
 		reason = schema.ProjectionResetPassed
-	case now.Sub(observed) > staleAfter:
+	case future || now.Sub(observed) > staleAfter:
 		reason = schema.ProjectionStale
 	}
 	if reason != "" {

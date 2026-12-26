@@ -46,6 +46,23 @@ func TestObservedStale(t *testing.T) {
 	}
 }
 
+// A record is from the future past the slack a file system's clock can be ahead
+// by, not within it (#415, #601).
+func TestFromFuture(t *testing.T) {
+	read, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
+	for after, want := range map[time.Duration]bool{
+		-48 * time.Hour:              false,
+		0:                            false,
+		ClockSlack:                   false,
+		ClockSlack + time.Nanosecond: true,
+		48 * time.Hour:               true,
+	} {
+		if got := FromFuture(read.Add(after), read); got != want {
+			t.Errorf("FromFuture(%v after it is read) = %v, want %v", after, got, want)
+		}
+	}
+}
+
 // A window has ended once its reset time is not after now; one without a
 // readable reset time can't be shown to have ended (#374).
 func TestResetPassed(t *testing.T) {

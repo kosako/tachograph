@@ -24,6 +24,9 @@ const tailBytes = 512 * 1024
 type Options struct {
 	Root string    // Codex home, defaults to CODEX_HOME or ~/.codex
 	Now  time.Time // defaults to time.Now()
+	// Clock tells the time a log is read at (schema.FromFuture); one standing
+	// at Now by default.
+	Clock func() time.Time
 }
 
 func Collect(opts Options) schema.Tool {
@@ -35,11 +38,15 @@ func Collect(opts Options) schema.Tool {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	clock := opts.Clock
+	if clock == nil {
+		clock = func() time.Time { return now }
+	}
 
-	res := pickSession(SessionsDir(root))
+	res := pickSession(SessionsDir(root), clock)
 	if res.tc == nil && errors.Is(res.readErr, fs.ErrNotExist) {
 		// One archived between being listed and read isn't listed any more.
-		res = pickSession(SessionsDir(root))
+		res = pickSession(SessionsDir(root), clock)
 	}
 	if res.tc == nil {
 		if res.readErr != nil {
@@ -71,17 +78,56 @@ func Collect(opts Options) schema.Tool {
 	return build(res.path, res.latest, now)
 }
 
+// reading is a token_count and when it was written.
+type reading struct {
+	*TokenCount
+	at time.Time
+	// future is set on one from the future (schema.FromFuture). It counts only
+	// for want of another: the row is then stale, however recent it looks (#601).
+	future bool
+}
+
+// current reports whether there is an r and it is not from the future.
+func (r *reading) current() bool { return r != nil && !r.future }
+
+// supersedes reports whether r is to be taken in place of cur, a reading from
+// another rollout. Either can be nil: not found.
+func (r *reading) supersedes(cur *reading) bool {
+	switch {
+	case r == nil:
+		return false
+	case cur == nil:
+		return true
+	case r.future != cur.future:
+		return cur.future
+	}
+	return r.at.After(cur.at)
+}
+
 // latest is the most recent of each kind of event the row is built from, in
 // one rollout or across them. A nil one wasn't found.
 type latest struct {
-	tc   *TokenCount // usable: the session's
+	tc   *reading // usable: the session's
 	turn *TurnContext
 	// account is the account's limits (AccountLimits), whose plan and credits
 	// are shown, and windows the account's limits that hold a window. They are
 	// one token_count but for the moments when Codex writes one with a plan and
 	// no windows, seconds after one with them: its silence about the windows
 	// doesn't take back the last reading (#599).
-	account, windows *TokenCount
+	account, windows *reading
+}
+
+// take keeps r as each of the kinds it can be that l has none of yet.
+func (l *latest) take(r *reading) {
+	if l.tc == nil && r.Usable() {
+		l.tc = r
+	}
+	if l.account == nil && r.AccountLimits() {
+		l.account = r
+	}
+	if l.windows == nil && r.accountWindows() {
+		l.windows = r
+	}
 }
 
 // pick is the freshest usable session found while walking the date tree,
@@ -89,13 +135,10 @@ type latest struct {
 // can sit in an older rollout than the session (#258).
 type pick struct {
 	latest
-	path      string
-	ts        time.Time // tc's
-	accountTS time.Time
-	windowsTS time.Time
-	sawFile   bool  // any .jsonl was seen (to distinguish no_token_count vs unavailable)
-	readErr   error // last read error, surfaced only when no usable session was found
-	listErr   error // first listing error, surfaced only when nothing was listed
+	path    string
+	sawFile bool  // any .jsonl was seen (to distinguish no_token_count vs unavailable)
+	readErr error // last read error, surfaced only when no usable session was found
+	listErr error // first listing error, surfaced only when nothing was listed
 }
 
 // pickSession returns the rollout with the freshest token_count by event
@@ -121,7 +164,10 @@ type pick struct {
 // a fresh session render stale — so the walk never looks back past that
 // window, and sessions that never carry limits (API-key use), or never
 // windows, don't make every rollout get read.
-func pickSession(dir string) pick {
+//
+// A token_count from the future is taken only for want of another, and until
+// there is one no file is skipped: its date says nothing about theirs (#601).
+func pickSession(dir string, clock func() time.Time) pick {
 	files, listErr := rolloutsByMtime(dir)
 	acc := pick{sawFile: len(files) > 0, listErr: listErr}
 	for _, f := range files {
@@ -132,48 +178,43 @@ func pickSession(dir string) pick {
 				acc.readErr = err
 				continue
 			}
-			limCutoff = limitsFloor(acc.ts)
-			if acc.windows != nil && acc.windowsTS.After(limCutoff) {
-				limCutoff = acc.windowsTS
+			limCutoff = limitsFloor(acc.tc.at)
+			if acc.windows != nil && acc.windows.future == acc.tc.future && acc.windows.at.After(limCutoff) {
+				limCutoff = acc.windows.at
 			}
-			if info.ModTime().Before(acc.ts) && info.ModTime().Before(limCutoff) {
+			if !acc.tc.future && info.ModTime().Before(acc.tc.at) && info.ModTime().Before(limCutoff) {
 				continue
 			}
 		}
-		found, err := sessionEvents(f.Path, acc.ts, limCutoff)
+		found, err := sessionEvents(f.Path, clock, acc.tc, limCutoff)
 		if err != nil {
 			acc.readErr = err
 			continue
 		}
-		if ts, ok := later(found.tc, acc.tc, acc.ts); ok {
-			acc.tc, acc.turn, acc.path, acc.ts = found.tc, found.turn, f.Path, ts
+		if found.tc.supersedes(acc.tc) {
+			acc.tc, acc.turn, acc.path = found.tc, found.turn, f.Path
 		}
-		if ts, ok := later(found.account, acc.account, acc.accountTS); ok {
-			acc.account, acc.accountTS = found.account, ts
+		if found.account.supersedes(acc.account) {
+			acc.account = found.account
 		}
-		if ts, ok := later(found.windows, acc.windows, acc.windowsTS); ok {
-			acc.windows, acc.windowsTS = found.windows, ts
+		if found.windows.supersedes(acc.windows) {
+			acc.windows = found.windows
 		}
 	}
 	// Judged against the final session: a fresher session found later in the
-	// walk can push earlier-accepted limits out of the window.
-	if acc.account != nil && acc.accountTS.Before(limitsFloor(acc.ts)) {
+	// walk can push earlier-accepted limits out of the window. Limits from the
+	// future go only with a session from it, for the same reason: they would
+	// make a fresh one render stale.
+	unfit := func(limits *reading) bool {
+		return limits != nil && (limits.at.Before(limitsFloor(acc.tc.at)) || limits.future && !acc.tc.future)
+	}
+	if unfit(acc.account) {
 		acc.account = nil
 	}
-	if acc.windows != nil && acc.windowsTS.Before(limitsFloor(acc.ts)) {
+	if unfit(acc.windows) {
 		acc.windows = nil
 	}
 	return acc
-}
-
-// later reports whether c is a token_count to take in place of cur (at curTS,
-// nil when there is none yet), and c's timestamp.
-func later(c, cur *TokenCount, curTS time.Time) (time.Time, bool) {
-	if c == nil {
-		return time.Time{}, false
-	}
-	ts, err := time.Parse(time.RFC3339Nano, c.timestamp)
-	return ts, err == nil && (cur == nil || ts.After(curTS))
 }
 
 // limitsFloor is the oldest account-limits timestamp still used alongside a
@@ -221,35 +262,53 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 // them; should a re-read still miss it (the file was replaced), what follows
 // decides as above.
 //
-// session is the time of the token_count the caller has already, and cutoff the
-// one before which it has no use for limits; both are zero when it has none. The
-// full scan is for the session on display. A rollout that can't better that one
-// is read for its windows alone: what its tail misses is looked for by widening
-// too, until the windows are found or the reading is back past cutoff (#599).
-func sessionEvents(path string, session, cutoff time.Time) (latest, error) {
+// session is the token_count the caller has already and this rollout has to
+// better, and cutoff the time before which it has no use for limits; nil and
+// zero when there is neither. The full scan is for the session on display. A
+// rollout that can't better that one is read for its windows alone: what its
+// tail misses is looked for by widening too, until the windows are found or the
+// reading is back past cutoff (#599).
+//
+// A rollout whose tail is from the future (lastEvents) is read no further for what
+// isn't. That would be from before the clock ran ahead, an older observation, and
+// looking for it would read such a rollout whole, on every run, until the clock
+// caught up with it. It is read on, by the rules above, only as long as nothing
+// but the future has a session to show, and what isn't from it is taken when that
+// comes by it. A tail that is not is read on as though neither its readings from
+// the future nor such a session were there (#601).
+func sessionEvents(path string, clock func() time.Time, session *reading, cutoff time.Time) (latest, error) {
 	size := int64(tailBytes)
 	lines, whole, end, err := tailLines(path, -1, size)
 	if err != nil {
 		return latest{}, err
 	}
-	found := lastEvents(lines)
+	found, ahead := lastEvents(lines, clock())
 	scan := func() bool {
 		if found.tc == nil {
-			return session.IsZero()
+			return session == nil || session.future && !ahead
 		}
-		return found.turn == nil && tcTime(found.tc).After(session)
+		return found.turn == nil && found.tc.supersedes(session)
 	}
 	// A tail that misses either event says nothing of the limits before it, even
 	// once the event has been found further back.
 	partial := found.tc == nil || found.turn == nil
 	widen := func() bool {
-		floor := cutoff
+		missing, floor := found.windows == nil, cutoff
+		if session.current() || found.tc.current() { // no use for windows from the future
+			if ahead {
+				return false
+			}
+			missing = missing || found.windows.future
+			if !session.current() {
+				floor = time.Time{}
+			}
+		}
 		if found.tc != nil {
-			if own := limitsFloor(tcTime(found.tc)); own.After(floor) {
+			if own := limitsFloor(found.tc.at); own.After(floor) {
 				floor = own
 			}
 		}
-		return found.windows == nil && !reachesBefore(lines, floor) &&
+		return missing && !reachesBefore(lines, floor) &&
 			(partial || found.account != nil || otherBucketLimits(lines))
 	}
 	for !whole && !scan() && widen() {
@@ -260,7 +319,7 @@ func sessionEvents(path string, session, cutoff time.Time) (latest, error) {
 		if lines, whole, _, err = tailLines(path, end, size); err != nil {
 			return latest{}, err
 		}
-		found = lastEvents(lines)
+		found, ahead = lastEvents(lines, clock())
 	}
 	if scan() {
 		if rereadHook != nil {
@@ -269,7 +328,7 @@ func sessionEvents(path string, session, cutoff time.Time) (latest, error) {
 		if lines, err = allLines(path); err != nil {
 			return latest{}, err
 		}
-		found = lastEvents(lines)
+		found, _ = lastEvents(lines, clock())
 	}
 	return found, nil
 }
@@ -277,12 +336,6 @@ func sessionEvents(path string, session, cutoff time.Time) (latest, error) {
 // rereadHook, when set by a test, runs before each read of a rollout after its
 // tail's: a widened one, of size bytes, or the full scan (-1).
 var rereadHook func(size int64)
-
-// tcTime is tc's timestamp, which lastEvents has parsed.
-func tcTime(tc *TokenCount) time.Time {
-	ts, _ := time.Parse(time.RFC3339Nano, tc.timestamp)
-	return ts
-}
 
 // otherBucketLimits reports whether lines hold a token_count with rate limits
 // that aren't the account's (a premium or per-model bucket, #258): a sign the
@@ -367,17 +420,28 @@ func allLines(path string) ([][]byte, error) {
 // token_count (#258) can supply session usage but never the limits. Once the
 // token_count and turn_context are found, the search for limits stops at
 // limitsFloor: older limits would be discarded anyway, and a session without
-// limits (API-key use) must not be parsed back to its start.
-func lastEvents(lines [][]byte) latest {
-	var found latest
-	var floor time.Time
+// limits (API-key use) must not be parsed back to its start. A token_count
+// from the future at read, the time lines were read at, stands in only for a
+// kind they hold no other of (#601).
+//
+// future reports whether lines themselves are from the future: the session's
+// token_count found is or, without one, every line that is dated.
+func lastEvents(lines [][]byte, read time.Time) (found latest, future bool) {
+	var ahead latest
+	var past bool // a line that isn't from the future
 	for i := len(lines) - 1; i >= 0; i-- {
 		ev, evOK := ParseEvent(lines[i])
 		if !evOK {
 			continue
 		}
-		if found.tc != nil && found.turn != nil && !floor.IsZero() {
-			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil && ts.Before(floor) {
+		if found.tc == nil && !past {
+			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil {
+				future = schema.FromFuture(ts, read)
+				past = !future
+			}
+		}
+		if found.tc != nil && found.turn != nil {
+			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil && ts.Before(limitsFloor(found.tc.at)) {
 				break
 			}
 		}
@@ -387,14 +451,10 @@ func lastEvents(lines [][]byte) latest {
 			// timestamp and drops one it can't parse, so settling on such an
 			// event here would hide the file's earlier, well-formed ones (#320).
 			if ts, err := time.Parse(time.RFC3339Nano, c.timestamp); err == nil {
-				if found.tc == nil && c.Usable() {
-					found.tc, floor = c, limitsFloor(ts)
-				}
-				if found.account == nil && c.AccountLimits() {
-					found.account = c
-				}
-				if found.windows == nil && c.accountWindows() {
-					found.windows = c
+				if r := (&reading{c, ts, schema.FromFuture(ts, read)}); r.future {
+					ahead.take(r)
+				} else {
+					found.take(r)
 				}
 			}
 		}
@@ -405,13 +465,22 @@ func lastEvents(lines [][]byte) latest {
 			break // and the account's, no older than its windows
 		}
 	}
-	return found
+	for _, r := range []*reading{ahead.tc, ahead.account, ahead.windows} {
+		if r != nil {
+			found.take(r)
+		}
+	}
+	if found.tc != nil {
+		future = found.tc.future
+	}
+	return found, future
 }
 
 // build assembles the tool from the session's events and the account's rate
 // limits in from, path being the session's rollout. The row is as old as its
 // older source, so collected_at and stale follow the older timestamp: the
-// session's or the windows' (the plan's, when there are no windows).
+// session's or the windows' (the plan's, when there are no windows). One from
+// the future is of no known age, and the row stale for it (#601).
 func build(path string, from latest, now time.Time) schema.Tool {
 	tc, turn, account, windows := from.tc, from.turn, from.account, from.windows
 	limits := windows
@@ -424,16 +493,14 @@ func build(path string, from latest, now time.Time) schema.Tool {
 		Backend:   schema.BackendUnknown,
 	}
 
-	if ts, err := time.Parse(time.RFC3339Nano, tc.timestamp); err == nil {
-		if limits != nil {
-			if lts, err := time.Parse(time.RFC3339Nano, limits.timestamp); err == nil && lts.Before(ts) {
-				ts = lts
-			}
-		}
-		s := ts.Local().Format(time.RFC3339)
-		t.CollectedAt = &s
-		t.Stale = now.Sub(ts) > schema.StaleAfter(schema.ToolCodex)
+	at := tc.at
+	if limits != nil && limits.at.Before(at) {
+		at = limits.at
 	}
+	collected := at.Local().Format(time.RFC3339)
+	t.CollectedAt = &collected
+	t.FromFuture = tc.future
+	t.Stale = tc.future || now.Sub(at) > schema.StaleAfter(schema.ToolCodex)
 
 	sess := &schema.Session{}
 	if id, ok := SessionID(path); ok {
@@ -493,11 +560,9 @@ func build(path string, from latest, now time.Time) schema.Tool {
 		})
 		// The windows were observed when their token_count was written, which
 		// can be later than the usage snapshot collected_at follows (#295).
-		if ts, err := time.Parse(time.RFC3339Nano, windows.timestamp); err == nil {
-			observed := ts.Local().Format(time.RFC3339)
-			for i := range t.Limits {
-				t.Limits[i].ObservedAt = &observed
-			}
+		observed := windows.at.Local().Format(time.RFC3339)
+		for i := range t.Limits {
+			t.Limits[i].ObservedAt = &observed
 		}
 	}
 	return t

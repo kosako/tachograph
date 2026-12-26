@@ -256,7 +256,7 @@ func Notify(s schema.Status, thresholds []int, roots map[string]string, plugin s
 }
 
 // disregardFutureObservations drops the observation time of each window in
-// st observed after clock beyond the clock slack (cache.AfterClockSlack).
+// st observed after clock beyond the clock slack (schema.FromFuture).
 // Such a record was written before the clock was set back: its time can't
 // order the readings, and trusted it would set every reading aside, so no
 // threshold would be announced until the clock caught up with it (#553).
@@ -267,7 +267,7 @@ func Notify(s schema.Status, thresholds []int, roots map[string]string, plugin s
 // now, and such a record is newer, not from the future (#438).
 func disregardFutureObservations(st State, clock time.Time) State {
 	for k, w := range st {
-		if last, ok := observedTime(&w.ObservedAt); ok && cache.AfterClockSlack(last, clock) {
+		if last, ok := observedTime(&w.ObservedAt); ok && schema.FromFuture(last, clock) {
 			w.ObservedAt = ""
 			st[k] = w
 		}

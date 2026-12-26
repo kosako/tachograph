@@ -244,6 +244,8 @@ func TestWriteStatuslineSnapshotKeepsReadingSavedWhileWaiting(t *testing.T) {
 				})
 				if len(tool.Limits) != 1 || *tool.Limits[0].UsedPct != c.line {
 					t.Errorf("line limits = %+v, want weekly %v", tool.Limits, c.line)
+				} else if stale := tool.Limits[0].Projection.UnavailableReason != nil; stale != (c.line == 20) {
+					t.Errorf("projection = %+v, want one from the saved reading only: this session's is 3h old (#601)", tool.Limits[0].Projection)
 				}
 				want := 92.0 // as the other session saved it
 				if lock.saved {
@@ -264,12 +266,14 @@ func TestStatusServesSnapshotSavedWhileItRan(t *testing.T) {
 	root := statuslineEnv(t)
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
 	saved := now.Add(4 * time.Second)
-	seedSnapshot(t, saved.Add(2*time.Minute), saved, root, limitWindow(schema.WindowWeekly, 10080, 92, now.Add(time.Hour)))
+	weekly := limitWindow(schema.WindowWeekly, 10080, 92, now.Add(time.Hour))
+	weekly.ObservedAt = rfc(saved)
+	seedSnapshot(t, saved.Add(2*time.Minute), saved, root, weekly)
 	opts := Options{ClaudeRoot: root, CodexRoot: t.TempDir(), Now: now, NoCache: true}
 
 	opts.Clock = func() time.Time { return saved }
-	if got := Status(opts).Tools[0]; got.Stale || len(got.Limits) != 1 || *got.Limits[0].UsedPct != 92 {
-		t.Errorf("claude = %+v, want the snapshot's weekly 92", got)
+	if got := Status(opts).Tools[0]; got.Stale || len(got.Limits) != 1 || *got.Limits[0].UsedPct != 92 || got.Limits[0].Projection.UnavailableReason != nil {
+		t.Errorf("claude = %+v, want the snapshot's weekly 92, projected", got)
 	}
 	if s, _ := StatusWithModels(opts); len(s.Tools[0].Limits) != 1 {
 		t.Errorf("claude for doctor = %+v, want the snapshot's weekly", s.Tools[0])

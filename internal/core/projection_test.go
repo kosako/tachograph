@@ -29,7 +29,7 @@ func TestProjectWindowAverage(t *testing.T) {
 		Window: schema.WindowFiveHour, WindowMinutes: &mins, UsedPct: fptr(20),
 		ResetsAt: rfc(observed.Add(240 * time.Minute)), ObservedAt: rfc(observed),
 	}
-	p := project(l, now, time.Hour)
+	p := project(l, now, time.Hour, false)
 	if p.Method != schema.ProjectionWindowAverage || p.UnavailableReason != nil {
 		t.Fatalf("projection = %+v, want available window_average", p)
 	}
@@ -60,15 +60,15 @@ func TestProjectZeroAndOverrun(t *testing.T) {
 	}
 	zero := base
 	zero.UsedPct = fptr(0)
-	if p := project(zero, now, time.Hour); p.UnavailableReason != nil || *p.PacePctPerHour != 0 || *p.UsedPctAtReset != 0 || *p.HeadroomPctAtReset != 100 {
+	if p := project(zero, now, time.Hour, false); p.UnavailableReason != nil || *p.PacePctPerHour != 0 || *p.UsedPctAtReset != 0 || *p.HeadroomPctAtReset != 100 {
 		t.Errorf("zero use: %+v, want pace 0 / used 0 / headroom 100", p)
 	}
 	heavy := base
 	heavy.UsedPct = fptr(20) // 20% in a tenth of the window → 200% at reset
-	if p := project(heavy, now, time.Hour); p.UnavailableReason != nil || !near(*p.UsedPctAtReset, 200) || !near(*p.HeadroomPctAtReset, -100) {
+	if p := project(heavy, now, time.Hour, false); p.UnavailableReason != nil || !near(*p.UsedPctAtReset, 200) || !near(*p.HeadroomPctAtReset, -100) {
 		t.Errorf("overrun: %+v, want used 200 / headroom -100 (not capped)", p)
 	}
-	if p := project(heavy, now, time.Hour); !near(*p.ElapsedPctAtObservation, 10) {
+	if p := project(heavy, now, time.Hour, false); !near(*p.ElapsedPctAtObservation, 10) {
 		t.Errorf("elapsed = %v, want 10 (a shallow window is reported, not withheld)", *p.ElapsedPctAtObservation)
 	}
 }
@@ -124,7 +124,7 @@ func TestProjectUnavailableReasons(t *testing.T) {
 	for _, c := range cases {
 		l := sound
 		c.mutate(&l)
-		p := project(l, now, c.stale)
+		p := project(l, now, c.stale, false)
 		if p.UnavailableReason == nil || *p.UnavailableReason != c.reason {
 			t.Errorf("%s: reason = %v, want %s (%+v)", c.name, p.UnavailableReason, c.reason, p)
 			continue
@@ -162,6 +162,13 @@ func TestAddProjectionsStaleFollowsTool(t *testing.T) {
 		if stale != c.stale || (!stale && p.UnavailableReason != nil) {
 			t.Errorf("%s: projection = %+v, want stale %v", c.tool, p, c.stale)
 		}
+	}
+
+	// On a row from the future none is made, however recent the observation reads (#601).
+	tool := schema.Tool{Tool: schema.ToolCodex, Stale: true, FromFuture: true, Limits: []schema.Limit{limit}}
+	AddProjections(&tool, now)
+	if p := tool.Limits[0].Projection; p.UnavailableReason == nil || *p.UnavailableReason != schema.ProjectionStale {
+		t.Errorf("row from the future: projection = %+v, want none, for being stale", p)
 	}
 }
 
