@@ -74,14 +74,15 @@ jobs:
           # the npm publish (#615): in the release gate a 404 is asked about
           # again, for a bit over two minutes, before it is the answer.
           status() {
-            local code delay
-            code="$(curl -sSLI --max-time 30 -o /dev/null -w '%{http_code}' "$1")" || return
+            local code delay max=0 # no limit, to curl
+            if [ "$REQUIRE_RELEASE" = "true" ]; then max=30; fi
+            code="$(curl -sSLI --max-time "$max" -o /dev/null -w '%{http_code}' "$1")" || return
             if [ "$REQUIRE_RELEASE" = "true" ]; then
               for delay in 5 10 20 40 60; do
                 if [ "$code" != "404" ]; then break; fi
                 echo "HTTP 404 checking $1; trying again in ${delay}s" >&2
                 sleep "$delay"
-                code="$(curl -sSLI --max-time 30 -o /dev/null -w '%{http_code}' "$1")" || return
+                code="$(curl -sSLI --max-time "$max" -o /dev/null -w '%{http_code}' "$1")" || return
               done
             fi
             echo "$code"

@@ -442,6 +442,7 @@ function releaseCheck() {
         file("curl", `#!/bin/bash
 case "\${@: -1}" in "$SUMS") f=sums ;; "$ARCHIVE") f=archive ;; *) echo "curl: \${*}" >> "$LOG"; exit 2 ;; esac
 echo "$f" >> "$LOG"
+case " $* " in *" --max-time $MAX "*) ;; *) echo "not --max-time $MAX: $*" >> "$LOG" ;; esac
 answer="$(head -n 1 "$ROOT/$f")"
 if [ "$(wc -l < "$ROOT/$f")" -gt 1 ]; then rest="$(tail -n +2 "$ROOT/$f")"; echo "$rest" > "$ROOT/$f"; fi
 if [ "$answer" = dns ]; then exit 6; fi
@@ -460,6 +461,7 @@ printf %s "$answer"
             ARCHIVE: archive,
             GITHUB_OUTPUT: output,
             REQUIRE_RELEASE: release ? "true" : "false",
+            MAX: release ? "30" : "0", // seconds; 0 is no limit
           },
         });
         assert.deepStrictEqual(fs.readFileSync(log, "utf8").split("\n").slice(0, -1), calls, r.stderr);
