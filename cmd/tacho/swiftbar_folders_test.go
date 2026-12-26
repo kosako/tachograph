@@ -98,20 +98,20 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 		{"in a linked folder", []string{"ai -> dotfiles"}, []string{"dotfiles/tacho.1m.sh"}, refuse, []string{"ai/tacho.1m.sh"}, ""},
 		{"below a linked folder", []string{"ai -> dotfiles"}, []string{"dotfiles/bar/tacho.1m.sh"}, refuse, []string{"ai/bar/tacho.1m.sh"}, ""},
 		{"a link in a folder", []string{"ai/tacho.1m.sh -> dotfiles/tacho.1m.sh"}, []string{"dotfiles/tacho.1m.sh"}, refuse, []string{"ai/tacho.1m.sh"}, ""},
-		// One plugin to SwiftBar, which knows a file by where it really is.
+		// One plugin, which setup replaces through the link.
 		{"a link to one in a folder", []string{"tacho.1m.sh -> plugins/ai/tacho.1m.sh", "ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}, ""},
+		{"a link to another than the one in a folder", []string{"tacho.1m.sh -> x.sh", "ai/tacho.5m.sh"}, []string{"x.sh"}, refuse, []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, ""},
 		{"a hard link to one in a folder", []string{"ai/tacho.1m.sh", "tacho.1m.sh = plugins/ai/tacho.1m.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.1m.sh"}, ""},
 		{"two links to one, in a folder", []string{"ai/tacho.1m.sh -> x.sh", "ai/tacho.5m.sh -> x.sh"}, []string{"x.sh"}, refuse, []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh"}, ""},
 		{"two links to one, directly", []string{"tacho.1m.sh -> x.sh", "tacho.5m.sh -> x.sh"}, []string{"x.sh"}, refuse, []string{"tacho.1m.sh", "tacho.5m.sh"}, ""}, // as before
 		{"a folder and a link to it", []string{"a/tacho.1m.sh", "b -> plugins/a"}, nil, refuse, []string{"a/tacho.1m.sh"}, ""},
 		{"a link to one in a folder, its folder in another case", []string{"tacho.1m.sh -> plugins/AI/tacho.1m.sh", "ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}, cased},
 		{"a link to one in a folder, in another case", []string{"tacho.1m.sh -> plugins/ai/TACHO.1M.sh", "ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}, cased},
-		{"a hard link and a link to it in another case", []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh = plugins/ai/tacho.1m.sh", "tacho.1m.sh -> plugins/AI/tacho.1m.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, cased},
 		{"a link to one in a folder, in another Unicode form", []string{"tacho.1m.sh -> plugins/e\u0301/tacho.caf\u00e9.sh", "e\u0301/tacho.cafe\u0301.sh"}, nil, "plugins/e\u0301/tacho.cafe\u0301.sh", []string{"tacho.1m.sh"}, composed},
 		{"a link to one in a folder, its folder in another Unicode form", []string{"tacho.1m.sh -> plugins/\u00e9/tacho.1m.sh", "e\u0301/tacho.1m.sh"}, nil, "plugins/e\u0301/tacho.1m.sh", []string{"tacho.1m.sh"}, composed},
-		{"a hard link beside the one linked to in another case", []string{"ai/x.sh", "ai/tacho.5m.sh = plugins/ai/x.sh", "tacho.1m.sh -> plugins/ai/X.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, cased},
-		{"a hard link listed after the one linked to in another case", []string{"ai/a.sh", "ai/tacho.5m.sh = plugins/ai/a.sh", "tacho.1m.sh -> plugins/ai/A.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, cased},
-		{"a hard link beside the one linked to", []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh = plugins/ai/tacho.1m.sh", "tacho.1m.sh -> plugins/ai/tacho.1m.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, ""},
+		{"a hard link beside the one linked to", []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh = plugins/ai/tacho.1m.sh", "tacho.1m.sh -> plugins/ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}, ""}, // as before: which one the link names can't always be told
+		{"a hard link listed before the one linked to in another Unicode form", []string{"ai/tacho.cafe\u0301.sh", "ai/a.sh = plugins/ai/tacho.cafe\u0301.sh", "tacho.1m.sh -> plugins/ai/tacho.caf\u00e9.sh"}, nil, "plugins/ai/tacho.cafe\u0301.sh", []string{"tacho.1m.sh"}, composed},
+		{"a link in a folder to the one directly", []string{"tacho.1m.sh", "ai/tacho.5m.sh -> plugins/tacho.1m.sh"}, nil, top, []string{"tacho.1m.sh"}, ""},
 		{"a folder and a link to it in another case", []string{"a/tacho.1m.sh", "b -> plugins/A"}, nil, refuse, []string{"a/tacho.1m.sh"}, cased},
 		{"a folder below a linked one, linked too", []string{"a -> x", "b -> x/y"}, []string{"x/y/tacho.1m.sh"}, refuse, []string{"a/y/tacho.1m.sh"}, ""},
 		{"a folder in a linked one, linked to before it", []string{"a -> x/y", "b -> x"}, []string{"x/y/tacho.1m.sh"}, refuse, []string{"a/tacho.1m.sh"}, ""},
@@ -496,20 +496,23 @@ func TestDoctorSaysWhatStopsSetupWithAnyPlugin(t *testing.T) {
 		running string // SWIFTBAR_PLUGIN_PATH
 		says    string // of what stops setup, or that it isn't for this plugin
 		stops   bool   // setup
+		cased   bool   // only where the case of a name doesn't count
 	}{
-		{"nothing stops it, the one running", []string{"tacho.1m.sh"}, 0, "", "plugins/tacho.1m.sh", "", false},
-		{"nothing stops it, one of xbar's", []string{"other.1m.sh"}, 0, "", "", apart, false},
-		{"nothing stops it, the one running linked to directly", []string{"tacho.1m.sh -> other/tacho.1m.sh"}, 0, "", "other/tacho.1m.sh", "", false},
-		{"a folder unread, the one running", []string{"tacho.1m.sh", "ai/other.1m.sh"}, 0o300, "ai", "plugins/tacho.1m.sh", unread, true},
-		{"a folder unread, one of xbar's", []string{"ai/other.1m.sh"}, 0o300, "ai", "", unread + apart, true},
-		{"the plugin folder unread, one of xbar's", []string{"other.1m.sh"}, 0o300, ".", "", unread + apart, true},
-		{"a dead link, one of xbar's", []string{"tacho.1m.sh -> gone"}, 0, "", "", dead + apart, true},
-		{"a dead link below, one of xbar's", []string{"ai/tacho.1m.sh -> gone"}, 0, "", "", dead + apart, true},
-		{"a dead link, the one running from another folder", []string{"tacho.1m.sh -> gone"}, 0, "", "other/tacho.1m.sh", dead + apart, true},
-		{"one of several, running", []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, 0, "", "plugins/tacho.1m.sh", several, true},
-		{"one below, the one running from another folder", []string{"ai/tacho.1m.sh"}, 0, "", "other/tacho.1m.sh", apart, true},
-		{"a link to it below, the one running from another folder", []string{"ai/tacho.1m.sh -> other/tacho.1m.sh"}, 0, "", "other/tacho.1m.sh", below, true},
-		{"several, one of xbar's running", []string{"a/tacho.1m.sh", "b/tacho.5m.sh"}, 0, "", "xbar", apart, true},
+		{"nothing stops it, the one running", []string{"tacho.1m.sh"}, 0, "", "plugins/tacho.1m.sh", "", false, false},
+		{"nothing stops it, one of xbar's", []string{"other.1m.sh"}, 0, "", "", apart, false, false},
+		{"nothing stops it, the one running linked to directly", []string{"tacho.1m.sh -> other/tacho.1m.sh"}, 0, "", "other/tacho.1m.sh", "", false, false},
+		{"nothing stops it, the one running linked to directly from a folder unread", []string{"tacho.1m.sh -> OTHER/TACHO.1M.SH"}, 0o300, "../other", "other/tacho.1m.sh", "", false, true},
+		{"nothing stops it, one of xbar's linked to by another name", []string{"Tacho.30s.sh -> xbar/tacho.1m.sh"}, 0, "", "xbar", "", false, true},
+		{"a folder unread, the one running", []string{"tacho.1m.sh", "ai/other.1m.sh"}, 0o300, "ai", "plugins/tacho.1m.sh", unread, true, false},
+		{"a folder unread, one of xbar's", []string{"ai/other.1m.sh"}, 0o300, "ai", "", unread + apart, true, false},
+		{"the plugin folder unread, one of xbar's", []string{"other.1m.sh"}, 0o300, ".", "", unread + apart, true, false},
+		{"a dead link, one of xbar's", []string{"tacho.1m.sh -> gone"}, 0, "", "", dead + apart, true, false},
+		{"a dead link below, one of xbar's", []string{"ai/tacho.1m.sh -> gone"}, 0, "", "", dead + apart, true, false},
+		{"a dead link, the one running from another folder", []string{"tacho.1m.sh -> gone"}, 0, "", "other/tacho.1m.sh", dead + apart, true, false},
+		{"one of several, running", []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, 0, "", "plugins/tacho.1m.sh", several, true, false},
+		{"one below, the one running from another folder", []string{"ai/tacho.1m.sh"}, 0, "", "other/tacho.1m.sh", apart, true, false},
+		{"a link to it below, the one running from another folder", []string{"ai/tacho.1m.sh -> other/tacho.1m.sh"}, 0, "", "other/tacho.1m.sh", below, true, false},
+		{"several, one of xbar's running", []string{"a/tacho.1m.sh", "b/tacho.5m.sh"}, 0, "", "xbar", apart, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.locked != "" && runtime.GOOS == "windows" {
@@ -523,9 +526,13 @@ func TestDoctorSaysWhatStopsSetupWithAnyPlugin(t *testing.T) {
 			root := resolved(t.TempDir())
 			*setting = filepath.Join(root, "plugins")
 			xbar := filepath.Join(home, "Library", "Application Support", "xbar", "plugins")
-			pluginTree(t, *setting, c.entries)
 			pluginTree(t, root, []string{"other/tacho.1m.sh"})
+			if _, err := os.Stat(filepath.Join(root, "OTHER")); c.cased && err != nil {
+				t.Skip("the case of a name counts here")
+			}
 			pluginTree(t, xbar, []string{"tacho.1m.sh"})
+			symlinkOrSkip(t, xbar, filepath.Join(root, "xbar"))
+			pluginTree(t, *setting, c.entries)
 			for _, dir := range []string{root, xbar} {
 				for name := range fileContents(t, dir) {
 					if err := os.WriteFile(filepath.Join(dir, name), []byte(gone), 0o755); err != nil {

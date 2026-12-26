@@ -163,6 +163,10 @@ func runSetup(args []string) int {
 	return 0
 }
 
+// newPluginName is the plugin setup adds where there is none; the name carries
+// the refresh interval.
+const newPluginName = "tacho.30s.sh"
+
 // runSetupSwiftBar prints or installs the SwiftBar plugin with this binary's
 // absolute path on its exec line: SwiftBar runs plugins with launchd's
 // minimal PATH, which misses most install locations (#270).
@@ -235,7 +239,7 @@ func runSetupSwiftBar(args []string) int {
 			fmt.Fprintln(os.Stderr, "tacho: "+found.unresolved[0]+" is a symlink whose target can't be resolved; fix or remove it, then run this again")
 			return 1
 		}
-		path = filepath.Join(dir, "tacho.30s.sh")
+		path = filepath.Join(dir, newPluginName)
 	}
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {

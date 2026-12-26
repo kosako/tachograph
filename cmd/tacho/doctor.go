@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -377,16 +376,15 @@ func reportSwiftBarPlugin(exe string) {
 		fmt.Println("  SwiftBar:   warning: multiple tacho plugins found in " + dir)
 	}
 	toMove, stops := found.toMove()
+	leaves := setupLeaves(setupDir, found, dir)
 	for _, plugin := range plugins {
 		if !reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1) {
 			continue
 		}
 		// What setup does with this one: nothing, in another folder, or stop on
 		// something first, unless that is said above (#607).
-		inSetup := slices.ContainsFunc(slices.Concat(found.plugins, found.nested), func(p string) bool { return samePlugin(p, plugin) })
 		switch {
-		case setupDir == "":
-		case !inSetup:
+		case leaves(plugin):
 			fmt.Println("    note:     that writes only in " + setupDir + " and leaves this file as it is; edit its exec line yourself, or remove it")
 		case stops:
 			first := moveUpAdvice(toMove, setupDir)
@@ -397,6 +395,28 @@ func reportSwiftBarPlugin(exe string) {
 		case len(plugins) == 1 && len(found.plugins)+len(found.nested) > 1:
 			fmt.Println("    note:     first leave one tacho plugin in " + setupDir + ", directly there, as `tacho setup swiftbar --write` stops on several")
 		}
+	}
+}
+
+// setupLeaves returns what reports whether setup, which writes in setupDir
+// (scanned as found), surely leaves a plugin found in dir as it is.
+func setupLeaves(setupDir string, found pluginDir, dir string) func(plugin string) bool {
+	if setupDir == "" || dir == setupDir {
+		return func(string) bool { return false }
+	}
+	writes := slices.Concat(found.plugins, found.nested)
+	if len(writes) == 0 {
+		writes = []string{filepath.Join(setupDir, newPluginName)}
+	}
+	var written []fs.FileInfo
+	for _, p := range writes {
+		if info, err := os.Stat(p); err == nil {
+			written = append(written, info)
+		}
+	}
+	return func(plugin string) bool {
+		info, err := os.Stat(plugin)
+		return err == nil && !slices.ContainsFunc(written, func(w fs.FileInfo) bool { return os.SameFile(w, info) })
 	}
 }
 
@@ -747,11 +767,11 @@ func (d pluginDir) blocked(err error) string {
 
 // scanPluginDir sorts the tacho plugins in dir and, with below, in the folders
 // below it, which SwiftBar runs too (#607): links to a folder are followed,
-// hidden folders and .swiftbar packages, a plugin each, aren't. SwiftBar knows a
-// file by its path with the links resolved, so one below that a link directly in
-// dir leads to is that same plugin; a hard link is another. The error is the
-// first that kept a folder or a possible plugin from being read; the rest is
-// returned all the same.
+// hidden folders and .swiftbar packages, a plugin each, aren't. One below that is
+// the same file as one directly in dir, with a link for either, is that plugin,
+// which setup replaces through the link; with none, they are hard links, and
+// setup would replace only the one. The error is the first that kept a folder or
+// a possible plugin from being read; the rest is returned all the same.
 func scanPluginDir(dir string, below bool) (pluginDir, error) {
 	var found pluginDir
 	var unread error
@@ -765,8 +785,13 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 		info   fs.FileInfo
 		linked bool // reached through a link, so perhaps met already
 	}
+	type file struct {
+		info fs.FileInfo
+		link bool
+	}
 	top, _ := os.Stat(dir)
-	met := []fs.FileInfo{}
+	var met []fs.FileInfo
+	var direct []file
 	// The folders a link leads to come last, so one that is also there without it
 	// is read, and its plugin named, by its own path.
 	for folders, links := []folder{{dir, top, false}}, []folder(nil); len(folders)+len(links) > 0; {
@@ -800,6 +825,7 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 				}
 				continue
 			}
+			is := file{info, e.Type()&os.ModeSymlink != 0}
 			switch {
 			case info.IsDir():
 				if !below || strings.HasPrefix(e.Name(), ".") || filepath.Ext(e.Name()) == ".swiftbar" {
@@ -813,7 +839,8 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			case !plugin || !info.Mode().IsRegular():
 			case in == dir:
 				found.plugins = append(found.plugins, p)
-			case !slices.ContainsFunc(found.plugins, func(direct string) bool { return samePlugin(direct, p) }):
+				direct = append(direct, is)
+			case !slices.ContainsFunc(direct, func(d file) bool { return (d.link || is.link) && os.SameFile(d.info, is.info) }):
 				found.nested = append(found.nested, p)
 			}
 		}
@@ -836,40 +863,11 @@ func joinable(dir string) string {
 // sameFolder reports whether two files are in one folder, whichever way their
 // paths lead there.
 func sameFolder(a, b string) bool {
-	in := func(path string) string {
-		dir, _ := filepath.Split(path) // Dir would drop a ".." after a link
-		return cmp.Or(dir, ".")
-	}
-	infoA, errA := os.Stat(in(a))
-	infoB, errB := os.Stat(in(b))
+	inA, _ := filepath.Split(a) // Dir would drop a ".." after a link
+	inB, _ := filepath.Split(b)
+	infoA, errA := os.Stat(inA)
+	infoB, errB := os.Stat(inB)
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
-}
-
-// samePlugin reports whether two paths lead, with the links in them resolved, to
-// one file in one folder. Where the case or the Unicode form doesn't count, a
-// link can spell its target otherwise than the folder lists it; a hard link is
-// listed by a name of its own.
-func samePlugin(a, b string) bool {
-	a, b = resolved(a), resolved(b)
-	if !sameFolder(a, b) {
-		return false
-	}
-	entries, _ := os.ReadDir(filepath.Dir(a))
-	listed := func(path string) string { // the name the folder lists it by
-		name := filepath.Base(path)
-		if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name }) {
-			return name
-		}
-		file, _ := os.Lstat(path)
-		as := name
-		for _, e := range entries {
-			if info, err := e.Info(); err == nil && os.SameFile(info, file) && (as == name || strings.EqualFold(e.Name(), name)) {
-				as = e.Name()
-			}
-		}
-		return as
-	}
-	return listed(a) == listed(b)
 }
 
 // resolved is path with the links in it followed, or path as it is when they
