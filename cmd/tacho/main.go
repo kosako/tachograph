@@ -575,6 +575,10 @@ func runOnce(args []string) int {
 
 	now := statusClock()
 	cfg := config.Load()
+	if !cfg.ShowsATool() {
+		noteNoTools()
+		return 0
+	}
 	s := cfg.FilterStatus(core.Status(core.Options{Now: now, Clock: statusClock, NoCache: *noCache}))
 	fmt.Println(render.StatusLines(s, now, style(*noColor, cfg)))
 	return 0
@@ -603,6 +607,10 @@ func runDaily(args []string) int {
 
 	now := time.Now()
 	cfg := config.Load()
+	if !cfg.ShowsATool() {
+		noteNoTools()
+		return 0
+	}
 	from, to := dailyRange(now, *days)
 	h := core.History(core.Options{Now: now}, from, to)
 	fmt.Print(render.DailyTable(h.Days, cfg.Tools, h.Tools))
@@ -639,14 +647,30 @@ func runWatch(args []string) int {
 	}
 
 	for {
-		now := time.Now()
-		s, cfg := watchStatus(now, time.Now)
-		// Clear screen and home the cursor between refreshes.
-		fmt.Print("\x1b[H\x1b[2J")
-		fmt.Printf("tachograph  %s  (every %ds, ctrl-c to quit)\n\n", now.Format("15:04:05"), int(every/time.Second))
-		fmt.Println(render.StatusLines(s, now, style(*noColor, cfg)))
+		drawWatch(every, *noColor)
 		time.Sleep(every)
 	}
+}
+
+// drawWatch draws one refresh of `tacho watch`.
+func drawWatch(every time.Duration, noColor bool) {
+	now := time.Now()
+	s, cfg := watchStatus(now, time.Now)
+	// Clear screen and home the cursor between refreshes.
+	fmt.Print("\x1b[H\x1b[2J")
+	fmt.Printf("tachograph  %s  (every %ds, ctrl-c to quit)\n\n", now.Format("15:04:05"), int(every/time.Second))
+	if !cfg.ShowsATool() {
+		noteNoTools() // again on every refresh: the screen was just cleared
+		return
+	}
+	fmt.Println(render.StatusLines(s, now, style(noColor, cfg)))
+}
+
+// noteNoTools says why a view is empty when the tools setting leaves nothing to
+// show, as the SwiftBar Settings do with both tools unchecked, and how to undo
+// it (#613).
+func noteNoTools() {
+	fmt.Fprintf(os.Stderr, "tacho: nothing to show — the tools setting names neither %s nor %s; `tacho config set tools %[1]s,%[2]s` shows both\n", schema.ToolClaudeCode, schema.ToolCodex)
 }
 
 // maxWatchInterval is the longest `tacho watch -n` accepts, in seconds.
