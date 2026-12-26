@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -161,6 +162,10 @@ func runSetup(args []string) int {
 	return 0
 }
 
+// newPluginName is the plugin setup adds where there is none; the name carries
+// the refresh interval.
+const newPluginName = "tacho.30s.sh"
+
 // runSetupSwiftBar prints or installs the SwiftBar plugin with this binary's
 // absolute path on its exec line: SwiftBar runs plugins with launchd's
 // minimal PATH, which misses most install locations (#270).
@@ -187,7 +192,7 @@ func runSetupSwiftBar(args []string) int {
 		return 0
 	}
 
-	dir := swiftBarPluginDirectory()
+	dir := joinable(swiftBarPluginDirectory())
 	if dir == "" {
 		fmt.Fprintln(os.Stderr, "tacho: SwiftBar's plugin folder isn't set; choose one in SwiftBar first, or save the output of `tacho setup swiftbar` there yourself")
 		return 1
@@ -197,19 +202,26 @@ func runSetupSwiftBar(args []string) int {
 		return 1
 	}
 	// Replace an installed tacho plugin in place, keeping its name (the name
-	// carries the refresh interval); otherwise add tacho.30s.sh. A folder that
-	// can't be listed could hide an installed plugin, so nothing is written.
-	found, err := scanPluginDir(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "tacho: cannot read SwiftBar's plugin folder:", err)
-		return 1
-	}
-	plugins := found.plugins
+	// carries the refresh interval); otherwise add tacho.30s.sh. SwiftBar runs
+	// the plugins in the folders below too, so with one there nothing is
+	// written: tacho.30s.sh would be a second (#607). A folder that can't be
+	// read could hide an installed plugin, so nothing is written then either.
+	found, err := scanPluginDir(dir, true)
+	plugins := slices.Concat(found.plugins, found.nested)
 	if len(plugins) > 1 {
-		fmt.Fprintln(os.Stderr, "tacho: multiple tacho plugins found in SwiftBar's plugin folder; keep one and remove or move the others, then run this again:")
+		fmt.Fprintln(os.Stderr, "tacho: multiple tacho plugins found in SwiftBar's plugin folder; keep one, directly in that folder, and remove or move the others out of it, then run this again:")
 		for _, plugin := range plugins {
 			fmt.Fprintln(os.Stderr, "  "+plugin)
 		}
+		return 1
+	}
+	if plugin, ok := found.toMove(); ok {
+		fmt.Fprintln(os.Stderr, "tacho: the tacho plugin is in a folder below SwiftBar's plugin folder; "+moveUpAdvice(plugin, dir)+", then run this again:")
+		fmt.Fprintln(os.Stderr, "  "+plugin)
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tacho: cannot read all of SwiftBar's plugin folder:", err)
 		return 1
 	}
 	path := ""
@@ -226,7 +238,7 @@ func runSetupSwiftBar(args []string) int {
 			fmt.Fprintln(os.Stderr, "tacho: "+found.unresolved[0]+" is a symlink whose target can't be resolved; fix or remove it, then run this again")
 			return 1
 		}
-		path = filepath.Join(dir, "tacho.30s.sh")
+		path = filepath.Join(dir, newPluginName)
 	}
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
