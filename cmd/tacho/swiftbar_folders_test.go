@@ -189,6 +189,14 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 				t.Errorf("setup: exit %d (%q), want it to write %q", code, stderr, c.writes)
 			}
 			got := fileContents(t, root)
+			for name, held := range got {
+				// Windows lists a replaced file by setup's spelling of its name.
+				if name != c.writes && strings.EqualFold(name, c.writes) {
+					delete(got, name)
+					got[c.writes] = held
+					break
+				}
+			}
 			for name := range want {
 				if got[name] != want[name] {
 					t.Errorf("setup: %s holds %q, want %q", name, got[name], want[name])
