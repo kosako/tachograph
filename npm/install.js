@@ -17,8 +17,9 @@ const { version } = require("./package.json");
 const binDir = path.join(__dirname, "bin");
 
 // Abort hung downloads instead of letting `npm install` block forever; the
-// timeout covers headers and body, and the catch at the bottom points users
-// at the go-install fallback.
+// timeout covers headers and body, and every try of a file with the waits
+// between them, and the catch at the bottom points users at the go-install
+// fallback.
 const FETCH_TIMEOUT_MS = 120_000;
 
 // How long to wait before each new try of a file GitHub says isn't there. For
@@ -31,20 +32,22 @@ const RETRY_404_MS = [2_000, 5_000, 10_000];
 // network errors) to messages that name what was being fetched and why. Only
 // a 404 is tried again.
 async function fetchBuffer(url, what) {
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let res;
   try {
     for (let tries = 0; ; tries++) {
-      res = await fetch(url, {
-        redirect: "follow",
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
+      res = await fetch(url, { redirect: "follow", signal });
       if (res.ok) {
         return Buffer.from(await res.arrayBuffer());
       }
       if (res.status !== 404 || tries === RETRY_404_MS.length) break;
       const ms = RETRY_404_MS[tries];
       console.error(`tachograph: 404 for ${url}; trying again in ${ms / 1000}s`);
-      await new Promise((resolve) => setTimeout(resolve, ms));
+      await new Promise((resolve) => {
+        setTimeout(resolve, ms);
+        // Out of time: the next fetch fails at once, for the timeout.
+        signal.addEventListener("abort", resolve, { once: true });
+      });
     }
   } catch (err) {
     if (err.name === "TimeoutError") {
