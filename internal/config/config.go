@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -375,6 +376,12 @@ func (c Config) ToolEnabled(tool string) bool {
 		}
 	}
 	return false
+}
+
+// ShowsATool reports whether any tool is shown: none is with an empty Tools, or
+// one of unknown names only.
+func (c Config) ShowsATool() bool {
+	return slices.ContainsFunc(c.Tools, ValidTool)
 }
 
 // FilterStatus keeps only configured tools, in configured order.
