@@ -844,6 +844,14 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 				found.nested = append(found.nested, p)
 			}
 		}
+		if in == dir && len(direct) == 0 {
+			// setup would write to this one, which the folder can list in another case.
+			p := filepath.Join(dir, newPluginName)
+			info, err := os.Stat(p)
+			if itself, lerr := os.Lstat(p); err == nil && lerr == nil {
+				direct = append(direct, file{info, itself.Mode()&os.ModeSymlink != 0})
+			}
+		}
 	}
 	return found, unread
 }

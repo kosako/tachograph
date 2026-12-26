@@ -111,6 +111,11 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 		{"a link to one in a folder, its folder in another Unicode form", []string{"tacho.1m.sh -> plugins/\u00e9/tacho.1m.sh", "e\u0301/tacho.1m.sh"}, nil, "plugins/e\u0301/tacho.1m.sh", []string{"tacho.1m.sh"}, composed},
 		{"a hard link beside the one linked to", []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh = plugins/ai/tacho.1m.sh", "tacho.1m.sh -> plugins/ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}, ""}, // as before: which one the link names can't always be told
 		{"a hard link listed before the one linked to in another Unicode form", []string{"ai/tacho.cafe\u0301.sh", "ai/a.sh = plugins/ai/tacho.cafe\u0301.sh", "tacho.1m.sh -> plugins/ai/tacho.caf\u00e9.sh"}, nil, "plugins/ai/tacho.cafe\u0301.sh", []string{"tacho.1m.sh"}, composed},
+		{"a link to one in a folder, by the name setup adds in another case", []string{"Tacho.30s.sh -> plugins/ai/tacho.1m.sh", "ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", nil, cased},
+		{"a link in a folder to the name setup adds in another case", []string{"Tacho.30s.sh", "ai/tacho.1m.sh -> plugins/Tacho.30s.sh"}, nil, "plugins/Tacho.30s.sh", nil, cased},
+		{"one in a folder beside the name setup adds in another case", []string{"Tacho.30s.sh", "ai/tacho.1m.sh"}, nil, refuse, []string{"ai/tacho.1m.sh"}, cased},
+		{"a hard link in a folder to the name setup adds in another case", []string{"Tacho.30s.sh", "ai/tacho.1m.sh = plugins/Tacho.30s.sh"}, nil, refuse, []string{"ai/tacho.1m.sh"}, cased},
+		{"one directly beside a link by that name to another in a folder", []string{"tacho.1m.sh", "Tacho.30s.sh -> plugins/ai/tacho.5m.sh", "ai/tacho.5m.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.5m.sh"}, cased},
 		{"a link in a folder to the one directly", []string{"tacho.1m.sh", "ai/tacho.5m.sh -> plugins/tacho.1m.sh"}, nil, top, []string{"tacho.1m.sh"}, ""},
 		{"a folder and a link to it in another case", []string{"a/tacho.1m.sh", "b -> plugins/A"}, nil, refuse, []string{"a/tacho.1m.sh"}, cased},
 		{"a folder below a linked one, linked too", []string{"a -> x", "b -> x/y"}, []string{"x/y/tacho.1m.sh"}, refuse, []string{"a/y/tacho.1m.sh"}, ""},

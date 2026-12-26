@@ -399,10 +399,11 @@ multiple tacho plugins, `--write` stops without writing; leave only one,
 directly in the folder, and run it again. SwiftBar also runs the plugins in
 the folders below its plugin folder: with a tacho plugin there, `--write` stops
 without writing and names it; move it into the plugin folder itself (a symlink:
-make it anew there), or remove it, and run it again. A symlink directly in the
-plugin folder that leads to a file in a folder below is one plugin with it: the
-file it leads to is replaced, as before. When the replaced file
-isn't empty and differs from the new plugin, it is first saved as `swiftbar-plugin.bak` in the config directory
+make it anew there), or remove it, and run it again. A plugin directly in the
+plugin folder and one below it are a single plugin when either is a symlink to
+the other: the file itself is replaced, as before. When the replaced file
+isn't empty and differs from the new plugin, it is first saved as
+`swiftbar-plugin.bak` in the config directory
 (the one the CLI settings below use: the directory of the `config.json` that
 `tacho config path` prints). On later
 runs, no
