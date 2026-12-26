@@ -79,7 +79,7 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 		entries []string // in plugins, SwiftBar's folder
 		outside []string // beside it, for links to lead to
 		writes  string   // the file setup writes
-		names   []string // what setup and doctor name, from plugins
+		names   []string // what setup and doctor name
 	}{
 		{"nothing", nil, nil, added, nil},
 		{"others only", []string{"other.1m.sh", "ai/other.1m.sh", "ai/tacho.sh"}, nil, added, nil},
@@ -91,8 +91,8 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 		{"in two folders", []string{"a/tacho.1m.sh", "b/tacho.1m.sh"}, nil, refuse, []string{"a/tacho.1m.sh", "b/tacho.1m.sh"}},
 		{"in a hidden folder", []string{".git/tacho.1m.sh", "a/.old/tacho.1m.sh"}, nil, added, nil},
 		{"in a package", []string{"x.swiftbar/tacho.1m.sh"}, nil, added, nil},
-		{"in a linked folder", []string{"ai -> dotfiles"}, []string{"dotfiles/tacho.1m.sh"}, refuse, []string{"../dotfiles/tacho.1m.sh"}},
-		{"below a linked folder", []string{"ai -> dotfiles"}, []string{"dotfiles/bar/tacho.1m.sh"}, refuse, []string{"../dotfiles/bar/tacho.1m.sh"}},
+		{"in a linked folder", []string{"ai -> dotfiles"}, []string{"dotfiles/tacho.1m.sh"}, refuse, []string{"ai/tacho.1m.sh"}},
+		{"below a linked folder", []string{"ai -> dotfiles"}, []string{"dotfiles/bar/tacho.1m.sh"}, refuse, []string{"ai/bar/tacho.1m.sh"}},
 		{"a link in a folder", []string{"ai/tacho.1m.sh -> dotfiles/tacho.1m.sh"}, []string{"dotfiles/tacho.1m.sh"}, refuse, []string{"ai/tacho.1m.sh"}},
 		// One plugin to SwiftBar, which knows a file by where it really is.
 		{"a link to one in a folder", []string{"tacho.1m.sh -> plugins/ai/tacho.1m.sh", "ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}},
@@ -313,13 +313,13 @@ func TestSwiftBarSubfolderOutOfReach(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(*setting, "a", "b")); err == nil {
 		t.Error("the links to b aren't too many to follow")
 	}
-	p := filepath.Join(elsewhere, "tacho.1m.sh")
+	p := filepath.Join(*setting, "a", "b")
 	for _, *setting = range []string{*setting, filepath.Join(*setting, "a")} {
-		if stderr := write(); !strings.Contains(stderr, p) {
-			t.Errorf("a plugin at the end of many links: setup says %q, want it to name %s", stderr, p)
+		if stderr := write(); !strings.Contains(stderr, "cannot read all of SwiftBar's plugin folder") || !strings.Contains(stderr, p) {
+			t.Errorf("one link too many: setup says %q, want %s named", stderr, p)
 		}
-		if out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }); !strings.Contains(out, p) || strings.Contains(out, "can't read") {
-			t.Errorf("a plugin at the end of many links: doctor says %q, want it to read %s", out, p)
+		if out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }); !strings.Contains(out, "can't read all of SwiftBar's plugin folder: ") || !strings.Contains(out, p) {
+			t.Errorf("one link too many: doctor says %q, want %s named", out, p)
 		}
 	}
 
@@ -492,8 +492,38 @@ func TestSwiftBarFolderThroughALink(t *testing.T) {
 		if got := fileContents(t, root); !maps.Equal(got, want) {
 			t.Errorf("setup: %q, want %q", got, want)
 		}
-		if out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }); !strings.Contains(out, "plugin found ("+filepath.Join(root, "q", "plugins", "tacho.")) {
+		doctor := func() string { return capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }) }
+		if out := doctor(); !strings.Contains(out, "plugin found ("+filepath.Join(root, "q", "plugins", "tacho.")) {
 			t.Errorf("doctor: %q, want the plugin setup wrote", out)
+		}
+
+		// The plugin running is given by such a path as well.
+		for name := range want {
+			if err := os.Remove(filepath.Join(root, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pluginTree(t, root, []string{"q/plugins/ai/tacho.1m.sh"})
+		t.Setenv("SWIFTBAR_PLUGIN_PATH", *setting+filepath.FromSlash("/ai/tacho.1m.sh"))
+		if out := doctor(); !strings.Contains(out, "note:     first move it into "+filepath.Join(root, "q", "plugins")+" itself") {
+			t.Errorf("doctor: %q, want it to say to move the plugin first", out)
+		}
+
+		// A link that can't be gone through is no way to the folder behind it.
+		sub := filepath.Join(root, "q", "sub")
+		if err := os.Chmod(sub, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(sub, 0o755) })
+		if _, err := os.Stat(*setting); err == nil {
+			continue // running as root?
+		}
+		if err := os.RemoveAll(filepath.Join(root, "q", "plugins", "ai")); err != nil {
+			t.Fatal(err)
+		}
+		capture(t, &os.Stderr, func() { runSetup([]string{"swiftbar", "--write"}) })
+		if _, err := os.Lstat(filepath.Join(root, "q", "plugins", "tacho.30s.sh")); !os.IsNotExist(err) {
+			t.Errorf("setup wrote through a link the system doesn't follow: %v", err)
 		}
 	}
 }

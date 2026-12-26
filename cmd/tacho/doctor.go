@@ -377,7 +377,7 @@ func reportSwiftBarPlugin(exe string) {
 	toMove, stops := found.toMove()
 	for _, plugin := range plugins {
 		pointsToSetup := reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1)
-		if pointsToSetup && stops && resolved(filepath.Dir(plugin)) == resolved(filepath.Dir(toMove)) {
+		if pointsToSetup && stops && sameFolder(plugin, toMove) {
 			// setup stops on this one, the only one below, until then (#607).
 			fmt.Println("    note:     first " + moveUpAdvice(toMove, setupDir) + ", as `tacho setup swiftbar --write` writes only there")
 		}
@@ -750,25 +750,20 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 				continue
 			}
 			p := filepath.Join(folders[0], e.Name())
-			real := resolved(p)
-			info, err := os.Stat(real)
+			info, err := os.Stat(p)
 			if err != nil {
-				if _, itself := os.Lstat(p); itself != nil || !leadsNowhere(err) {
+				if _, itself := os.Lstat(p); itself != nil || !leadsNowhere(p, err) {
 					failed(err) // its folder can be listed but not entered, say
 				} else if plugin {
 					found.unresolved = append(found.unresolved, p)
 				}
 				continue
 			}
+			real := resolved(p)
 			switch {
 			case info.IsDir():
 				if below && !strings.HasPrefix(e.Name(), ".") && filepath.Ext(e.Name()) != ".swiftbar" && !met[real] {
 					met[real] = true
-					if e.Type()&os.ModeSymlink != 0 {
-						// From where it leads on, or a link in there could be
-						// one more than the system follows.
-						p = real
-					}
 					folders = append(folders, p)
 				}
 			case !plugin || !info.Mode().IsRegular():
@@ -786,10 +781,23 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 // joinable is dir as filepath.Join can add a name to it: Join drops the ".."
 // after a link, and the link with it, without looking where the link leads.
 func joinable(dir string) string {
-	if real := resolved(dir); dir != "" && real != resolved(filepath.Clean(dir)) {
+	if _, err := os.Stat(dir); err != nil {
+		return dir // unset, or not to be read by another path either
+	}
+	if real := resolved(dir); real != resolved(filepath.Clean(dir)) {
 		return real
 	}
 	return dir
+}
+
+// sameFolder reports whether two files are in one folder, whichever way their
+// paths lead there.
+func sameFolder(a, b string) bool {
+	inA, _ := filepath.Split(a) // Dir would drop a ".." after a link
+	inB, _ := filepath.Split(b)
+	infoA, errA := os.Stat(inA)
+	infoB, errB := os.Stat(inB)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 // resolved is path with the links in it followed, or path as it is when they
@@ -801,11 +809,17 @@ func resolved(path string) string {
 	return path
 }
 
-// leadsNowhere reports whether err, from following a link, says that there is
-// nothing at its end, rather than that the end couldn't be reached. Windows,
-// which SwiftBar doesn't run on, has errors of its own for a loop.
-func leadsNowhere(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) || runtime.GOOS == "windows"
+// leadsNowhere reports whether err, from following the link at path, says that
+// there is nothing at its end, rather than that the end couldn't be reached.
+// ELOOP says either: a loop, or more links than the system follows, which
+// EvalSymlinks still does. Windows, which SwiftBar doesn't run on, has errors of
+// its own for a loop.
+func leadsNowhere(path string, err error) bool {
+	if errors.Is(err, syscall.ELOOP) || runtime.GOOS == "windows" {
+		_, err = filepath.EvalSymlinks(path)
+		return err != nil
+	}
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // searchedDir is a plugin folder to search, and whether the folders below it
