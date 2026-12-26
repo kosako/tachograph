@@ -87,11 +87,15 @@ func TestRunDoctorGoBin(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		name = "tacho.exe"
 	}
-	for what, put := range map[string]func(path string) error{
+	puts := map[string]func(path string) error{
 		"nothing": func(string) error { return nil },
 		"a dir":   func(path string) error { return os.Mkdir(path, 0o755) },
 		"a tacho": func(path string) error { return os.WriteFile(path, nil, 0o755) },
-	} {
+	}
+	if runtime.GOOS != "windows" { // no execute bits there
+		puts["one that can't be run"] = func(path string) error { return os.WriteFile(path, nil, 0o644) }
+	}
+	for what, put := range puts {
 		isolateSwiftBar(t)
 		isolateRun(t)
 		gobin := t.TempDir()
@@ -108,22 +112,38 @@ func TestRunDoctorGoBin(t *testing.T) {
 	}
 }
 
-// A Claude row of a subscription without limits says where they come from, and
-// doesn't say the statusLine isn't set up: it can be and have brought none yet
-// (#604). The other rows have none to wait for, or have them.
+// A Claude row of a subscription whose limits the views show as unknown, if at
+// all, says where they come from, and doesn't say the statusLine isn't set up: it
+// can be and have brought none yet (#604). The other rows have none to wait for,
+// or have one.
 func TestReportToolStatusWithoutLimits(t *testing.T) {
-	const note = "\n           no rate limits — Claude Code gives them only to its statusLine command (its setup is checked below), after a response, on a subscription plan\n"
-	old := time.Now().Add(-3 * time.Hour).Format(time.RFC3339)
-	used := 10.0
-	limits := []schema.Limit{{Window: schema.WindowFiveHour, UsedPct: &used}}
+	const note = "\n           no current rate limits — Claude Code gives them only to its statusLine command (its setup is checked below), after a response, on a subscription plan\n"
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *string {
+		s := now.Add(d).Format(time.RFC3339)
+		return &s
+	}
+	limit := func(used float64, resetsAt *string) schema.Limit {
+		return schema.Limit{UsedPct: &used, ResetsAt: resetsAt}
+	}
+	claude := func(limits ...schema.Limit) schema.Tool {
+		return schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, Limits: limits}
+	}
+	stale := claude()
+	stale.Stale, stale.CollectedAt = true, at(-3*time.Hour)
+	reset, unread := limit(10, at(-time.Minute)), schema.Limit{ResetsAt: at(time.Hour)}
 	for _, c := range []struct {
 		name string
 		tool schema.Tool
 		want bool
 	}{
-		{"none", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription}, true},
-		{"none, stale", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, Stale: true, CollectedAt: &old}, true},
-		{"some", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, Limits: limits}, false},
+		{"none", claude(), true},
+		{"none, stale", stale, true},
+		{"every one reset since", claude(reset, limit(20, at(0))), true},
+		{"every use unknown", claude(unread, unread), true},
+		{"one reset, the other's use unknown", claude(reset, unread), true},
+		{"one of them current", claude(reset, limit(20, at(time.Hour))), false},
+		{"one whose reset time isn't known", claude(limit(10, nil), unread), false},
 		{"API key", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendAPI}, false},
 		{"Bedrock", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendBedrock}, false},
 		{"Vertex", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendVertex}, false},
@@ -131,8 +151,8 @@ func TestReportToolStatusWithoutLimits(t *testing.T) {
 		{"an error", schema.Tool{Tool: schema.ToolClaudeCode, Available: true, Backend: schema.BackendSubscription, Error: &schema.Error{Code: "no_usage"}}, false},
 		{"Codex", schema.Tool{Tool: schema.ToolCodex, Available: true, Backend: schema.BackendSubscription}, false},
 	} {
-		out := capture(t, &os.Stdout, func() { reportToolStatus(c.tool, time.Now()) })
-		if got := strings.Contains(out, "no rate limits"); got != c.want || got && !strings.HasSuffix(out, note) {
+		out := capture(t, &os.Stdout, func() { reportToolStatus(c.tool, now) })
+		if got := strings.Contains(out, "rate limits"); got != c.want || got && !strings.HasSuffix(out, note) {
 			t.Errorf("%s: reportToolStatus = %q, want the note: %v", c.name, out, c.want)
 		}
 	}

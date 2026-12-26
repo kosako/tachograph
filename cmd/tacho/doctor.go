@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -843,18 +844,23 @@ func reportToolStatus(t schema.Tool, now time.Time) {
 			status = "ok, but stale (" + age + ")"
 		}
 		fmt.Printf("  %-8s %s\n", label, status)
-		if limitsOnlyThroughStatusLine(t) {
-			fmt.Printf("  %-8s no rate limits — Claude Code gives them only to its statusLine command (its setup is checked below), after a response, on a subscription plan\n", "")
+		if awaitsStatusLineLimits(t, now) {
+			fmt.Printf("  %-8s no current rate limits — Claude Code gives them only to its statusLine command (its setup is checked below), after a response, on a subscription plan\n", "")
 		}
 	}
 }
 
-// limitsOnlyThroughStatusLine reports whether t is a Claude row without limits
-// that its statusLine would bring: the logs the row is read from without it hold
-// none (#604). Whether the statusLine is set up is for its own section to say; it
-// can be and have brought none yet. The other backends have no limits to bring.
-func limitsOnlyThroughStatusLine(t schema.Tool) bool {
-	return t.Tool == schema.ToolClaudeCode && t.Backend == schema.BackendSubscription && len(t.Limits) == 0
+// awaitsStatusLineLimits reports whether t is a Claude row whose limits are all
+// unknown, as the views show them (--%), and that its statusLine would bring: the
+// logs the row is read from without it hold none, and a snapshot's can all have
+// reset since (#604). Whether the statusLine is set up is for its own section to
+// say; it can be and have brought none yet. The other backends have no limits to
+// bring.
+func awaitsStatusLineLimits(t schema.Tool, now time.Time) bool {
+	return t.Tool == schema.ToolClaudeCode && t.Backend == schema.BackendSubscription &&
+		!slices.ContainsFunc(t.Limits, func(l schema.Limit) bool {
+			return l.UsedPct != nil && !schema.ResetPassed(l, now)
+		})
 }
 
 func doctorToolName(tool string) string {
