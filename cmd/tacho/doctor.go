@@ -977,16 +977,27 @@ func reportConfig() {
 		return
 	}
 	fmt.Println("config (" + dir + "):")
-	path := filepath.Join(dir, "config.json")
-	b, err := os.ReadFile(path)
-	err = inTheWay(path, err)
-	fmt.Println("  config.json:  " + jsonStateOf(b, err, config.Validate))
-	for _, w := range configValueWarnings(b, err) {
+	read := func(name string) ([]byte, error) {
+		path := filepath.Join(dir, name)
+		b, err := os.ReadFile(path)
+		return b, inTheWay(path, err)
+	}
+	b, err := read("config.json")
+	reportConfigFile("config.json", jsonStateOf(b, err, config.Validate), configWarnings(b, err))
+	tmpl, err := readTemplate(dir)
+	err = inTheWay(filepath.Join(dir, "statusline.tmpl"), err)
+	reportConfigFile("statusline.tmpl", templateState(tmpl, err), templateWarnings(tmpl))
+	b, err = read("pricing.json")
+	reportConfigFile("pricing.json", jsonStateOf(b, err, pricing.Validate), pricingWarnings(b, err))
+}
+
+// reportConfigFile prints what became of a config file and, under it, what in it
+// tacho ignores.
+func reportConfigFile(name, state string, warnings []string) {
+	fmt.Println("  " + name + ":  " + state)
+	for _, w := range warnings {
 		fmt.Println("    warning:  " + w)
 	}
-	tmpl, err := readTemplate(dir)
-	fmt.Println("  statusline.tmpl:  " + templateState(tmpl, inTheWay(filepath.Join(dir, "statusline.tmpl"), err)))
-	reportJSONFile("pricing.json", filepath.Join(dir, "pricing.json"), pricing.Validate)
 }
 
 // inTheWay is err, the error reading path, unless it says that path doesn't exist
@@ -1014,12 +1025,32 @@ func templateState(tmpl string, err error) string {
 	return "present"
 }
 
-// configValueWarnings lists the values in config.json's content b (read
-// with readErr) that the read path ignores (unknown tools, styles, metrics,
-// limit displays, out-of-range thresholds), with what tacho shows instead
-// (#230). Nothing when the file is missing or can't be read or decoded: its
-// state says so.
-func configValueWarnings(b []byte, readErr error) []string {
+// templateWarnings lists the placeholders in the template that show nothing
+// whatever the status holds (#605).
+func templateWarnings(tmpl string) []string {
+	var w []string
+	for _, p := range render.UnknownPlaceholders(tmpl) {
+		w = append(w, fmt.Sprintf("%s is not a placeholder — shown as %s", p, render.Missing))
+	}
+	return w
+}
+
+// pricingWarnings lists the names in pricing.json's content b (read with
+// readErr) that change no price (#605). Nothing when the file is ignored as a
+// whole: its state says so.
+func pricingWarnings(b []byte, readErr error) []string {
+	if readErr != nil || pricing.Validate(b) != nil {
+		return nil
+	}
+	return pricing.Warnings(b)
+}
+
+// configWarnings lists what in config.json's content b (read with readErr) the
+// read path ignores: values (unknown tools, styles, metrics, limit displays,
+// out-of-range thresholds), with what tacho shows instead (#230), and names that
+// aren't settings (#605). Nothing when the file is missing or can't be read or
+// decoded: its state says so.
+func configWarnings(b []byte, readErr error) []string {
 	if readErr != nil {
 		return nil
 	}
@@ -1030,24 +1061,12 @@ func configValueWarnings(b []byte, readErr error) []string {
 	return c.Warnings()
 }
 
-// reportJSONFile reports whether a file is there, with a decode check, so a broken
-// config.json / pricing.json is visible here instead of being silently ignored by the
-// lenient render-path loaders. validate is the loader's own decode check
-// (config.Validate / pricing.Validate), which also catches a wrongly typed
-// value: the loaders ignore the whole file for that too (#260).
-func reportJSONFile(label, path string, validate func([]byte) error) {
-	fmt.Println("  " + label + ":  " + jsonFileState(path, validate))
-}
-
-// jsonFileState classifies a JSON config file for the doctor report. A nil
-// validate checks JSON syntax only.
-func jsonFileState(path string, validate func([]byte) error) string {
-	b, err := os.ReadFile(path)
-	return jsonStateOf(b, inTheWay(path, err), validate)
-}
-
-// jsonStateOf is jsonFileState for a file already read: b is its content,
-// err the error reading it.
+// jsonStateOf classifies a JSON config file for the doctor report, so a broken
+// one is visible here instead of being silently ignored by the lenient
+// render-path loaders: b is its content, err the error reading it. validate is
+// the loader's own decode check (config.Validate / pricing.Validate), which also
+// catches a wrongly typed value: the loaders ignore the whole file for that too
+// (#260). A nil one checks JSON syntax only.
 func jsonStateOf(b []byte, err error, validate func([]byte) error) string {
 	if errors.Is(err, fs.ErrNotExist) {
 		return "(default)"

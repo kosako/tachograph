@@ -125,9 +125,9 @@ tacho daily -days 30   # per-day estimated cost / tokens (default 30 days, recom
 tacho statusline       # Claude Code statusLine adapter (reads stdin JSON)
 tacho setup claude     # print/install the Claude Code statusLine config (--write)
 tacho setup swiftbar   # print/install the SwiftBar plugin (--write)
-tacho doctor           # diagnose install path, data sources, cache, integrations (and unknown config values)
+tacho doctor           # diagnose install path, data sources, cache, integrations (and names or values the config files get wrong)
 tacho version          # print the installed version (also tacho --version)
-tacho config show|set  # show / change settings (~/.config/tachograph/config.json; show also warns about unknown values; statusline-preset and more below)
+tacho config show|set  # show / change settings (~/.config/tachograph/config.json; show also warns about unknown names and values; statusline-preset and more below)
 tacho help             # list the commands (also tacho -h / --help)
 ```
 
@@ -305,6 +305,12 @@ Placeholders are `{tool.field}` with `tool` = `claude` | `codex`:
 | `cwd` | session working directory (basename) |
 | `stale` | `⚠1h ` (marker + data age) when older than 60 minutes, else empty (Codex has no live feed and its limit windows stay valid for hours, so it goes stale after 5 hours; in the status line Claude's data comes fresh from Claude Code on every call, so `{claude.stale}` is normally empty) |
 | `age` | age of the data, `42s` / `5m` / `1h` / `3d` |
+
+A name in lowercase letters, digits, and dots that tacho doesn't know, such as
+`{claude.week.pct}`, reads `--`, as one without data does; `tacho doctor` points
+out such names in `statusline.tmpl`. One with an uppercase letter or a `_` isn't
+taken for a placeholder: it is shown as written, and `tacho doctor` leaves it at
+that.
 
 Only the windows there are: `5h.pct` and `wk.pct` read `--` while the tool
 doesn't report that window. `limits` leaves such a window out, and shows it
@@ -611,7 +617,8 @@ and a new model priced by an older generation's row of its family shows there
 too (tacho doesn't judge whether the row is the right one). If `pricing.json`
 can't be parsed (bad JSON, a value of the wrong type, or a negative rate), the
 whole file is ignored and the built-in prices stand; `tacho doctor` flags syntax
-errors, wrongly typed values, and negative rates.
+errors, wrongly typed values, and negative rates. A mistyped price name, such as
+`inputs`, is ignored by itself, and `tacho doctor` flags that too.
 
 ### Per-day cost / tokens (`tacho daily`)
 

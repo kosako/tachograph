@@ -49,8 +49,8 @@ type Config struct {
 	Limits  Limits   `json:"limits"`
 	Notify  Notify   `json:"notify"`
 
-	// warnings describes the values in the loaded file that no renderer
-	// understands (see Warnings). Unexported so it stays out of the JSON
+	// warnings describes what in the loaded file no renderer understands (see
+	// Warnings). Unexported so it stays out of the JSON
 	// that `config show` prints and Save writes.
 	warnings []string
 }
@@ -313,6 +313,9 @@ func parse(b []byte) (Config, error) {
 	// Duplicates are merged into one silently, here and in `config set`
 	// alike (NormalizeThresholds).
 	c.warnings = valueWarnings(c, c.Notify.Thresholds)
+	for _, name := range UnknownNames(b, c) {
+		c.warnings = append(c.warnings, fmt.Sprintf("%q is not a setting — ignored", name))
+	}
 	c.Notify.Thresholds = NormalizeThresholds(c.Notify.Thresholds)
 	return c, nil
 }

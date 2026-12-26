@@ -494,7 +494,7 @@ func TestConfigKeysAreHandledEverywhere(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				return configValueWarnings(b, nil)
+				return configWarnings(b, nil)
 			}
 			if got := warnings(); len(got) != 1 || !strings.HasPrefix(got[0], key+": ") {
 				t.Errorf("doctor's warnings about %s = %q, want one about %s", file, got, key)
