@@ -197,6 +197,7 @@ func TestCollectFutureReadingsBoundTheReading(t *testing.T) {
 		{"output alone after one that is not from the future and has no windows", []string{turn(-time.Minute) + usage(-time.Minute, 95), limits(ahead-3*time.Hour, 30) + output(ahead-2*time.Hour)}, ahead, nil, 95, -1},
 		{"one that is not, written to when the clock ran ahead", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Minute)}, ahead, []int64{all}, 90, 90},
 		{"one that is not, a line from the future in the tail", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(-time.Minute) + turn(ahead)}, ahead, []int64{all}, 90, 90},
+		{"one that is not, back to lines from the future in the tail", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(ahead) + turn(-time.Minute)}, ahead, []int64{all}, 90, 90},
 		{"one that is not, no line in the tail", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + long(-time.Minute)}, ahead, []int64{all}, 90, 90},
 		{"usage from the future, a line that is not after it", []string{turn(-time.Minute) + usage(-time.Minute, 95), limits(-time.Hour, 90) + output(ahead-2*time.Hour) + usage(ahead-time.Hour, 30) + turn(-time.Minute)}, 0, nil, 95, -1},
 		{"one last written today", []string{latest, turn(-time.Hour) + limits(-time.Hour, 90) + output(-time.Minute)}, -time.Minute, []int64{all}, 90, 90},

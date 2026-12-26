@@ -269,7 +269,7 @@ func rolloutsByMtime(dir string) ([]RolloutFile, error) {
 // tail misses is looked for by widening too, until the windows are found or the
 // reading is back past cutoff (#599).
 //
-// A rollout whose tail is from the future (tailAhead) is read no further for what
+// A rollout whose tail is from the future (lastEvents) is read no further for what
 // isn't. That would be from before the clock ran ahead, an older observation, and
 // looking for it would read such a rollout whole, on every run, until the clock
 // caught up with it. It is read on, by the rules above, only as long as nothing
@@ -282,14 +282,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 	if err != nil {
 		return latest{}, err
 	}
-	var found latest
-	var ahead bool
-	judge := func() { // by one time, the clock's once lines have been read
-		read := clock()
-		found = lastEvents(lines, read)
-		ahead = tailAhead(found, lines, read)
-	}
-	judge()
+	found, ahead := lastEvents(lines, clock())
 	scan := func() bool {
 		if found.tc == nil {
 			return session == nil || session.future && !ahead
@@ -326,7 +319,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		if lines, whole, _, err = tailLines(path, end, size); err != nil {
 			return latest{}, err
 		}
-		judge()
+		found, ahead = lastEvents(lines, clock())
 	}
 	if scan() {
 		if rereadHook != nil {
@@ -335,30 +328,9 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		if lines, err = allLines(path); err != nil {
 			return latest{}, err
 		}
-		judge()
+		found, _ = lastEvents(lines, clock())
 	}
 	return found, nil
-}
-
-// tailAhead reports whether lines, a rollout's end holding found, are from the
-// future at read: its latest token_count is, or, without one, every line that is
-// dated.
-func tailAhead(found latest, lines [][]byte, read time.Time) bool {
-	if found.tc != nil {
-		return found.tc.future
-	}
-	ahead := false
-	for _, l := range lines {
-		if ev, ok := ParseEvent(l); ok {
-			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil {
-				if !schema.FromFuture(ts, read) {
-					return false
-				}
-				ahead = true
-			}
-		}
-	}
-	return ahead
 }
 
 // rereadHook, when set by a test, runs before each read of a rollout after its
@@ -451,12 +423,22 @@ func allLines(path string) ([][]byte, error) {
 // limits (API-key use) must not be parsed back to its start. A token_count
 // from the future at read, the time lines were read at, stands in only for a
 // kind they hold no other of (#601).
-func lastEvents(lines [][]byte, read time.Time) latest {
-	var found, ahead latest
+//
+// future reports whether lines themselves are from the future: the session's
+// token_count found is or, without one, every line that is dated.
+func lastEvents(lines [][]byte, read time.Time) (found latest, future bool) {
+	var ahead latest
+	var past bool // a line that isn't from the future
 	for i := len(lines) - 1; i >= 0; i-- {
 		ev, evOK := ParseEvent(lines[i])
 		if !evOK {
 			continue
+		}
+		if found.tc == nil && !past {
+			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil {
+				future = schema.FromFuture(ts, read)
+				past = !future
+			}
 		}
 		if found.tc != nil && found.turn != nil {
 			if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil && ts.Before(limitsFloor(found.tc.at)) {
@@ -488,7 +470,10 @@ func lastEvents(lines [][]byte, read time.Time) latest {
 			found.take(r)
 		}
 	}
-	return found
+	if found.tc != nil {
+		future = found.tc.future
+	}
+	return found, future
 }
 
 // build assembles the tool from the session's events and the account's rate
