@@ -730,13 +730,22 @@ func runStatuslineWithIO(args []string, stdin io.Reader, stdout io.Writer, clock
 // built-in default.
 func loadTemplate() string {
 	if dir := config.Dir(); dir != "" {
-		if b, err := os.ReadFile(filepath.Join(dir, "statusline.tmpl")); err == nil {
-			if t := render.FirstTemplateLine(string(b)); t != "" {
-				return t
-			}
+		if t, err := readTemplate(dir); err == nil && t != "" {
+			return t
 		}
 	}
 	return render.DefaultTemplate
+}
+
+// readTemplate is the template in dir's statusline.tmpl, or "" when no line of it
+// is one. doctor reads the file with it too, so it reports what the statusline
+// does with it (#626).
+func readTemplate(dir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "statusline.tmpl"))
+	if err != nil {
+		return "", err
+	}
+	return render.FirstTemplateLine(string(b)), nil
 }
 
 // statusClock is the time `tacho status`, the bare `tacho`, a SwiftBar tick, and

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -504,33 +503,6 @@ func claudeSettingsPath() string {
 		return ""
 	}
 	return filepath.Join(root, "settings.json")
-}
-
-// claudeStatusLineCommand extracts the configured statusLine command, or a
-// sentinel string describing why there isn't one.
-func claudeStatusLineCommand(path string) (string, error) {
-	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return "(missing)", nil
-	}
-	if err != nil {
-		// Unreadable for another reason (permissions, a directory): not
-		// "not configured", and `tacho setup claude --write` would fail on
-		// the same read, so the caller reports the error itself (#440).
-		return "", err
-	}
-	var s struct {
-		StatusLine *struct {
-			Command string `json:"command"`
-		} `json:"statusLine"`
-	}
-	if err := json.Unmarshal(b, &s); err != nil {
-		return "(unreadable)", nil
-	}
-	if s.StatusLine == nil || s.StatusLine.Command == "" {
-		return "(no statusLine)", nil
-	}
-	return s.StatusLine.Command, nil
 }
 
 // statusLineResolves checks that the first token of the command exists as an

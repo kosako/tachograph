@@ -450,43 +450,6 @@ func TestClaudeSettingsPath(t *testing.T) {
 	}
 }
 
-func TestNewestJSONLPicksNewestNestedFile(t *testing.T) {
-	root := t.TempDir()
-	oldPath := filepath.Join(root, "projects", "old.jsonl")
-	newPath := filepath.Join(root, "sessions", "2026", "07", "02", "new.jsonl")
-	if err := os.MkdirAll(filepath.Dir(oldPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(newPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(oldPath, []byte("{}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(newPath, []byte("{}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	oldTime := time.Date(2026, 7, 2, 10, 0, 0, 0, time.UTC)
-	newTime := oldTime.Add(2 * time.Hour)
-	if err := os.Chtimes(oldPath, oldTime, oldTime); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(newPath, newTime, newTime); err != nil {
-		t.Fatal(err)
-	}
-
-	got, count, err := newestJSONL(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if count != 2 {
-		t.Fatalf("count = %d, want 2", count)
-	}
-	if !got.Equal(newTime) {
-		t.Fatalf("newest = %v, want %v", got, newTime)
-	}
-}
-
 func TestDoctorErrorHints(t *testing.T) {
 	got := doctorErrorHint(schema.ToolCodex, "no_token_count")
 	if !strings.Contains(got, "token_count") || !strings.Contains(got, "CODEX_HOME") {

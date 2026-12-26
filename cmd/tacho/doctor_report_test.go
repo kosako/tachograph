@@ -66,7 +66,7 @@ func TestReportJSONLTree(t *testing.T) {
 	cases = append(cases, struct{ name, path, want string }{"a file", file, "unreadable ("})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, newestJSONL, clock, "the hint") })
+			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, newestTranscript, clock, "the hint") })
 			if !strings.HasPrefix(out, "  Logs:") || !strings.Contains(out, c.want) {
 				t.Errorf("reportJSONLTree(%s) = %q, want a Logs line with %q", c.name, out, c.want)
 			}
