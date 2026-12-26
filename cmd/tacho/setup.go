@@ -468,6 +468,16 @@ func goBin() string {
 	return ""
 }
 
+// holdsTacho reports whether dir holds a tacho, under the name `go install`
+// gives it.
+func holdsTacho(dir string) bool {
+	name := "tacho"
+	if runtime.GOOS == "windows" {
+		name = "tacho.exe"
+	}
+	return isRegularFile(filepath.Join(dir, name))
+}
+
 // goBinFrom resolves go install's target directory from GOBIN and GOPATH
 // values; "" when both are empty.
 func goBinFrom(gobin, gopath string) string {

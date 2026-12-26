@@ -18,6 +18,7 @@ import (
 // unreadable one, and one with logs apart (#445).
 func TestReportJSONLTree(t *testing.T) {
 	now := time.Now()
+	clock := func() time.Time { return now }
 	present := t.TempDir()
 	for i, name := range []string{"a.jsonl", "b.jsonl", "notes.txt"} {
 		p := filepath.Join(present, "p", name)
@@ -65,7 +66,7 @@ func TestReportJSONLTree(t *testing.T) {
 	cases = append(cases, struct{ name, path, want string }{"a file", file, "unreadable ("})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, newestJSONL, now, "the hint") })
+			out := capture(t, &os.Stdout, func() { reportJSONLTree("Logs", c.path, newestJSONL, clock, "the hint") })
 			if !strings.HasPrefix(out, "  Logs:") || !strings.Contains(out, c.want) {
 				t.Errorf("reportJSONLTree(%s) = %q, want a Logs line with %q", c.name, out, c.want)
 			}
@@ -100,7 +101,7 @@ func TestReportDataSourcesCodexHint(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		out := capture(t, &os.Stdout, func() { reportDataSources(now) })
+		out := capture(t, &os.Stdout, func() { reportDataSources(func() time.Time { return now }) })
 		_, line, _ := strings.Cut(out, "Codex sessions:")
 		if !strings.Contains(line, c.want) || strings.Contains(line, once) != (c.want == once) {
 			t.Errorf("%s: Codex sessions:%s want %q", c.name, line, c.want)
@@ -159,7 +160,7 @@ func TestReportDataSourcesUnlistable(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			out := capture(t, &os.Stdout, func() { reportDataSources(time.Now()) })
+			out := capture(t, &os.Stdout, func() { reportDataSources(time.Now) })
 			if !strings.Contains(out, c.line+"unreadable ("+dir+"): ") || strings.Contains(out, "run Codex once") {
 				t.Errorf("%s in place of %s, with %q: %s\nwant that it is unreadable", what, c.dir, c.rollout, out)
 			}
