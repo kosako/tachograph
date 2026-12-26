@@ -212,9 +212,9 @@ func runSetupSwiftBar(args []string) int {
 		}
 		return 1
 	}
-	if len(found.nested) == 1 {
-		fmt.Fprintln(os.Stderr, "tacho: the tacho plugin is in a folder below SwiftBar's plugin folder; "+moveUpAdvice(found.nested[0], dir)+", then run this again:")
-		fmt.Fprintln(os.Stderr, "  "+found.nested[0])
+	if plugin, ok := found.toMove(); ok {
+		fmt.Fprintln(os.Stderr, "tacho: the tacho plugin is in a folder below SwiftBar's plugin folder; "+moveUpAdvice(plugin, dir)+", then run this again:")
+		fmt.Fprintln(os.Stderr, "  "+plugin)
 		return 1
 	}
 	if err != nil {

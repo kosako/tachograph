@@ -96,6 +96,7 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 		// One plugin to SwiftBar, which knows a file by where it really is.
 		{"a link to one in a folder", []string{"tacho.1m.sh -> plugins/ai/tacho.1m.sh", "ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}},
 		{"a hard link to one in a folder", []string{"ai/tacho.1m.sh", "tacho.1m.sh = plugins/ai/tacho.1m.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.1m.sh"}},
+		{"two links to one, in a folder", []string{"ai/tacho.1m.sh -> x.sh", "ai/tacho.5m.sh -> x.sh"}, []string{"x.sh"}, refuse, []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh"}},
 		{"two links to one, directly", []string{"tacho.1m.sh -> x.sh", "tacho.5m.sh -> x.sh"}, []string{"x.sh"}, refuse, []string{"tacho.1m.sh", "tacho.5m.sh"}}, // as before
 		{"a folder and a link to it", []string{"a/tacho.1m.sh", "b -> plugins/a"}, nil, refuse, []string{"a/tacho.1m.sh"}},
 		{"links round in a loop", []string{"a/up -> plugins", "a/tacho.1m.sh"}, nil, refuse, []string{"a/tacho.1m.sh"}},
@@ -105,6 +106,7 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 		{"a dead link in a folder", []string{"ai/tacho.1m.sh -> gone"}, nil, refuse, []string{"ai/tacho.1m.sh"}},
 		{"directly with a dead link in a folder", []string{"tacho.1m.sh", "ai/tacho.5m.sh -> gone"}, nil, top, []string{"tacho.1m.sh"}},
 		{"a dead link to a folder", []string{"ai -> gone"}, nil, added, nil},
+		{"a link to below a file", []string{"other.1m.sh", "ai -> plugins/other.1m.sh/ai"}, nil, added, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, setting := isolateSwiftBar(t)
@@ -302,6 +304,21 @@ func TestSwiftBarSubfolderOutOfReach(t *testing.T) {
 	if stderr := write(); !strings.Contains(stderr, filepath.Join(*setting, "ai")) {
 		t.Errorf("a link out of reach: setup says %q", stderr)
 	}
+	// Whatever the link's name, and with a plugin directly there.
+	ai, named := filepath.Join(*setting, "ai"), filepath.Join(*setting, "tacho.dir.sh")
+	if err := os.Rename(ai, named); err != nil {
+		t.Fatal(err)
+	}
+	pluginTree(t, *setting, []string{"tacho.1m.sh"})
+	if stderr := write(); !strings.Contains(stderr, named) {
+		t.Errorf("a link out of reach, named like a plugin: setup says %q", stderr)
+	}
+	if out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }); !strings.Contains(out, "can't read all of SwiftBar's plugin folder: ") || !strings.Contains(out, named) {
+		t.Errorf("a link out of reach, named like a plugin: doctor says %q", out)
+	}
+	if err := os.Remove(filepath.Join(*setting, "tacho.1m.sh")); err != nil {
+		t.Fatal(err)
+	}
 	pluginTree(t, *setting, []string{"b/tacho.1m.sh"})
 	if stderr, p := write(), filepath.Join(*setting, "b", "tacho.1m.sh"); !strings.Contains(stderr, p) {
 		t.Errorf("a plugin below and a link out of reach: setup says %q, want it to name %s", stderr, p)
@@ -333,7 +350,10 @@ func TestDoctorOnAPluginBelowSaysToMoveIt(t *testing.T) {
 	}{
 		{"runs a tacho that is gone", []string{"ai/tacho.1m.sh"}, gone, "", "", move},
 		{"found on the PATH", []string{"ai/tacho.1m.sh"}, otherPlugin, "", "", move},
-		{"the one running", []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh"}, gone, "ai/tacho.1m.sh", "", move},
+		{"the one running", []string{"ai/tacho.1m.sh"}, gone, "ai/tacho.1m.sh", "", move},
+		{"the one running, of several", []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh"}, gone, "ai/tacho.1m.sh", "", ""},
+		{"the one running, linked to directly there", []string{"ai/tacho.1m.sh", "tacho.1m.sh -> plugins/ai/tacho.1m.sh"}, gone, "ai/tacho.1m.sh", "", ""},
+		{"the one running, from another folder", []string{"ai/tacho.1m.sh", "../other/tacho.1m.sh"}, gone, "../other/tacho.1m.sh", "", ""},
 		{"a link", []string{"ai/run.sh", "ai/tacho.1m.sh -> plugins/ai/run.sh"}, gone, "", "", relink},
 		{"directly there", []string{"tacho.1m.sh"}, gone, "", "", ""},
 		{"directly there, the setting with a slash", []string{"tacho.1m.sh"}, gone, "", "/", ""},
@@ -365,9 +385,6 @@ func TestDoctorOnAPluginBelowSaysToMoveIt(t *testing.T) {
 			}
 			if !strings.Contains(doctor, "    note:     first "+c.advice+dir+" itself, or remove it") {
 				t.Errorf("doctor: %q; want %q", doctor, c.advice)
-			}
-			if c.running != "" {
-				return // setup sees both
 			}
 			stderr := capture(t, &os.Stderr, func() {
 				capture(t, &os.Stdout, func() { runSetup([]string{"swiftbar", "--write"}) })

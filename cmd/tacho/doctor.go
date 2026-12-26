@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kosako/tachograph/internal/agentpath"
@@ -377,7 +378,7 @@ func reportSwiftBarPlugin(exe string) {
 	}
 }
 
-func reportSwiftBarPluginFile(plugin, exe, setupDir string, several bool) {
+func reportSwiftBarPluginFile(plugin, exe, setupDir string, showOK bool) {
 	fmt.Println("  SwiftBar:   plugin found (" + plugin + ")")
 	var warning, note string
 	if script, err := readPluginScript(plugin); err != nil {
@@ -391,20 +392,16 @@ func reportSwiftBarPluginFile(plugin, exe, setupDir string, several bool) {
 	if note != "" {
 		fmt.Println("    note:     " + note)
 	}
-	if strings.Contains(warning+note, "`tacho setup swiftbar --write`") && !several && inSubfolder(setupDir, plugin) {
-		// setup stops until then; of several it names what to do with each (#607).
-		fmt.Println("    note:     first " + moveUpAdvice(plugin, setupDir) + ", as `tacho setup swiftbar --write` writes only there")
+	if strings.Contains(warning+note, "`tacho setup swiftbar --write`") {
+		// setup stops on this one until then (#607).
+		found, _ := scanPluginDir(setupDir, true)
+		if p, ok := found.toMove(); ok && p == plugin {
+			fmt.Println("    note:     first " + moveUpAdvice(plugin, setupDir) + ", as `tacho setup swiftbar --write` writes only there")
+		}
 	}
-	if several && warning == "" && note == "" {
+	if showOK && warning == "" && note == "" {
 		fmt.Println("    exec:     ok")
 	}
-}
-
-// inSubfolder reports whether path is in a folder below dir, not directly in
-// dir.
-func inSubfolder(dir, path string) bool {
-	rel, err := filepath.Rel(dir, filepath.Dir(path))
-	return dir != "" && err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
 // moveUpAdvice says how to get plugin, in a folder below dir, into dir itself. A
@@ -715,13 +712,22 @@ type pluginDir struct {
 	unresolved []string
 }
 
+// toMove is the plugin setup stops on until it is moved: the only one, in a
+// folder below. Of several, setup names them all.
+func (d pluginDir) toMove() (plugin string, ok bool) {
+	if len(d.plugins) == 0 && len(d.nested) == 1 {
+		return d.nested[0], true
+	}
+	return "", false
+}
+
 // scanPluginDir sorts the tacho plugins in dir and, with below, in the folders
 // below it, which SwiftBar runs too (#607): links to a folder are followed,
 // hidden folders and .swiftbar packages, a plugin each, aren't. SwiftBar knows a
-// file by its path with the links resolved, so one met again through a link
-// counts once, where it is met first, dir itself before those below; a hard link
-// is another plugin. The error is the first that kept a folder or a possible
-// plugin from being read; the rest is returned all the same.
+// file by its path with the links resolved, so one below that a link directly in
+// dir leads to is that same plugin; a hard link is another. The error is the
+// first that kept a folder or a possible plugin from being read; the rest is
+// returned all the same.
 func scanPluginDir(dir string, below bool) (pluginDir, error) {
 	var found pluginDir
 	var unread error
@@ -730,16 +736,13 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			unread = err
 		}
 	}
-	met := map[string]bool{}
-	meet := func(path string) (first bool) {
+	resolved := func(path string) string {
 		if real, err := filepath.EvalSymlinks(path); err == nil {
-			path = real
+			return real
 		}
-		first = !met[path]
-		met[path] = true
-		return first
+		return path
 	}
-	meet(dir)
+	met := map[string]bool{resolved(dir): true} // folders, and the plugins directly in dir
 	for folders := []string{dir}; len(folders) > 0; folders = folders[1:] {
 		entries, err := os.ReadDir(folders[0])
 		if err != nil {
@@ -753,30 +756,37 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			p := filepath.Join(folders[0], e.Name())
 			info, err := os.Stat(p)
 			if err != nil {
-				if _, itself := os.Lstat(p); itself != nil {
-					failed(itself) // its folder can be listed but not entered, say
+				if _, itself := os.Lstat(p); itself != nil || !leadsNowhere(err) {
+					failed(err) // its folder can be listed but not entered, say
 				} else if plugin {
 					found.unresolved = append(found.unresolved, p)
-				} else if errors.Is(err, fs.ErrPermission) {
-					failed(err) // a link to what may be a folder
 				}
-				continue // any other link that leads nowhere is nothing to SwiftBar
+				continue
 			}
 			switch {
 			case info.IsDir():
-				if below && !strings.HasPrefix(e.Name(), ".") && filepath.Ext(e.Name()) != ".swiftbar" && meet(p) {
-					folders = append(folders, p)
+				if !below || strings.HasPrefix(e.Name(), ".") || filepath.Ext(e.Name()) == ".swiftbar" || met[resolved(p)] {
+					continue
 				}
-			case plugin && info.Mode().IsRegular():
-				if first := meet(p); folders[0] == dir {
-					found.plugins = append(found.plugins, p)
-				} else if first {
-					found.nested = append(found.nested, p)
-				}
+				met[resolved(p)] = true
+				folders = append(folders, p)
+			case !plugin || !info.Mode().IsRegular():
+			case folders[0] == dir:
+				met[resolved(p)] = true
+				found.plugins = append(found.plugins, p)
+			case !met[resolved(p)]:
+				found.nested = append(found.nested, p)
 			}
 		}
 	}
 	return found, unread
+}
+
+// leadsNowhere reports whether err, from following a link, says that there is
+// nothing at its end, rather than that the end couldn't be reached. Windows,
+// which SwiftBar doesn't run on, has errors of its own for a loop.
+func leadsNowhere(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) || runtime.GOOS == "windows"
 }
 
 // searchedDir is a plugin folder to search, and whether the folders below it
