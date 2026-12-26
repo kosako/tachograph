@@ -475,7 +475,11 @@ func holdsTacho(dir string) bool {
 	if runtime.GOOS == "windows" {
 		name = "tacho.exe"
 	}
-	_, err := exec.LookPath(filepath.Join(dir, name))
+	path := filepath.Join(dir, name)
+	if !isRegularFile(path) {
+		return false // on Windows, LookPath takes a tacho.exe.exe for it
+	}
+	_, err := exec.LookPath(path)
 	return err == nil
 }
 

@@ -91,6 +91,7 @@ func TestRunDoctorGoBin(t *testing.T) {
 		"nothing": func(string) error { return nil },
 		"a dir":   func(path string) error { return os.Mkdir(path, 0o755) },
 		"a tacho": func(path string) error { return os.WriteFile(path, nil, 0o755) },
+		"another": func(path string) error { return os.WriteFile(path+".exe", nil, 0o755) },
 	}
 	if runtime.GOOS != "windows" { // no execute bits there
 		puts["one that can't be run"] = func(path string) error { return os.WriteFile(path, nil, 0o644) }
