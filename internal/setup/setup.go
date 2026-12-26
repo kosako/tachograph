@@ -106,10 +106,24 @@ type statusLine struct {
 
 // Snippet renders the JSON block to paste into ~/.claude/settings.json.
 func Snippet(command string) string {
-	b, _ := json.MarshalIndent(map[string]statusLine{
+	b, _ := marshalJSON(map[string]statusLine{
 		"statusLine": {Type: "command", Command: command, Padding: 0},
-	}, "", "  ")
+	}, "  ")
 	return string(b)
+}
+
+// marshalJSON is json.MarshalIndent with this indent ("" for none), except that
+// &, <, and > stay as they are: people read and edit the commands in
+// settings.json, and json.Marshal writes the && of one as \u0026\u0026 (#606).
+func marshalJSON(v any, indent string) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", indent)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil // Encode ends the value with a newline
 }
 
 // Backup is what to keep of the settings a merge replaces, in ascending order
@@ -164,7 +178,7 @@ func MergeSettings(existing []byte, command string) (merged []byte, backup Backu
 		backup = max(backup, BackupNone)
 	}
 	obj["statusLine"] = mergeStatusLine(old, command)
-	out, err := json.MarshalIndent(obj, "", "  ")
+	out, err := marshalJSON(obj, "  ")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -177,7 +191,7 @@ func MergeSettings(existing []byte, command string) (merged []byte, backup Backu
 func mergeStatusLine(old json.RawMessage, command string) json.RawMessage {
 	fields, ok := objectFields(old)
 	if !ok {
-		b, _ := json.Marshal(statusLine{Type: "command", Command: command, Padding: 0})
+		b, _ := marshalJSON(statusLine{Type: "command", Command: command, Padding: 0}, "")
 		return b
 	}
 	for _, set := range []field{{"type", jsonString("command")}, {"command", jsonString(command)}} {
@@ -233,7 +247,7 @@ func objectFields(raw json.RawMessage) (fields []field, ok bool) {
 }
 
 func jsonString(s string) json.RawMessage {
-	b, _ := json.Marshal(s)
+	b, _ := marshalJSON(s, "")
 	return b
 }
 

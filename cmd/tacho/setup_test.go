@@ -134,7 +134,7 @@ func TestSetupClaudeWriteKeepsALaterStatusLine(t *testing.T) {
 			if err := json.Compact(&got, after); err != nil {
 				t.Fatal(err)
 			}
-			want := `{"statusLine":` + strings.NewReplacer("<", `\u003c`, "&", `\u0026`, ">", `\u003e`).Replace(fill(c.want)) + `,"theme":"light"}`
+			want := `{"statusLine":` + fill(c.want) + `,"theme":"light"}`
 			if got.String() != want {
 				t.Errorf("settings.json = %s\nwant            %s", got.String(), want)
 			}

@@ -93,7 +93,7 @@ func TestMergeSettingsPreservesEveryValue(t *testing.T) {
 // assertMerged checks what MergeSettings returned for existing: a JSON object
 // whose statusLine runs command and whose other keys are existing's, each with
 // the same value. Values are compared decoded, with numbers kept as their text,
-// so json's re-escaping of strings passes and a rounded number does not.
+// so a string escaped another way passes and a rounded number does not.
 func assertMerged(t *testing.T, existing, out []byte, command string) {
 	t.Helper()
 	var got map[string]json.RawMessage
