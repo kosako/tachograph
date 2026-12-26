@@ -553,12 +553,12 @@ func TestFindSwiftBarPlugin(t *testing.T) {
 }
 
 // firstSwiftBarPlugin is the first plugin findSwiftBarPlugins returns, or ""
-// when it returns none; these cases have no unresolved link.
+// when it returns none; nothing stops setup in these cases.
 func firstSwiftBarPlugin(t *testing.T) string {
 	t.Helper()
-	plugins, unresolved := findSwiftBarPlugins()
-	if unresolved != "" {
-		t.Fatalf("findSwiftBarPlugins unresolved = %q, want none", unresolved)
+	_, plugins, blocked := findSwiftBarPlugins()
+	if blocked != "" {
+		t.Fatalf("findSwiftBarPlugins blocked = %q, want none", blocked)
 	}
 	if len(plugins) == 0 {
 		return ""

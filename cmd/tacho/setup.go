@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -198,19 +199,21 @@ func runSetupSwiftBar(args []string) int {
 		return 1
 	}
 	// Replace an installed tacho plugin in place, keeping its name (the name
-	// carries the refresh interval); otherwise add tacho.30s.sh. A folder that
-	// can't be listed could hide an installed plugin, so nothing is written.
-	found, err := scanPluginDir(dir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "tacho: cannot read SwiftBar's plugin folder:", err)
-		return 1
-	}
-	plugins := found.plugins
+	// carries the refresh interval); otherwise add tacho.30s.sh. SwiftBar runs
+	// the plugins in the folders below too, so with one there nothing is
+	// written: tacho.30s.sh would be a second (#607).
+	found, scanErr := scanPluginDir(dir, true)
+	plugins := slices.Concat(found.plugins, found.nested)
 	if len(plugins) > 1 {
-		fmt.Fprintln(os.Stderr, "tacho: multiple tacho plugins found in SwiftBar's plugin folder; keep one and remove or move the others, then run this again:")
+		fmt.Fprintln(os.Stderr, "tacho: multiple tacho plugins found in SwiftBar's plugin folder; keep one and remove or move the others out of it, then run this again:")
 		for _, plugin := range plugins {
 			fmt.Fprintln(os.Stderr, "  "+plugin)
 		}
+		return 1
+	}
+	if len(found.nested) == 1 {
+		fmt.Fprintln(os.Stderr, "tacho: the tacho plugin is in a folder below SwiftBar's plugin folder; move it into "+dir+" itself or remove it, then run this again:")
+		fmt.Fprintln(os.Stderr, "  "+found.nested[0])
 		return 1
 	}
 	path := ""
@@ -218,6 +221,12 @@ func runSetupSwiftBar(args []string) int {
 		path = plugins[0]
 	}
 	if path == "" {
+		// A folder that can't be listed could hide an installed plugin, so
+		// nothing is added.
+		if scanErr != nil {
+			fmt.Fprintln(os.Stderr, "tacho: cannot read SwiftBar's plugin folder:", scanErr)
+			return 1
+		}
 		// A tacho plugin linked in from elsewhere is still the installed one
 		// when its link can't be resolved, though it isn't counted as a
 		// plugin: adding tacho.30s.sh beside it would leave two plugins once
