@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -290,6 +291,32 @@ func TestSwiftBarSubfolderOutOfReach(t *testing.T) {
 		t.Errorf("a path too long: setup says %q", stderr)
 	}
 
+	// A folder at the end of as many links as the system follows: a link in it
+	// would be one too many.
+	*setting = t.TempDir()
+	chain, elsewhere := t.TempDir(), t.TempDir()
+	pluginTree(t, *setting, []string{"z/other.1m.sh"})
+	pluginTree(t, elsewhere, []string{"tacho.1m.sh"})
+	symlinkOrSkip(t, elsewhere, filepath.Join(*setting, "z", "b"))
+	last := filepath.Join(*setting, "z")
+	for i := range 300 {
+		next := filepath.Join(chain, strconv.Itoa(i))
+		symlinkOrSkip(t, last, next)
+		if _, err := os.Stat(filepath.Join(next, "other.1m.sh")); err != nil {
+			break
+		}
+		last = next
+	}
+	if err := os.Rename(last, filepath.Join(*setting, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(*setting, "a", "b")); err == nil {
+		t.Error("the links to b aren't too many to follow")
+	}
+	if stderr, p := write(), filepath.Join(*setting, "a", "b", "tacho.1m.sh"); !strings.Contains(stderr, p) {
+		t.Errorf("a plugin at the end of many links: setup says %q, want it to name %s", stderr, p)
+	}
+
 	*setting = t.TempDir()
 	locked := t.TempDir()
 	pluginTree(t, locked, []string{"bar/tacho.5m.sh"})
@@ -351,6 +378,7 @@ func TestDoctorOnAPluginBelowSaysToMoveIt(t *testing.T) {
 		{"runs a tacho that is gone", []string{"ai/tacho.1m.sh"}, gone, "", "", move},
 		{"found on the PATH", []string{"ai/tacho.1m.sh"}, otherPlugin, "", "", move},
 		{"the one running", []string{"ai/tacho.1m.sh"}, gone, "ai/tacho.1m.sh", "", move},
+		{"the one running, in a folder with a link to it", []string{"z/tacho.1m.sh", "a -> plugins/z"}, gone, "z/tacho.1m.sh", "", move},
 		{"the one running, of several", []string{"ai/tacho.1m.sh", "ai/tacho.5m.sh"}, gone, "ai/tacho.1m.sh", "", ""},
 		{"the one running, linked to directly there", []string{"ai/tacho.1m.sh", "tacho.1m.sh -> plugins/ai/tacho.1m.sh"}, gone, "ai/tacho.1m.sh", "", ""},
 		{"the one running, from another folder", []string{"ai/tacho.1m.sh", "../other/tacho.1m.sh"}, gone, "../other/tacho.1m.sh", "", ""},

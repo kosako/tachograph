@@ -373,12 +373,20 @@ func reportSwiftBarPlugin(exe string) {
 	if len(plugins) > 1 {
 		fmt.Println("  SwiftBar:   warning: multiple tacho plugins found in " + dir)
 	}
+	found, _ := scanPluginDir(setupDir, true)
+	toMove, stops := found.toMove()
 	for _, plugin := range plugins {
-		reportSwiftBarPluginFile(plugin, exe, setupDir, len(plugins) > 1)
+		pointsToSetup := reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1)
+		if pointsToSetup && stops && resolved(filepath.Dir(plugin)) == resolved(filepath.Dir(toMove)) {
+			// setup stops on this one, the only one below, until then (#607).
+			fmt.Println("    note:     first " + moveUpAdvice(toMove, setupDir) + ", as `tacho setup swiftbar --write` writes only there")
+		}
 	}
 }
 
-func reportSwiftBarPluginFile(plugin, exe, setupDir string, showOK bool) {
+// reportSwiftBarPluginFile prints doctor's lines on one plugin, and reports
+// whether they send the user to setup.
+func reportSwiftBarPluginFile(plugin, exe string, showOK bool) (pointsToSetup bool) {
 	fmt.Println("  SwiftBar:   plugin found (" + plugin + ")")
 	var warning, note string
 	if script, err := readPluginScript(plugin); err != nil {
@@ -392,16 +400,10 @@ func reportSwiftBarPluginFile(plugin, exe, setupDir string, showOK bool) {
 	if note != "" {
 		fmt.Println("    note:     " + note)
 	}
-	if strings.Contains(warning+note, "`tacho setup swiftbar --write`") {
-		// setup stops on this one until then (#607).
-		found, _ := scanPluginDir(setupDir, true)
-		if p, ok := found.toMove(); ok && p == plugin {
-			fmt.Println("    note:     first " + moveUpAdvice(plugin, setupDir) + ", as `tacho setup swiftbar --write` writes only there")
-		}
-	}
 	if showOK && warning == "" && note == "" {
 		fmt.Println("    exec:     ok")
 	}
+	return strings.Contains(warning+note, "`tacho setup swiftbar --write`")
 }
 
 // moveUpAdvice says how to get plugin, in a folder below dir, into dir itself. A
@@ -736,15 +738,14 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			unread = err
 		}
 	}
-	resolved := func(path string) string {
-		if real, err := filepath.EvalSymlinks(path); err == nil {
-			return real
-		}
-		return path
-	}
-	met := map[string]bool{resolved(dir): true} // folders, and the plugins directly in dir
-	for folders := []string{dir}; len(folders) > 0; folders = folders[1:] {
-		entries, err := os.ReadDir(folders[0])
+	// A folder is read by its real path: by the links that led to it, one in it
+	// could be a link too many to follow.
+	type folder struct{ path, real string }
+	root := folder{dir, resolved(dir)}
+	met := map[string]bool{root.real: true} // folders, and the plugins directly in dir
+	for folders := []folder{root}; len(folders) > 0; folders = folders[1:] {
+		in := folders[0]
+		entries, err := os.ReadDir(in.real)
 		if err != nil {
 			failed(err)
 		}
@@ -753,33 +754,42 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			if !plugin && !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
 				continue
 			}
-			p := filepath.Join(folders[0], e.Name())
-			info, err := os.Stat(p)
+			p, at := filepath.Join(in.path, e.Name()), filepath.Join(in.real, e.Name())
+			info, err := os.Stat(at)
 			if err != nil {
-				if _, itself := os.Lstat(p); itself != nil || !leadsNowhere(err) {
+				if _, itself := os.Lstat(at); itself != nil || !leadsNowhere(err) {
 					failed(err) // its folder can be listed but not entered, say
 				} else if plugin {
 					found.unresolved = append(found.unresolved, p)
 				}
 				continue
 			}
+			real := resolved(at)
 			switch {
 			case info.IsDir():
-				if !below || strings.HasPrefix(e.Name(), ".") || filepath.Ext(e.Name()) == ".swiftbar" || met[resolved(p)] {
-					continue
+				if below && !strings.HasPrefix(e.Name(), ".") && filepath.Ext(e.Name()) != ".swiftbar" && !met[real] {
+					met[real] = true
+					folders = append(folders, folder{p, real})
 				}
-				met[resolved(p)] = true
-				folders = append(folders, p)
 			case !plugin || !info.Mode().IsRegular():
-			case folders[0] == dir:
-				met[resolved(p)] = true
+			case in == root:
+				met[real] = true
 				found.plugins = append(found.plugins, p)
-			case !met[resolved(p)]:
+			case !met[real]:
 				found.nested = append(found.nested, p)
 			}
 		}
 	}
 	return found, unread
+}
+
+// resolved is path with the links in it followed, or path as it is when they
+// can't be.
+func resolved(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
 }
 
 // leadsNowhere reports whether err, from following a link, says that there is
