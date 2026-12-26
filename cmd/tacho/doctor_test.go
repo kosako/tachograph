@@ -11,7 +11,13 @@ import (
 	"github.com/kosako/tachograph/internal/pricing"
 )
 
-// jsonFileState feeds the doctor's config.json / pricing.json lines; each
+// jsonFileState is jsonStateOf for the file at path.
+func jsonFileState(path string, validate func([]byte) error) string {
+	b, err := os.ReadFile(path)
+	return jsonStateOf(b, err, validate)
+}
+
+// jsonStateOf feeds the doctor's config.json / pricing.json lines; each
 // branch carries a user-facing diagnosis, so pin all four.
 func TestJSONFileState(t *testing.T) {
 	dir := t.TempDir()
@@ -104,14 +110,14 @@ func TestJSONFileStateFlagsWrongTypes(t *testing.T) {
 // unparsable file yields no value warnings (its state is reported instead).
 // The warnings come from the content doctor read for the state (#555).
 func TestConfigValueWarnings(t *testing.T) {
-	if got := configValueWarnings(nil, fs.ErrNotExist); len(got) != 0 {
+	if got := configWarnings(nil, fs.ErrNotExist); len(got) != 0 {
 		t.Errorf("no file: warnings = %q, want none", got)
 	}
-	got := configValueWarnings([]byte(`{"limits":{"display":"usage"}}`), nil)
+	got := configWarnings([]byte(`{"limits":{"display":"usage"}}`), nil)
 	if len(got) != 1 || !strings.Contains(got[0], `limits.display: "usage"`) {
 		t.Errorf("warnings = %q, want the limits.display one", got)
 	}
-	if got := configValueWarnings([]byte(`{"limits": INVALID`), nil); len(got) != 0 {
+	if got := configWarnings([]byte(`{"limits": INVALID`), nil); len(got) != 0 {
 		t.Errorf("invalid JSON: warnings = %q, want none (reported as invalid JSON instead)", got)
 	}
 }

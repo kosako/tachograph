@@ -31,6 +31,9 @@ const maxWidth = 120
 // This lets the shipped example file carry several commented presets so users
 // pick one by uncommenting it. Returns "" when there's no usable line.
 func FirstTemplateLine(s string) string {
+	// A byte order mark, as some editors put first, isn't part of the first
+	// line: it hid the line's '#' (#605).
+	s = strings.TrimPrefix(s, "\ufeff")
 	for _, line := range strings.Split(s, "\n") {
 		t := strings.TrimSpace(line)
 		if t == "" || strings.HasPrefix(t, "#") {
@@ -59,6 +62,23 @@ var placeholderRe = regexp.MustCompile(`\{([a-z0-9.]+)(?::([0-9]+))?\}`)
 // .session.today = current session's today-only portion (Claude only),
 // .all = today's all-session total (rendered with a /d marker).
 func Template(tmpl string, s schema.Status, now time.Time, st Style) string {
+	text, _ := expand(tmpl, s, now, st)
+	return text
+}
+
+// UnknownPlaceholders lists the placeholders of tmpl that no value of a status
+// would fill, as they are written and each once: they read "--" for good, as one
+// without a value does for now (#605). What doesn't have a placeholder's form
+// ({Claude.model}) isn't one, and stays in the line as it is.
+func UnknownPlaceholders(tmpl string) []string {
+	_, unknown := expand(tmpl, schema.Status{Tools: []schema.Tool{
+		{Tool: schema.ToolClaudeCode}, {Tool: schema.ToolCodex},
+	}}, time.Time{}, Style{})
+	return unknown
+}
+
+// expand is Template, and the placeholders it doesn't know in s's tools.
+func expand(tmpl string, s schema.Status, now time.Time, st Style) (text string, unknown []string) {
 	tools := map[string]*schema.Tool{}
 	for i := range s.Tools {
 		switch s.Tools[i].Tool {
@@ -70,7 +90,7 @@ func Template(tmpl string, s schema.Status, now time.Time, st Style) string {
 	}
 	marks := shownMarksOf(tmpl, tools)
 	index := -1 // of the placeholder being expanded, in shownMarksOf's order
-	return placeholderRe.ReplaceAllStringFunc(tmpl, func(m string) string {
+	text = placeholderRe.ReplaceAllStringFunc(tmpl, func(m string) string {
 		index++
 		sub := placeholderRe.FindStringSubmatch(m)
 		key, widthStr := sub[1], sub[2]
@@ -82,12 +102,16 @@ func Template(tmpl string, s schema.Status, now time.Time, st Style) string {
 			}
 		}
 		parts := strings.Split(key, ".")
-		tool, ok := tools[parts[0]]
-		if !ok || len(parts) < 2 {
-			return Missing
+		value, known := Missing, false
+		if tool, ok := tools[parts[0]]; ok && len(parts) > 1 {
+			value, known = resolve(tool, parts[1:], width, now, st, marks[parts[0]], index)
 		}
-		return resolve(tool, parts[1:], width, now, st, marks[parts[0]], index)
+		if !known && !slices.Contains(unknown, m) {
+			unknown = append(unknown, m)
+		}
+		return value
 	})
+	return text, unknown
 }
 
 // shownMarks is what a template shows for one tool that decides where an old
@@ -153,63 +177,65 @@ func (m *shownMarks) add(window int, field string, at position) {
 	m.carrier[window] = carrier{at: at, pct: pct}
 }
 
-func resolve(t *schema.Tool, path []string, width int, now time.Time, st Style, marks shownMarks, index int) string {
+// resolve renders the value path names. known is false for a path that names
+// none, which is for path alone to say: a value t doesn't have is known.
+func resolve(t *schema.Tool, path []string, width int, now time.Time, st Style, marks shownMarks, index int) (value string, known bool) {
 	switch path[0] {
 	case "stale":
 		if m := staleMark(*t, now); m != "" {
-			return m + " "
+			return m + " ", true
 		}
-		return ""
+		return "", true
 	case "age":
 		if t.CollectedAt == nil {
-			return Missing
+			return Missing, true
 		}
-		return Age(*t.CollectedAt, now)
+		return Age(*t.CollectedAt, now), true
 	case "model":
 		if !t.Available || t.Model == nil {
-			return Missing
+			return Missing, true
 		}
-		return ModelShort(t.Model)
+		return ModelShort(t.Model), true
 	case "effort":
 		// An optional model attribute: render "⚡<short> " (trailing space,
 		// like {stale}) when present, empty otherwise — so it slots in front of
 		// the next token without leaving a gap when the model has no effort.
 		if !t.Available || t.Model == nil || t.Model.Effort == nil || *t.Model.Effort == "" {
-			return ""
+			return "", true
 		}
-		return "⚡" + DisplayText(effortShort(*t.Model.Effort)) + " "
+		return "⚡" + DisplayText(effortShort(*t.Model.Effort)) + " ", true
 	case "ctx":
 		if t.Session == nil || t.Session.ContextUsedPct == nil {
-			return Missing
+			return Missing, true
 		}
-		return st.paintPct(*t.Session.ContextUsedPct, fmt.Sprintf("%.0f%%", *t.Session.ContextUsedPct))
+		return st.paintPct(*t.Session.ContextUsedPct, fmt.Sprintf("%.0f%%", *t.Session.ContextUsedPct)), true
 	case "tokens":
 		return resolveTokens(t, path[1:])
 	case "cost":
 		return resolveCost(t, path[1:])
 	case "plan":
 		if t.Plan == nil {
-			return Missing
+			return Missing, true
 		}
-		return DisplayText(*t.Plan)
+		return DisplayText(*t.Plan), true
 	case "credits":
 		if t.Credits == nil {
-			return Missing
+			return Missing, true
 		}
-		return formatCredits(*t.Credits)
+		return formatCredits(*t.Credits), true
 	case "cwd":
 		if t.Session == nil || t.Session.CWD == nil {
-			return Missing
+			return Missing, true
 		}
 		// The statusline goes straight to a terminal: strip control
 		// characters from log-sourced text (#194 L-05).
-		return DisplayText(filepath.Base(*t.Session.CWD))
+		return DisplayText(filepath.Base(*t.Session.CWD)), true
 	case "5h", "wk":
 		return resolveLimit(t, path, width, now, st, marks, index)
 	case "limits":
 		return resolveLimits(t, path, width, now, st, marks, index)
 	}
-	return Missing
+	return Missing, false
 }
 
 // scopeName names the scope resolveTokens / resolveCost read: the current
@@ -230,48 +256,48 @@ func scopeName(scope []string) string {
 	return ""
 }
 
-func resolveTokens(t *schema.Tool, scope []string) string {
+func resolveTokens(t *schema.Tool, scope []string) (value string, known bool) {
 	switch scopeName(scope) {
 	case "session":
 		if t.Session == nil || t.Session.Tokens == nil {
-			return Missing
+			return Missing, true
 		}
-		return FormatTokens(t.Session.Tokens.Total)
+		return FormatTokens(t.Session.Tokens.Total), true
 	case "session.today":
 		if t.SessionToday == nil {
-			return Missing
+			return Missing, true
 		}
-		return FormatTokens(t.SessionToday.Tokens)
+		return FormatTokens(t.SessionToday.Tokens), true
 	case "all":
 		if t.Daily == nil {
-			return Missing
+			return Missing, true
 		}
-		return FormatTokens(t.Daily.Tokens) + "/d"
+		return FormatTokens(t.Daily.Tokens) + "/d", true
 	}
-	return Missing
+	return Missing, false
 }
 
-func resolveCost(t *schema.Tool, scope []string) string {
+func resolveCost(t *schema.Tool, scope []string) (value string, known bool) {
 	switch scopeName(scope) {
 	case "session":
 		if t.Fallback == nil || t.Fallback.EstimatedCostUSD == nil {
-			return Missing
+			return Missing, true
 		}
-		return fmt.Sprintf("$%.2f", *t.Fallback.EstimatedCostUSD)
+		return fmt.Sprintf("$%.2f", *t.Fallback.EstimatedCostUSD), true
 	case "session.today":
 		if t.SessionToday == nil || t.SessionToday.CostUSD == nil {
-			return Missing
+			return Missing, true
 		}
-		return fmt.Sprintf("$%.2f", *t.SessionToday.CostUSD)
+		return fmt.Sprintf("$%.2f", *t.SessionToday.CostUSD), true
 	case "all":
 		// Same reading as the daily table: a day with no usage yet is an
 		// exact $0.00/d (matching {tool.tokens.all}'s 0/d), unknown stays --.
 		if d := t.Daily; d != nil && (d.CostUSD != nil || d.Tokens == 0) {
-			return DailyCost(d) + "/d"
+			return DailyCost(d) + "/d", true
 		}
-		return Missing
+		return Missing, true
 	}
-	return Missing
+	return Missing, false
 }
 
 // ShowsSessionTree reports whether tmpl shows a value counted from the Claude
@@ -366,13 +392,13 @@ func limitPath(t *schema.Tool, path []string) (windows []int, fields []string, o
 			}
 			fields = fields[1:]
 		}
-		for _, f := range fields {
-			if !slices.Contains([]string{"pct", "bar", "dial", "moon", "resets"}, f) {
-				return nil, nil, false
-			}
-		}
 	default:
 		return nil, nil, false
+	}
+	for _, f := range fields {
+		if !slices.Contains([]string{"pct", "bar", "dial", "moon", "resets"}, f) {
+			return nil, nil, false
+		}
 	}
 	if len(fields) == 0 {
 		fields = []string{"pct"}
@@ -389,18 +415,21 @@ func hasCurrentUse(l schema.Limit, now time.Time) bool {
 
 // resolveLimit renders a field of t's 5h or weekly window, absent when t
 // doesn't report the window or it has no current use.
-func resolveLimit(t *schema.Tool, path []string, width int, now time.Time, st Style, marks shownMarks, index int) string {
-	windows, fields, _ := limitPath(t, path)
+func resolveLimit(t *schema.Tool, path []string, width int, now time.Time, st Style, marks shownMarks, index int) (value string, known bool) {
+	windows, fields, ok := limitPath(t, path)
+	if !ok {
+		return Missing, false
+	}
 	if len(windows) == 0 || !hasCurrentUse(t.Limits[windows[0]], now) {
 		switch fields[0] {
 		case "bar":
-			return BarMissing(width) // keep alignment even when absent
+			return BarMissing(width), true // keep alignment even when absent
 		case "dial", "moon":
-			return DialMissing
+			return DialMissing, true
 		}
-		return Missing
+		return Missing, true
 	}
-	return limitValue(t, windows[0], fields[0], width, now, st, marks, position{placeholder: index})
+	return limitValue(t, windows[0], fields[0], width, now, st, marks, position{placeholder: index}), true
 }
 
 // resolveLimits renders the windows t reports, each as its name and the fields
@@ -411,14 +440,14 @@ func resolveLimit(t *schema.Tool, path []string, width int, now time.Time, st St
 // " · ", what sets a template's parts apart, so that they follow whatever is
 // before them, and nothing is left behind when there are none; the other
 // forms then read "--".
-func resolveLimits(t *schema.Tool, path []string, width int, now time.Time, st Style, marks shownMarks, index int) string {
+func resolveLimits(t *schema.Tool, path []string, width int, now time.Time, st Style, marks shownMarks, index int) (value string, known bool) {
 	windows, fields, ok := limitPath(t, path)
 	if !ok {
-		return Missing
+		return Missing, false
 	}
 	rest := len(path) > 1 && path[1] == "rest"
 	if len(windows) == 0 && !rest {
-		return Missing
+		return Missing, true
 	}
 	var b strings.Builder
 	for i, w := range windows {
@@ -436,7 +465,7 @@ func resolveLimits(t *schema.Tool, path []string, width int, now time.Time, st S
 			b.WriteString(" " + limitValue(t, w, field, width, now, st, marks, position{placeholder: index, field: j}))
 		}
 	}
-	return b.String()
+	return b.String(), true
 }
 
 // limitValue renders a field of t.Limits[window], which has current use, at a

@@ -6,8 +6,10 @@ package pricing
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kosako/tachograph/internal/config"
@@ -220,6 +222,28 @@ func Load() Table {
 func Validate(b []byte) error {
 	_, err := parseOverrides(b)
 	return err
+}
+
+// Warnings lists the names in a pricing.json that Load reads and that change no
+// price, for doctor: a price mistyped, or a built-in model in another case. Any
+// other model is one the user adds, whatever its name (#605).
+func Warnings(b []byte) []string {
+	var over map[string]json.RawMessage
+	if json.Unmarshal(b, &over) != nil {
+		return nil // Validate says so
+	}
+	var w []string
+	for _, model := range slices.Sorted(maps.Keys(over)) {
+		for known := range defaults {
+			if model != known && strings.EqualFold(model, known) {
+				w = append(w, fmt.Sprintf("model %q doesn't replace the built-in %q: the case counts", model, known))
+			}
+		}
+		for _, name := range config.UnknownNames(over[model], rateOverride{}) {
+			w = append(w, fmt.Sprintf("model %q: %q is not a price (input, output, cache_read, cache_write) — ignored", model, name))
+		}
+	}
+	return w
 }
 
 // parseOverrides is the single decode path shared by Load and Validate.
