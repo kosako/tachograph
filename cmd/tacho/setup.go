@@ -204,10 +204,6 @@ func runSetupSwiftBar(args []string) int {
 	// written: tacho.30s.sh would be a second (#607). A folder that can't be
 	// read could hide an installed plugin, so nothing is written then either.
 	found, err := scanPluginDir(dir, true)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "tacho: cannot read all of SwiftBar's plugin folder:", err)
-		return 1
-	}
 	plugins := slices.Concat(found.plugins, found.nested)
 	if len(plugins) > 1 {
 		fmt.Fprintln(os.Stderr, "tacho: multiple tacho plugins found in SwiftBar's plugin folder; keep one, directly in that folder, and remove or move the others out of it, then run this again:")
@@ -217,8 +213,12 @@ func runSetupSwiftBar(args []string) int {
 		return 1
 	}
 	if len(found.nested) == 1 {
-		fmt.Fprintln(os.Stderr, "tacho: the tacho plugin is in a folder below SwiftBar's plugin folder; move it into "+dir+" itself or remove it, then run this again:")
+		fmt.Fprintln(os.Stderr, "tacho: the tacho plugin is in a folder below SwiftBar's plugin folder; "+moveUpAdvice(found.nested[0], dir)+", then run this again:")
 		fmt.Fprintln(os.Stderr, "  "+found.nested[0])
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tacho: cannot read all of SwiftBar's plugin folder:", err)
 		return 1
 	}
 	path := ""
