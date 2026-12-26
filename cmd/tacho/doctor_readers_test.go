@@ -151,7 +151,7 @@ func TestListTranscriptsThroughLinks(t *testing.T) {
 		out := capture(t, &os.Stdout, func() {
 			reportJSONLTree("Logs", c.projects, newestTranscript, func() time.Time { return now }, "the hint")
 		})
-		if !strings.Contains(out, c.want) || strings.Contains(out, "missing") {
+		if !strings.Contains(out, c.want) || strings.HasPrefix(out, "  Logs:            missing (") {
 			t.Errorf("%s: %q, want %q", c.name, out, c.want)
 		}
 	}
@@ -194,5 +194,52 @@ func TestReportClaudeStatusLineStates(t *testing.T) {
 				t.Errorf("reportClaudeStatusLine =\n%s\nwant\n%s", out, want)
 			}
 		})
+	}
+}
+
+// A link that leads nowhere where one of the files belongs, or a directory above
+// it, isn't a file that is yet to be made: setup can't write there (#626).
+func TestDoctorOnFilesBehindDeadLinks(t *testing.T) {
+	const inWay = ": a link that leads nowhere, or a file, is in the way"
+	for _, linked := range []string{"", "settings.json", "config.json", "statusline.tmpl", "pricing.json", "the directory"} {
+		dir := filepath.Join(t.TempDir(), "dir")
+		at := filepath.Join(dir, linked)
+		if linked == "the directory" {
+			at = dir
+		} else if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if linked != "" {
+			symlinkOrSkip(t, filepath.Join(t.TempDir(), "gone"), at)
+		}
+		t.Setenv("TACHO_CONFIG_DIR", dir)
+		settings := filepath.Join(dir, "settings.json")
+		out := capture(t, &os.Stdout, func() {
+			reportConfig()
+			reportClaudeStatusLine(settings, "")
+		})
+		for name, line := range map[string][2]string{ // when it is just missing, and behind a link
+			"config.json":     {"  config.json:  (default)\n", "  config.json:  unreadable — open "},
+			"statusline.tmpl": {"  statusline.tmpl:  (default)\n", "  statusline.tmpl:  unreadable (the default is used) — open "},
+			"pricing.json":    {"  pricing.json:  (default)\n", "  pricing.json:  unreadable — open "},
+			"settings.json":   {"  not configured — run `tacho setup claude --write`\n", "  settings.json can't be read: open "},
+		} {
+			dead := linked == name || linked == "the directory"
+			want := line[0]
+			if dead {
+				want = line[1] + filepath.Join(dir, name) + inWay
+			}
+			if !strings.Contains(out, want) {
+				t.Errorf("a dead link at %q: doctor says\n%s\nwant %q", linked, out, want)
+			}
+		}
+		t.Setenv("CLAUDE_CONFIG_DIR", dir)
+		var code int
+		capture(t, &os.Stderr, func() {
+			capture(t, &os.Stdout, func() { code = runSetup([]string{"claude", "--write"}) })
+		})
+		if stops := linked == "settings.json" || linked == "the directory"; (code != 0) != stops {
+			t.Errorf("a dead link at %q: setup exits %d, want it to stop: %v", linked, code, stops)
+		}
 	}
 }

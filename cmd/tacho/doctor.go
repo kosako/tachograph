@@ -105,15 +105,16 @@ func reportClaudeStatusLine(path, exe string) {
 	}
 	fmt.Println("Claude Code statusLine (" + path + "):")
 	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	err = inTheWay(path, err)
+	if errors.Is(err, fs.ErrNotExist) {
 		fmt.Println("  not configured — run `tacho setup claude --write`")
 		return
 	}
 	if err != nil {
-		// Unreadable for another reason (permissions, a directory): not "not
-		// configured", and `tacho setup claude --write` would fail on the same
-		// read, so the error itself is reported (#440).
-		fmt.Printf("  settings.json can't be read: %v — fix its permissions or file type, then `tacho setup claude --write`\n", err)
+		// Unreadable for another reason (permissions, a directory, a link that
+		// leads nowhere): not "not configured", and `tacho setup claude --write`
+		// would fail on the same, so the error itself is reported (#440).
+		fmt.Printf("  settings.json can't be read: %v — fix that, then `tacho setup claude --write`\n", err)
 		return
 	}
 	s := setup.ReadSettings(b)
@@ -158,7 +159,7 @@ func reportDataSources(clock func() time.Time) {
 			return newest, count, err
 		}, clock, "run Claude Code once, or set CLAUDE_CONFIG_DIR")
 		if onlyNested {
-			fmt.Println("    note:     all of them are nested under a session (subagents, workflows) and count only in the daily totals; run Claude Code to see its session")
+			fmt.Println("    note:     all of them are nested under a session (subagents, workflows): the daily totals count them, but they don't tell which session is the current one; run Claude Code to see it")
 		}
 	} else {
 		fmt.Println("  Claude projects: unavailable — cannot locate the home directory")
@@ -976,13 +977,27 @@ func reportConfig() {
 		return
 	}
 	fmt.Println("config (" + dir + "):")
-	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	path := filepath.Join(dir, "config.json")
+	b, err := os.ReadFile(path)
+	err = inTheWay(path, err)
 	fmt.Println("  config.json:  " + jsonStateOf(b, err, config.Validate))
 	for _, w := range configValueWarnings(b, err) {
 		fmt.Println("    warning:  " + w)
 	}
-	fmt.Println("  statusline.tmpl:  " + templateState(readTemplate(dir)))
+	tmpl, err := readTemplate(dir)
+	fmt.Println("  statusline.tmpl:  " + templateState(tmpl, inTheWay(filepath.Join(dir, "statusline.tmpl"), err)))
 	reportJSONFile("pricing.json", filepath.Join(dir, "pricing.json"), pricing.Validate)
+}
+
+// inTheWay is err, the error reading path, unless it says that path doesn't exist
+// when a link that leads nowhere, or on Windows a file above it, is why: then it is
+// an error that says so. What belongs there isn't known, and setup can't write to
+// it, so it is neither the default nor yet to be set up (#626).
+func inTheWay(path string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) && !agentpath.Absent(path) {
+		return &fs.PathError{Op: "open", Path: path, Err: errors.New("a link that leads nowhere, or a file, is in the way")}
+	}
+	return err
 }
 
 // templateState says what readTemplate found: the template the statusline uses,
@@ -1028,7 +1043,7 @@ func reportJSONFile(label, path string, validate func([]byte) error) {
 // validate checks JSON syntax only.
 func jsonFileState(path string, validate func([]byte) error) string {
 	b, err := os.ReadFile(path)
-	return jsonStateOf(b, err, validate)
+	return jsonStateOf(b, inTheWay(path, err), validate)
 }
 
 // jsonStateOf is jsonFileState for a file already read: b is its content,
