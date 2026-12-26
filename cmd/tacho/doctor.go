@@ -356,7 +356,7 @@ func reportIntegrations(exe string) {
 // moved or removed (an npm install's path after switching Node) fails on
 // every run while its file is still found.
 func reportSwiftBarPlugin(exe string) {
-	setupDir := swiftBarPluginDirectory()
+	setupDir := joinable(swiftBarPluginDirectory())
 	dir, plugins, blocked := findSwiftBarPlugins(setupDir)
 	if blocked != "" {
 		// setup stops on it until it's mended, so pointing to setup would send
@@ -738,14 +738,9 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			unread = err
 		}
 	}
-	// A folder is read by its real path: by the links that led to it, one in it
-	// could be a link too many to follow.
-	type folder struct{ path, real string }
-	root := folder{dir, resolved(dir)}
-	met := map[string]bool{root.real: true} // folders, and the plugins directly in dir
-	for folders := []folder{root}; len(folders) > 0; folders = folders[1:] {
-		in := folders[0]
-		entries, err := os.ReadDir(in.real)
+	met := map[string]bool{resolved(dir): true} // folders, and the plugins directly in dir
+	for folders := []string{dir}; len(folders) > 0; folders = folders[1:] {
+		entries, err := os.ReadDir(folders[0])
 		if err != nil {
 			failed(err)
 		}
@@ -754,25 +749,30 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			if !plugin && !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
 				continue
 			}
-			p, at := filepath.Join(in.path, e.Name()), filepath.Join(in.real, e.Name())
-			info, err := os.Stat(at)
+			p := filepath.Join(folders[0], e.Name())
+			real := resolved(p)
+			info, err := os.Stat(real)
 			if err != nil {
-				if _, itself := os.Lstat(at); itself != nil || !leadsNowhere(err) {
+				if _, itself := os.Lstat(p); itself != nil || !leadsNowhere(err) {
 					failed(err) // its folder can be listed but not entered, say
 				} else if plugin {
 					found.unresolved = append(found.unresolved, p)
 				}
 				continue
 			}
-			real := resolved(at)
 			switch {
 			case info.IsDir():
 				if below && !strings.HasPrefix(e.Name(), ".") && filepath.Ext(e.Name()) != ".swiftbar" && !met[real] {
 					met[real] = true
-					folders = append(folders, folder{p, real})
+					if e.Type()&os.ModeSymlink != 0 {
+						// From where it leads on, or a link in there could be
+						// one more than the system follows.
+						p = real
+					}
+					folders = append(folders, p)
 				}
 			case !plugin || !info.Mode().IsRegular():
-			case in == root:
+			case folders[0] == dir:
 				met[real] = true
 				found.plugins = append(found.plugins, p)
 			case !met[real]:
@@ -781,6 +781,15 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 		}
 	}
 	return found, unread
+}
+
+// joinable is dir as filepath.Join can add a name to it: Join drops the ".."
+// after a link, and the link with it, without looking where the link leads.
+func joinable(dir string) string {
+	if real := resolved(dir); dir != "" && real != resolved(filepath.Clean(dir)) {
+		return real
+	}
+	return dir
 }
 
 // resolved is path with the links in it followed, or path as it is when they
@@ -808,7 +817,7 @@ type searchedDir struct {
 
 // swiftBarPluginDirs lists the plugin folders to search: SwiftBar's
 // SWIFTBAR_PLUGINS_PATH (set for plugins), its user-chosen PluginDirectory
-// setting (configured, as swiftBarPluginDirectory read it), then the SwiftBar
+// setting (configured, as setup writes to it), then the SwiftBar
 // and xbar defaults. xbar passes plugins no folder variable of its own, and
 // doesn't look below its folder.
 func swiftBarPluginDirs(configured string) []searchedDir {
@@ -821,7 +830,7 @@ func swiftBarPluginDirs(configured string) []searchedDir {
 		seen[dir] = true
 		out = append(out, searchedDir{dir, below})
 	}
-	add(os.Getenv("SWIFTBAR_PLUGINS_PATH"), true)
+	add(joinable(os.Getenv("SWIFTBAR_PLUGINS_PATH")), true)
 	add(configured, true)
 	if home, err := os.UserHomeDir(); err == nil {
 		add(filepath.Join(home, "Library", "Application Support", "SwiftBar", "Plugins"), true)

@@ -189,7 +189,7 @@ func runSetupSwiftBar(args []string) int {
 		return 0
 	}
 
-	dir := swiftBarPluginDirectory()
+	dir := joinable(swiftBarPluginDirectory())
 	if dir == "" {
 		fmt.Fprintln(os.Stderr, "tacho: SwiftBar's plugin folder isn't set; choose one in SwiftBar first, or save the output of `tacho setup swiftbar` there yourself")
 		return 1
