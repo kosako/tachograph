@@ -357,7 +357,9 @@ func reportIntegrations(exe string) {
 // every run while its file is still found.
 func reportSwiftBarPlugin(exe string) {
 	setupDir := joinable(swiftBarPluginDirectory())
-	dir, plugins, blocked := findSwiftBarPlugins(setupDir)
+	found, err := scanPluginDir(setupDir, true) // as setup reads it
+	blocked := found.blocked(err)
+	dir, plugins := findSwiftBarPlugins(setupDir, found)
 	if blocked != "" {
 		// setup stops on it until it's mended, so pointing to setup would send
 		// the user round in a circle (#556).
@@ -373,13 +375,21 @@ func reportSwiftBarPlugin(exe string) {
 	if len(plugins) > 1 {
 		fmt.Println("  SwiftBar:   warning: multiple tacho plugins found in " + dir)
 	}
-	found, _ := scanPluginDir(setupDir, true)
 	toMove, stops := found.toMove()
 	for _, plugin := range plugins {
-		pointsToSetup := reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1)
-		if pointsToSetup && stops && sameFolder(plugin, toMove) {
-			// setup stops on this one, the only one below, until then (#607).
-			fmt.Println("    note:     first " + moveUpAdvice(toMove, setupDir) + ", as `tacho setup swiftbar --write` writes only there")
+		if !reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1) {
+			continue
+		}
+		// What setup stops on first, unless it is said above (#607).
+		switch {
+		case stops:
+			first := moveUpAdvice(toMove, setupDir)
+			if !sameFolder(plugin, toMove) {
+				first = "see to " + toMove + ": " + first
+			}
+			fmt.Println("    note:     first " + first + ", as `tacho setup swiftbar --write` writes only there")
+		case len(plugins) == 1 && len(found.plugins)+len(found.nested) > 1:
+			fmt.Println("    note:     first leave one tacho plugin in " + setupDir + ", directly there, as `tacho setup swiftbar --write` stops on several")
 		}
 	}
 }
@@ -676,31 +686,23 @@ func isInertShellByte(c byte) bool {
 // folder that has any (#265), and that folder. A plugin is any tacho.*.sh: the
 // README invites renaming the interval (tacho.1m.sh). SWIFTBAR_PLUGIN_PATH is
 // the running plugin file itself, set only when doctor runs from inside a
-// plugin. When setup stops on something in setupDir, the folder it writes to
-// (SwiftBar's PluginDirectory setting), a folder that can't be read or, with no tacho plugin
-// there, a link whose target can't be resolved, it returns that as blocked:
-// doctor reports it rather than send the user to setup (#556). The same in
-// another folder is passed over, as setup doesn't look there.
-func findSwiftBarPlugins(setupDir string) (dir string, plugins []string, blocked string) {
+// plugin. inSetup is what setupDir holds, the folder setup writes to (SwiftBar's
+// PluginDirectory setting). What can't be read or resolved in another folder is
+// passed over, as setup doesn't look there.
+func findSwiftBarPlugins(setupDir string, inSetup pluginDir) (dir string, plugins []string) {
 	if p := os.Getenv("SWIFTBAR_PLUGIN_PATH"); p != "" && isTachoPluginName(filepath.Base(p)) && isRegularFile(p) {
-		return filepath.Dir(p), []string{p}, ""
+		return filepath.Dir(p), []string{p}
 	}
 	for _, dir := range swiftBarPluginDirs(setupDir) {
-		found, err := scanPluginDir(dir.path, dir.below)
-		plugins := slices.Concat(found.plugins, found.nested)
-		if dir.path == setupDir {
-			switch {
-			case err != nil && !errors.Is(err, fs.ErrNotExist): // a missing folder just has no plugin
-				blocked = "can't read all of SwiftBar's plugin folder: " + err.Error()
-			case len(plugins) == 0 && len(found.unresolved) > 0:
-				blocked = found.unresolved[0] + " is a symlink whose target can't be resolved; fix or remove it"
-			}
+		found := inSetup
+		if dir.path != setupDir {
+			found, _ = scanPluginDir(dir.path, dir.below)
 		}
-		if len(plugins) > 0 || blocked != "" {
-			return dir.path, plugins, blocked
+		if plugins := slices.Concat(found.plugins, found.nested); len(plugins) > 0 {
+			return dir.path, plugins
 		}
 	}
-	return "", nil, ""
+	return "", nil
 }
 
 // pluginDir is what a plugin folder holds of tacho's plugins (tacho.*.sh): the
@@ -723,6 +725,20 @@ func (d pluginDir) toMove() (plugin string, ok bool) {
 	return "", false
 }
 
+// blocked says what in the folder, scanned with err, stops setup whatever plugins
+// it holds: a folder that can't be read or, with no plugin, a link whose target
+// can't be resolved; "" for nothing. doctor reports it wherever it finds a
+// plugin, rather than send the user to setup (#556, #607).
+func (d pluginDir) blocked(err error) string {
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist): // a missing folder just has no plugin
+		return "can't read all of SwiftBar's plugin folder: " + err.Error()
+	case len(d.plugins)+len(d.nested) == 0 && len(d.unresolved) > 0:
+		return d.unresolved[0] + " is a symlink whose target can't be resolved; fix or remove it"
+	}
+	return ""
+}
+
 // scanPluginDir sorts the tacho plugins in dir and, with below, in the folders
 // below it, which SwiftBar runs too (#607): links to a folder are followed,
 // hidden folders and .swiftbar packages, a plugin each, aren't. SwiftBar knows a
@@ -738,20 +754,27 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			unread = err
 		}
 	}
-	met := map[string]bool{} // folders, and the plugins directly in dir
-	// The folders reached through a link come last, so one that is also there
-	// without it is read, and its plugin named, by its own path.
-	for folders, linked := []string{dir}, []string(nil); len(folders)+len(linked) > 0; {
-		var in string
+	type folder struct {
+		path   string
+		info   fs.FileInfo
+		linked bool // reached through a link, so perhaps met already
+	}
+	top, _ := os.Stat(dir)
+	met := []fs.FileInfo{}
+	// The folders a link leads to come last, so one that is also there without it
+	// is read, and its plugin named, by its own path.
+	for folders, links := []folder{{dir, top, false}}, []folder(nil); len(folders)+len(links) > 0; {
+		var at folder
 		if len(folders) > 0 {
-			in, folders = folders[0], folders[1:]
+			at, folders = folders[0], folders[1:]
 		} else {
-			in, linked = linked[0], linked[1:]
+			at, links = links[0], links[1:]
 		}
-		if met[resolved(in)] {
+		if at.linked && slices.ContainsFunc(met, func(info fs.FileInfo) bool { return os.SameFile(info, at.info) }) {
 			continue
 		}
-		met[resolved(in)] = true
+		met = append(met, at.info)
+		in := at.path
 		entries, err := os.ReadDir(in)
 		if err != nil {
 			failed(err)
@@ -777,15 +800,14 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 					continue
 				}
 				if e.IsDir() {
-					folders = append(folders, p)
+					folders = append(folders, folder{p, info, at.linked})
 				} else {
-					linked = append(linked, p)
+					links = append(links, folder{p, info, true})
 				}
 			case !plugin || !info.Mode().IsRegular():
 			case in == dir:
-				met[resolved(p)] = true
 				found.plugins = append(found.plugins, p)
-			case !met[resolved(p)]:
+			case !slices.ContainsFunc(found.plugins, func(direct string) bool { return samePlugin(direct, p) }):
 				found.nested = append(found.nested, p)
 			}
 		}
@@ -813,6 +835,31 @@ func sameFolder(a, b string) bool {
 	infoA, errA := os.Stat(inA)
 	infoB, errB := os.Stat(inB)
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// samePlugin reports whether two paths lead, with the links in them resolved, to
+// one file in one folder. Where the case doesn't count, a link can spell its
+// target otherwise than the folder lists it; a hard link is listed by a name of
+// its own.
+func samePlugin(a, b string) bool {
+	a, b = resolved(a), resolved(b)
+	if !sameFolder(a, b) {
+		return false
+	}
+	entries, _ := os.ReadDir(filepath.Dir(a))
+	listed := func(path string) string { // the name the folder lists it by
+		name := filepath.Base(path)
+		for _, same := range []func(string) bool{
+			func(entry string) bool { return entry == name },
+			func(entry string) bool { return strings.EqualFold(entry, name) },
+		} {
+			if i := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return same(e.Name()) }); i >= 0 {
+				return entries[i].Name()
+			}
+		}
+		return name
+	}
+	return listed(a) == listed(b)
 }
 
 // resolved is path with the links in it followed, or path as it is when they

@@ -556,7 +556,9 @@ func TestFindSwiftBarPlugin(t *testing.T) {
 // when it returns none; nothing stops setup in these cases.
 func firstSwiftBarPlugin(t *testing.T) string {
 	t.Helper()
-	_, plugins, blocked := findSwiftBarPlugins(swiftBarPluginDirectory())
+	found, err := scanPluginDir(swiftBarPluginDirectory(), true)
+	_, plugins := findSwiftBarPlugins(swiftBarPluginDirectory(), found)
+	blocked := found.blocked(err)
 	if blocked != "" {
 		t.Fatalf("findSwiftBarPlugins blocked = %q, want none", blocked)
 	}
