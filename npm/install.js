@@ -21,17 +21,30 @@ const binDir = path.join(__dirname, "bin");
 // at the go-install fallback.
 const FETCH_TIMEOUT_MS = 120_000;
 
+// How long to wait before each new try of a file GitHub says isn't there. For
+// a while after a release is published its files can be missing, and one that
+// was there can go missing again: a file answered 200, and 404 four seconds
+// later (#615). A 404 that outlasts the tries is the answer.
+const RETRY_404_MS = [2_000, 5_000, 10_000];
+
 // fetchBuffer downloads url fully and maps failures (HTTP errors, timeouts,
-// network errors) to messages that name what was being fetched and why.
+// network errors) to messages that name what was being fetched and why. Only
+// a 404 is tried again.
 async function fetchBuffer(url, what) {
   let res;
   try {
-    res = await fetch(url, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (res.ok) {
-      return Buffer.from(await res.arrayBuffer());
+    for (let tries = 0; ; tries++) {
+      res = await fetch(url, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        return Buffer.from(await res.arrayBuffer());
+      }
+      if (res.status !== 404 || tries === RETRY_404_MS.length) break;
+      const ms = RETRY_404_MS[tries];
+      console.error(`tachograph: 404 for ${url}; trying again in ${ms / 1000}s`);
+      await new Promise((resolve) => setTimeout(resolve, ms));
     }
   } catch (err) {
     if (err.name === "TimeoutError") {

@@ -8,10 +8,10 @@ name: npm install smoke
 #
 # Called from ci.yml, where a missing release (a release-prep PR: version
 # bumped, tag not pushed yet) skips the install, and from release.yml as the
-# gate before npm publish, where it must fail instead (#351): the same steps
-# CI runs on every PR are what guards the release. In CI, the ubuntu job also
-# runs the wrapper's own suite (node test.js) on the Node floor and the LTS
-# (#537).
+# gate before npm publish, where it must fail instead (#351), once the release
+# has had time to show up (#615): the same steps CI runs on every PR are what
+# guards the release. In CI, the ubuntu job also runs the wrapper's own suite
+# (node test.js) on the Node floor and the LTS (#537).
 on:
   workflow_call:
     inputs:
@@ -67,11 +67,34 @@ jobs:
         run: |
           version="$(node -p "require('./npm/package.json').version")"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          url="https://github.com/kosako/tachograph/releases/download/v${version}/checksums.txt"
+          # status prints the HTTP status of a URL. Right after a release is
+          # published its files can be missing for a while, which used to stop
+          # the npm publish (#615): in the release gate a 404 is asked about
+          # again, for a bit over two minutes, before it is the answer.
+          status() {
+            local code delay
+            code="$(curl -sSLI -o /dev/null -w '%{http_code}' "$1")" || return
+            if [ "$REQUIRE_RELEASE" = "true" ]; then
+              for delay in 5 10 20 40 60; do
+                if [ "$code" != "404" ]; then break; fi
+                echo "HTTP 404 checking $1; trying again in ${delay}s" >&2
+                sleep "$delay"
+                code="$(curl -sSLI -o /dev/null -w '%{http_code}' "$1")" || return
+              done
+            fi
+            echo "$code"
+          }
+          url="$(node -p "require('./npm/asset').checksumsURL('$version')")"
           # Only an explicit 404 means "not published yet"; DNS/TLS failures
           # abort via the command substitution's exit code, and any other
           # status fails the job rather than silently skipping the smoke.
-          code="$(curl -sSLI -o /dev/null -w '%{http_code}' "$url")"
+          code="$(status "$url")"
+          if [ "$code" = "200" ] && [ "$REQUIRE_RELEASE" = "true" ]; then
+            # The archive the install downloads on this OS, too. One that goes
+            # missing again after this is install.js's to try again.
+            url="$(node -p "const a = require('./npm/asset'); a.downloadURL('$version', a.assetFor(process.platform, process.arch).asset)")"
+            code="$(status "$url")"
+          fi
           if [ "$code" = "200" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           elif [ "$code" = "404" ] && [ "$REQUIRE_RELEASE" != "true" ]; then

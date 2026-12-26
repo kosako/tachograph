@@ -104,7 +104,10 @@ test("checksumFor reads the shared checksums.txt cases as the release check does
 // replaces fetch with the scenario's responses for this platform's asset and
 // checksums.txt, and tar (child_process.execFileSync, which install.js takes
 // once it loads) with a stub that records the call and then writes the
-// binary, writes nothing, or fails. install.js itself runs unchanged. A
+// binary, writes nothing, or fails. install.js itself runs unchanged. Each
+// request is logged with its answer's status, and each wait with its length; a
+// wait is over at once. A list of statuses answers one request each, the last
+// one every request after it too. A
 // network failure is thrown the way Node's fetch throws it: a TypeError
 // "fetch failed" (or "terminated" for a body cut off) whose cause is the
 // socket's error, an AggregateError of one per address tried, or a proxy's
@@ -165,6 +168,12 @@ function timedOut(signal) {
     setImmediate(timer.fire);
   });
 }
+const log = (line) => fs.appendFileSync(s.log, line + "\\n");
+globalThis.setTimeout = (fn, ms) => {
+  log("wait " + ms);
+  return setImmediate(fn);
+};
+const statuses = { sums: [s.sumsStatus || 200].flat(), download: [s.downloadStatus || 200].flat() };
 globalThis.fetch = async (url, options = {}) => {
   const which = url.endsWith("/checksums.txt") ? "sums" : "download";
   if (s.timeout === which) return timedOut(options.signal); // waiting for the headers
@@ -184,7 +193,8 @@ globalThis.fetch = async (url, options = {}) => {
       },
     };
   }
-  const status = (which === "sums" ? s.sumsStatus : s.downloadStatus) || 200;
+  const status = statuses[which].length > 1 ? statuses[which].shift() : statuses[which][0];
+  log(which + " " + status);
   if (status !== 200) return new Response("", { status, statusText: "Stub Error" });
   return new Response(which === "sums" ? sums : archive);
 };
@@ -212,6 +222,8 @@ function runInstall(scenario) {
     const stub = path.join(root, "stub.js");
     fs.writeFileSync(stub, INSTALL_STUB);
     const marker = path.join(root, "extract-called");
+    const log = path.join(root, "log");
+    fs.writeFileSync(log, "");
     const res = spawnSync(process.execPath, ["--require", stub, path.join(pkg, "install.js")], {
       encoding: "utf8",
       env: {
@@ -223,6 +235,7 @@ function runInstall(scenario) {
           ...scenario,
           assetModule: path.join(pkg, "asset.js"),
           extractMarker: marker,
+          log,
         }),
       },
     });
@@ -235,6 +248,7 @@ function runInstall(scenario) {
       installed: installed ? fs.readFileSync(binPath, "utf8") : null,
       mode: installed ? fs.statSync(binPath).mode & 0o777 : null,
       extracted: fs.existsSync(marker),
+      log: fs.readFileSync(log, "utf8").split("\n").slice(0, -1),
       leftovers: fs.readdirSync(tmp),
     };
   } finally {
@@ -277,6 +291,33 @@ for (const [name, scenario, want, extracted] of [
     assert.strictEqual(r.extracted, extracted);
     assert.strictEqual(r.installed, null);
     assert.deepStrictEqual(r.leftovers, []);
+  });
+}
+
+// A file of a release just published can be missing for a while, and go missing
+// again after it was there: a 404 is tried again, three times at most, and
+// nothing else is (#615).
+for (const [name, scenario, installed, want] of [
+  ["installs without a wait when every file is there", {}, true,
+    ["download 200", "sums 200"]],
+  ["tries a missing archive again", { downloadStatus: [404, 200] }, true,
+    ["download 404", "wait 2000", "download 200", "sums 200"]],
+  ["tries a missing checksums.txt again, up to three times", { sumsStatus: [404, 404, 404, 200] }, true,
+    ["download 200", "sums 404", "wait 2000", "sums 404", "wait 5000", "sums 404", "wait 10000", "sums 200"]],
+  ["gives up on an archive that stays missing", { downloadStatus: 404 }, false,
+    ["download 404", "wait 2000", "download 404", "wait 5000", "download 404", "wait 10000", "download 404"]],
+  ["doesn't try another status again", { downloadStatus: [500, 200] }, false,
+    ["download 500"]],
+  ["doesn't try another status after a 404 again", { sumsStatus: [404, 503, 200] }, false,
+    ["download 200", "sums 404", "wait 2000", "sums 503"]],
+]) {
+  test(`install ${name}`, () => {
+    const r = runInstall({ sums: "listed", extract: "ok", ...scenario });
+    assert.deepStrictEqual(r.log, want);
+    assert.strictEqual(r.status, installed ? 0 : 1, r.stderr);
+    assert.strictEqual(r.installed, installed ? "binary" : null);
+    const waits = want.filter((l) => l.startsWith("wait")).map((l) => l.slice("wait ".length) / 1000);
+    assert.deepStrictEqual([...r.stderr.matchAll(/^tachograph: 404 for \S+; trying again in (\d+)s$/gm)].map((m) => +m[1]), waits);
   });
 }
 
