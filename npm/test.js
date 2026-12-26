@@ -153,11 +153,8 @@ const causes = {
 // its stub timer fires. Only timedOut fires it, so a timeout scenario fails
 // the install only through the signal install.js hands fetch (#444).
 const timers = new Map();
-let limits = 0;
 let lastTimer;
 AbortSignal.timeout = (ms) => {
-  // One for each of the two files, whatever the number of tries (#615).
-  if (++limits > 2) throw new Error("stub: more than one time limit for a file");
   const c = new AbortController();
   const fire = () => c.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
   lastTimer = { ms, fire };
@@ -184,8 +181,18 @@ globalThis.setTimeout = (fn, ms) => setImmediate(() => {
   fn();
 });
 const statuses = { sums: [s.sumsStatus || 200].flat(), download: [s.downloadStatus || 200].flat() };
+const signals = new Map();
+let unread = false;
 globalThis.fetch = async (url, options = {}) => {
   const which = url.endsWith("/checksums.txt") ? "sums" : "download";
+  // Every try of a file is under the file's own time limit, and the answer
+  // before it isn't left open (#615).
+  if (!signals.has(which)) {
+    if ([...signals.values()].includes(options.signal)) throw new Error("stub: one time limit for two files");
+    signals.set(which, options.signal);
+  }
+  if (signals.get(which) !== options.signal) throw new Error("stub: a new time limit for another try");
+  if (unread) throw new Error("stub: the last answer's body is still open");
   if (options.signal?.aborted) throw options.signal.reason; // as fetch does
   if (s.timeout === which) return timedOut(options.signal); // waiting for the headers
   if (s.bodyTimeout === which) {
@@ -207,7 +214,11 @@ globalThis.fetch = async (url, options = {}) => {
   const status = statuses[which].length > 1 ? statuses[which].shift() : statuses[which][0];
   log(which + " " + status);
   if (status === "timeout") return timedOut(options.signal);
-  if (status !== 200) return new Response("", { status, statusText: "Stub Error" });
+  if (status !== 200) {
+    unread = true;
+    const body = new ReadableStream({ cancel() { unread = false; } });
+    return new Response(body, { status, statusText: "Stub Error" });
+  }
   return new Response(which === "sums" ? sums : archive);
 };
 cp.execFileSync = (cmd, args, opts) => {
@@ -397,8 +408,8 @@ function releaseCheck() {
   const waits = [5, 10, 20, 40, 60];
   const stays404 = (file) => [...waits.flatMap((s) => [file, `sleep ${s}`]), file];
   const failed = (status, url) => `::error::HTTP ${status} checking ${url}`;
-  const exists = "exists=true", skipped = "exists=false";
-  for (const [name, release, answers, status, says, calls] of [
+  const exists = "true", skipped = "false";
+  for (const [name, release, answers, status, want, calls] of [
     ["a PR of a published version", false, { sums: [200] }, 0, exists, ["sums"]],
     ["a PR of a version not published yet", false, { sums: [404, 200] }, 0, skipped, ["sums"]],
     ["a PR when GitHub fails", false, { sums: [500] }, 1, failed(500, sums), ["sums"]],
@@ -451,11 +462,12 @@ printf %s "$answer"
             REQUIRE_RELEASE: release ? "true" : "false",
           },
         });
-        const said = fs.readFileSync(output, "utf8") + r.stdout;
         assert.deepStrictEqual(fs.readFileSync(log, "utf8").split("\n").slice(0, -1), calls, r.stderr);
         assert.strictEqual(r.status, status, r.stderr);
-        assert.ok(said.split("\n").includes(says) || says === "", said);
-        assert.strictEqual(/^exists=/m.test(said), status === 0, said);
+        // What the later steps go by is in the output file; the reason for a
+        // failure is on stdout, where GitHub looks for its commands.
+        assert.strictEqual(fs.readFileSync(output, "utf8"), `version=${version}\n` + (status === 0 ? `exists=${want}\n` : ""));
+        if (status !== 0) assert.strictEqual(r.stdout, want && want + "\n");
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }

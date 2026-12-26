@@ -33,7 +33,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Set here, not on the callers: a job that calls a reusable workflow
     # can't take timeout-minutes, and this covers both (#432).
-    timeout-minutes: 10
+    # The release gate can wait 135s for each of two files, and then downloads
+    # them twice, each within install.js's 120s (#615).
+    timeout-minutes: ${{ inputs.require-release && 30 || 10 }}
     defaults:
       run:
         shell: bash
@@ -73,13 +75,13 @@ jobs:
           # again, for a bit over two minutes, before it is the answer.
           status() {
             local code delay
-            code="$(curl -sSLI -o /dev/null -w '%{http_code}' "$1")" || return
+            code="$(curl -sSLI --max-time 30 -o /dev/null -w '%{http_code}' "$1")" || return
             if [ "$REQUIRE_RELEASE" = "true" ]; then
               for delay in 5 10 20 40 60; do
                 if [ "$code" != "404" ]; then break; fi
                 echo "HTTP 404 checking $1; trying again in ${delay}s" >&2
                 sleep "$delay"
-                code="$(curl -sSLI -o /dev/null -w '%{http_code}' "$1")" || return
+                code="$(curl -sSLI --max-time 30 -o /dev/null -w '%{http_code}' "$1")" || return
               done
             fi
             echo "$code"

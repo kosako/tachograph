@@ -41,6 +41,7 @@ async function fetchBuffer(url, what) {
         return Buffer.from(await res.arrayBuffer());
       }
       if (res.status !== 404 || tries === RETRY_404_MS.length) break;
+      res.body?.cancel().catch(() => {}); // don't keep its connection over the next try
       const ms = RETRY_404_MS[tries];
       console.error(`tachograph: 404 for ${url}; trying again in ${ms / 1000}s`);
       await new Promise((resolve) => {
