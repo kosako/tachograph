@@ -65,9 +65,9 @@ func normalizeVersion(v string) string {
 
 const usage = `usage:
   tacho                 one-shot compact status (-no-color, -no-cache)
-  tacho watch [-n sec]  refresh continuously
+  tacho watch [-n sec]  refresh continuously, every 1 to 86400 seconds (default 5)
   tacho status --json   unified schema JSON (see docs/schema.md)
-  tacho daily [-days N] per-day cost / tokens for the last N days (default 30)
+  tacho daily [-days N] per-day cost / tokens for the last N days, 1 to 3660 (default 30)
   tacho statusline      Claude Code statusLine adapter (reads stdin JSON)
   tacho version         print the installed version (also --version)
   tacho swiftbar        SwiftBar/xbar plugin output (see contrib/tacho.30s.sh)
@@ -585,7 +585,7 @@ func runOnce(args []string) int {
 // stored — so the table only ever shows what is still on disk (#242).
 func runDaily(args []string) int {
 	fs := flag.NewFlagSet("daily", flag.ContinueOnError)
-	days := fs.Int("days", 30, "number of days to show, ending today")
+	days := fs.Int("days", 30, "number of days to show, ending today (1 to 3660)")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}
@@ -594,6 +594,10 @@ func runDaily(args []string) int {
 	}
 	if *days < 1 {
 		fmt.Fprintln(os.Stderr, "tacho: -days must be at least 1")
+		return 2
+	}
+	if *days > maxDailyDays {
+		fmt.Fprintf(os.Stderr, "tacho: -days must be at most %d (about 10 years)\n", maxDailyDays)
 		return 2
 	}
 
@@ -605,6 +609,12 @@ func runDaily(args []string) int {
 	return 0
 }
 
+// maxDailyDays is the most days `tacho daily -days` accepts, about ten years:
+// neither Claude Code nor Codex is that old, so no log is left out. The days are
+// worked out one by one and the table is printed at the end, so a mistyped
+// number in the millions used to show nothing until it was stopped (#608).
+const maxDailyDays = 3660
+
 // dailyRange is the window of the last days local days ending today, from
 // the first one's start to tomorrow's, counted back from today so today is
 // always in it (#346).
@@ -614,7 +624,7 @@ func dailyRange(now time.Time, days int) (from, to time.Time) {
 
 func runWatch(args []string) int {
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
-	interval := fs.Int("n", 5, "refresh interval in seconds (at most 86400)")
+	interval := fs.Int("n", 5, "refresh interval in seconds (1 to 86400; less is taken as 1)")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code

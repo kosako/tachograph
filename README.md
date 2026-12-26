@@ -290,7 +290,7 @@ tacho config set notify.thresholds ""         # オフ(既定)
 
 ```sh
 tacho daily            # 直近 30 日
-tacho daily -days 7    # 直近 7 日
+tacho daily -days 7    # 直近 7 日(1〜3660 日)
 ```
 
 ```
