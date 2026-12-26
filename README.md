@@ -191,7 +191,7 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 | `stale` | 60分超で `⚠1h `(印+経過時間)、それ以外は空(Codexはライブ入力が無く、リミット枠が数時間有効なため5時間超で stale。statusline の Claude は Claude Code から毎回受け取る値なので `{claude.stale}` は通常空) |
 | `age` | データの経過時間、`42s` / `5m` / `1h` / `3d` |
 
-表に無い名前は、データが無いときと同じ `--` になります。`statusline.tmpl` にそのような名前があれば、`tacho doctor` が知らせます。
+`{claude.week.pct}` のように、小文字・数字・`.` だけで書かれていて tacho が知らない名前は、データが無いときと同じ `--` になります。`statusline.tmpl` にそのような名前があれば、`tacho doctor` が知らせます。大文字や `_` を含む名前はプレースホルダとして扱わず、書いた文字のまま表示します(`tacho doctor` は知らせません)。
 
 `tokens` 系はどのスコープも**課金対象トークン**(input + cache write + cache read + output)で、`cost` と同じ分母です(v0.5.0 以降。以前の `tokens.all` / `tokens.session.today` は cache read を除いた「新規トークン」でした)。`*.session.today` はClaudeのみです(tacho は Codex の現セッションの当日分を集計しないため、Codex では `--`)。
 

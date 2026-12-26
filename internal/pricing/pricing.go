@@ -6,7 +6,6 @@ package pricing
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,22 +227,19 @@ func Validate(b []byte) error {
 // price, for doctor: a price mistyped, or a built-in model in another case. Any
 // other model is one the user adds, whatever its name (#605).
 func Warnings(b []byte) []string {
-	var over map[string]json.RawMessage
-	if json.Unmarshal(b, &over) != nil {
-		return nil // Validate says so
-	}
 	var w []string
-	for _, model := range slices.Sorted(maps.Keys(over)) {
+	for model, rate := range config.Members(b) {
 		for known := range defaults {
 			if model != known && strings.EqualFold(model, known) {
 				w = append(w, fmt.Sprintf("model %q doesn't replace the built-in %q: the case counts", model, known))
 			}
 		}
-		for _, name := range config.UnknownNames(over[model], rateOverride{}) {
+		for _, name := range config.UnknownNames(rate, rateOverride{}) {
 			w = append(w, fmt.Sprintf("model %q: %q is not a price (input, output, cache_read, cache_write) — ignored", model, name))
 		}
 	}
-	return w
+	slices.Sort(w)
+	return slices.Compact(w)
 }
 
 // parseOverrides is the single decode path shared by Load and Validate.

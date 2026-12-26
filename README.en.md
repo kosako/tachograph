@@ -306,8 +306,11 @@ Placeholders are `{tool.field}` with `tool` = `claude` | `codex`:
 | `stale` | `⚠1h ` (marker + data age) when older than 60 minutes, else empty (Codex has no live feed and its limit windows stay valid for hours, so it goes stale after 5 hours; in the status line Claude's data comes fresh from Claude Code on every call, so `{claude.stale}` is normally empty) |
 | `age` | age of the data, `42s` / `5m` / `1h` / `3d` |
 
-A name that isn't in the table reads `--`, as one without data does; `tacho
-doctor` points out such names in `statusline.tmpl`.
+A name in lowercase letters, digits, and dots that tacho doesn't know, such as
+`{claude.week.pct}`, reads `--`, as one without data does; `tacho doctor` points
+out such names in `statusline.tmpl`. One with an uppercase letter or a `_` isn't
+taken for a placeholder: it is shown as written, and `tacho doctor` leaves it at
+that.
 
 Only the windows there are: `5h.pct` and `wk.pct` read `--` while the tool
 doesn't report that window. `limits` leaves such a window out, and shows it

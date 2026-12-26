@@ -23,6 +23,10 @@ func TestUnknownNames(t *testing.T) {
 		{`{"Menubar":{"styl":"number"}}`, []string{"Menubar.styl"}},
 		{`{"warnings":["x"]}`, []string{"warnings"}}, // the struct's own, which json doesn't read
 		{`{"":1}`, []string{""}},
+		// The objects under a repeated name are all read, into the same struct.
+		{`{"menubar":{"style":"number","histroy":"hide"},"menubar":{"metric":"cost"}}`, []string{"menubar.histroy"}},
+		{`{"menubar":{"histroy":"hide"},"menubar":null}`, []string{"menubar.histroy"}},
+		{`{"menubar":{"histroy":"hide"},"menubar":{"histroy":"show"},"x":1,"x":2}`, []string{"menubar.histroy", "x"}},
 	} {
 		if got := UnknownNames([]byte(c.content), Config{}); !slices.Equal(got, c.want) {
 			t.Errorf("UnknownNames(%s) = %q, want %q", c.content, got, c.want)
@@ -52,5 +56,33 @@ func TestWarningsNameUnknownSettings(t *testing.T) {
 	}
 	if !slices.Equal(c.Tools, []string{"codex"}) || c.Menubar.Metric != DefaultMetric {
 		t.Errorf("the rest is read as %+v", c)
+	}
+}
+
+// Members gives what an object holds as it is written; there is nothing in what
+// isn't one, or isn't JSON (#605).
+func TestMembers(t *testing.T) {
+	for _, c := range []struct {
+		content string
+		want    []string
+	}{
+		{`{"b":1,"a":{"c":[2]},"b":null}`, []string{"b=1", `a={"c":[2]}`, "b=null"}},
+		{`{}`, nil},
+		{`["a",1]`, nil},
+		{`null`, nil},
+		{`{"a":1,`, nil},
+		{`{"a":1} {"b":2}`, nil},
+		{``, nil},
+	} {
+		var got []string
+		for name, value := range Members([]byte(c.content)) {
+			got = append(got, name+"="+string(value))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("Members(%s) = %q, want %q", c.content, got, c.want)
+		}
+		for range Members([]byte(c.content)) {
+			break // which it takes
+		}
 	}
 }
