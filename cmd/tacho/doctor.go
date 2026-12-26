@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,7 +66,9 @@ func runDoctor(args []string) int {
 		}
 	} else {
 		fmt.Println("  on PATH:   no — `tacho` won't resolve; use an absolute path")
-		if gobin := goBin(); gobin != "" {
+		// Only when `go install` has put a tacho there: for one from an archive
+		// or npm, that dir on the PATH changes nothing (#604).
+		if gobin := goBin(); gobin != "" && holdsTacho(gobin) {
 			fmt.Println("  go bin:    " + gobin + "  (add to PATH, or this is where `go install` put it)")
 		}
 	}
@@ -74,7 +77,7 @@ func runDoctor(args []string) int {
 	reportConfig()
 	fmt.Println()
 
-	reportDataSources(now)
+	reportDataSources(statusClock)
 	fmt.Println()
 
 	reportCache(now, statusClock)
@@ -121,10 +124,13 @@ func reportClaudeStatusLine(path, exe string) {
 	}
 }
 
-func reportDataSources(now time.Time) {
+// reportDataSources reports the trees of logs, each newest log's age by clock
+// once the tree has been listed: a log can be written while it is, and isn't from
+// the future for that (#604).
+func reportDataSources(clock func() time.Time) {
 	fmt.Println("data sources:")
 	if root, ok := agentpath.ClaudeRoot(""); ok {
-		reportJSONLTree("Claude projects", claude.ProjectsDir(root), newestJSONL, now,
+		reportJSONLTree("Claude projects", claude.ProjectsDir(root), newestJSONL, clock,
 			"run Claude Code once, or set CLAUDE_CONFIG_DIR")
 	} else {
 		fmt.Println("  Claude projects: unavailable — cannot locate the home directory")
@@ -141,7 +147,7 @@ func reportDataSources(now time.Time) {
 		} else if unlistable {
 			hint = "any archived ones can't be listed"
 		}
-		reportJSONLTree("Codex sessions", codex.SessionsDir(root), newestRollout, now, hint)
+		reportJSONLTree("Codex sessions", codex.SessionsDir(root), newestRollout, clock, hint)
 		if unlistable {
 			fmt.Printf("  %-16s unreadable (%s): %v — the daily totals are unknown\n", "Codex archive:", archived, err)
 		}
@@ -150,7 +156,7 @@ func reportDataSources(now time.Time) {
 	}
 }
 
-func reportJSONLTree(label, path string, newestOf func(string) (time.Time, int, error), now time.Time, hint string) {
+func reportJSONLTree(label, path string, newestOf func(string) (time.Time, int, error), clock func() time.Time, hint string) {
 	newest, count, err := newestOf(path)
 	key := fmt.Sprintf("%s:", label)
 	switch {
@@ -163,7 +169,7 @@ func reportJSONLTree(label, path string, newestOf func(string) (time.Time, int, 
 	case count == 0:
 		fmt.Printf("  %-16s present (%s), but no .jsonl files — %s\n", key, path, hint)
 	default:
-		fmt.Printf("  %-16s present (%d .jsonl, newest %s)\n", key, count, doctorAge(newest, now))
+		fmt.Printf("  %-16s present (%d .jsonl, newest %s)\n", key, count, doctorAge(newest, clock()))
 	}
 }
 
@@ -222,6 +228,10 @@ func newestJSONL(root string) (time.Time, int, error) {
 	return newest, count, err
 }
 
+// stillMissing goes with a cache file that isn't there: the runs that write it
+// say nothing when they can't, and running one again wouldn't help (#604).
+const stillMissing = "if it stays missing, check that the cache dir can be written to (permissions, free space)"
+
 // reportCache reports the cache dir's files as the readers judge them: at now,
 // the time doctor started at, and, for whether one is from the future, by clock
 // as it is read (#595).
@@ -255,7 +265,7 @@ func reportStatusCache(now time.Time, clock func() time.Time) {
 	}
 	switch r.State {
 	case cache.StatusFileMissing:
-		fmt.Printf("  %-16s missing — run `tacho` or `tacho status --json` once\n", key)
+		fmt.Printf("  %-16s missing — run `tacho` or `tacho status --json` once; %s\n", key, stillMissing)
 	case cache.StatusFileUnreadable:
 		fmt.Printf("  %-16s unreadable: %v\n", key, r.Err)
 	case cache.StatusFileExpired:
@@ -312,7 +322,7 @@ func reportSnapshot(now time.Time, clock func() time.Time) {
 	}
 	switch r.State {
 	case cache.SnapshotMissing:
-		fmt.Printf("  %-16s missing — run Claude Code with `tacho statusline` configured\n", key)
+		fmt.Printf("  %-16s missing — run Claude Code with `tacho statusline` configured; %s\n", key, stillMissing)
 	case cache.SnapshotUnreadable:
 		fmt.Printf("  %-16s unreadable: %v\n", key, r.Err)
 	case cache.SnapshotInvalid:
@@ -834,7 +844,23 @@ func reportToolStatus(t schema.Tool, now time.Time) {
 			status = "ok, but stale (" + age + ")"
 		}
 		fmt.Printf("  %-8s %s\n", label, status)
+		if awaitsStatusLineLimits(t, now) {
+			fmt.Printf("  %-8s no current rate limits — Claude Code gives them only to its statusLine command (its setup is checked below), after a response, on a subscription plan\n", "")
+		}
 	}
+}
+
+// awaitsStatusLineLimits reports whether t is a Claude row whose limits are all
+// unknown, as the views show them (--%), and that its statusLine would bring: the
+// logs the row is read from without it hold none, and a snapshot's can all have
+// reset since (#604). Whether the statusLine is set up is for its own section to
+// say; it can be and have brought none yet. The other backends have no limits to
+// bring.
+func awaitsStatusLineLimits(t schema.Tool, now time.Time) bool {
+	return t.Tool == schema.ToolClaudeCode && t.Backend == schema.BackendSubscription &&
+		!slices.ContainsFunc(t.Limits, func(l schema.Limit) bool {
+			return l.UsedPct != nil && !schema.ResetPassed(l, now)
+		})
 }
 
 func doctorToolName(tool string) string {
@@ -882,6 +908,8 @@ func doctorErrorHint(tool, code string) string {
 	return "run `tacho status --json` for the full error message"
 }
 
+// doctorAge says how long before now ts was. One a moment after it, within the
+// slack the cache's readers allow (schema.FromFuture), counts as just made (#604).
 func doctorAge(ts, now time.Time) string {
 	if ts.IsZero() {
 		return "unknown"
@@ -889,10 +917,10 @@ func doctorAge(ts, now time.Time) string {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	d := now.Sub(ts)
-	if d < 0 {
+	if schema.FromFuture(ts, now) {
 		return "in the future"
 	}
+	d := max(now.Sub(ts), 0)
 	switch {
 	case d < time.Minute:
 		return fmt.Sprintf("%ds ago", int(d.Seconds()))

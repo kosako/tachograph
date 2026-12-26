@@ -99,7 +99,7 @@ func TestReportStatusCache(t *testing.T) {
 	}{
 		{"fresh", valid, 10 * time.Second, "present (modified 10s ago, fresh)"},
 		{"expired", valid, cache.StatusTTL + time.Second, "present (modified 31s ago, expired)"},
-		{"future within the slack", valid, -time.Second, "present (modified in the future, fresh)"},
+		{"future within the slack", valid, -time.Second, "present (modified 0s ago, fresh)"},
 		{"future", valid, -15 * time.Minute, "present (modified in the future, not used)"},
 		{"not JSON", raw("not json"), 10 * time.Second, "present (modified 10s ago) but not used — not valid JSON; the next `tacho` run rewrites it"},
 		{"no schema version", raw("{}"), 10 * time.Second, "present (modified 10s ago) but not used — it records no schema version, this tacho reads " + schema.Version},

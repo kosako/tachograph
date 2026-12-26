@@ -10,6 +10,11 @@ tacho                 # one-shot compact status
 tacho setup claude    # print the Claude Code statusLine config (--write installs it)
 ```
 
+Claude Code gives its limits only to its statusLine command, and only on a
+subscription plan: run `tacho setup claude --write` and restart Claude Code, and
+they show up after its next response. Codex's come from its logs, with nothing
+to set up.
+
 `npm install` downloads the prebuilt `tacho` binary for your platform from the
 matching [GitHub release](https://github.com/kosako/tachograph/releases)
 (macOS / Linux / Windows, x64 or arm64) and verifies it against the release's
