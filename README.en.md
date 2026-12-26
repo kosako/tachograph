@@ -620,7 +620,7 @@ as a table in the terminal.
 
 ```sh
 tacho daily            # last 30 days
-tacho daily -days 7    # last 7 days
+tacho daily -days 7    # last 7 days (1 to 3660)
 ```
 
 ```
