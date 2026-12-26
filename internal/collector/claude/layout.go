@@ -34,6 +34,12 @@ func SessionDir(transcriptPath string) string {
 	return strings.TrimSuffix(transcriptPath, ".jsonl")
 }
 
+// IsSessionTranscript reports whether the transcript at path, as WalkTranscripts
+// gives it for projects, is a session's own rather than one nested under it.
+func IsSessionTranscript(projects, path string) bool {
+	return filepath.Dir(filepath.Dir(path)) == filepath.Clean(projects)
+}
+
 // IsTranscript reports whether a directory entry is a transcript: a
 // non-directory .jsonl entry.
 func IsTranscript(e fs.DirEntry) bool {

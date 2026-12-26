@@ -25,6 +25,7 @@ import (
 	"github.com/kosako/tachograph/internal/pricing"
 	"github.com/kosako/tachograph/internal/render"
 	"github.com/kosako/tachograph/internal/schema"
+	"github.com/kosako/tachograph/internal/setup"
 )
 
 func runDoctor(args []string) int {
@@ -103,24 +104,45 @@ func reportClaudeStatusLine(path, exe string) {
 		return
 	}
 	fmt.Println("Claude Code statusLine (" + path + "):")
-	switch cmd, err := claudeStatusLineCommand(path); {
-	case err != nil:
-		fmt.Printf("  settings.json can't be read: %v — fix its permissions or file type, then `tacho setup claude --write`\n", err)
-	case cmd == "(missing)":
+	b, err := os.ReadFile(path)
+	err = inTheWay(path, err)
+	if errors.Is(err, fs.ErrNotExist) {
 		fmt.Println("  not configured — run `tacho setup claude --write`")
-	case cmd == "(no statusLine)":
-		fmt.Println("  settings.json exists but has no statusLine — run `tacho setup claude --write`")
-	case cmd == "(unreadable)":
+		return
+	}
+	if err != nil {
+		// Unreadable for another reason (permissions, a directory, a link that
+		// leads nowhere): not "not configured", and `tacho setup claude --write`
+		// would fail on the same, so the error itself is reported (#440).
+		fmt.Printf("  settings.json can't be read: %v — fix that, then `tacho setup claude --write`\n", err)
+		return
+	}
+	s := setup.ReadSettings(b)
+	switch s.State {
+	case setup.SettingsNotJSON:
 		fmt.Println("  settings.json is not valid JSON — fix it, then `tacho setup claude`")
+	case setup.SettingsNotObject:
+		fmt.Println("  settings.json is not a JSON object — fix it, then `tacho setup claude`")
+	case setup.SettingsNoStatusLine:
+		fmt.Println("  settings.json exists but has no statusLine — run `tacho setup claude --write`")
+	case setup.SettingsNoCommand:
+		fmt.Println("  settings.json has a statusLine without a command — run `tacho setup claude --write`")
+	case setup.SettingsBadStatusLine:
+		fmt.Println("  settings.json has a statusLine that isn't an object with a command string — run `tacho setup claude --write`")
 	default:
-		fmt.Println("  command:   " + cmd)
-		warning, note := statusLineWarning(cmd, exe)
+		fmt.Println("  command:   " + s.Command)
+		warning, note := statusLineWarning(s.Command, exe)
 		if warning != "" {
 			fmt.Println("  warning:   " + warning)
 		}
 		if note != "" {
 			fmt.Println("  note:      " + note)
 		}
+	}
+	if s.HooksDisabled {
+		// A note, not a warning: which settings win isn't for this file alone to
+		// tell (#626).
+		fmt.Println("  note:      disableAllHooks is true here, which turns the statusLine off too, unless other settings override it")
 	}
 }
 
@@ -130,8 +152,15 @@ func reportClaudeStatusLine(path, exe string) {
 func reportDataSources(clock func() time.Time) {
 	fmt.Println("data sources:")
 	if root, ok := agentpath.ClaudeRoot(""); ok {
-		reportJSONLTree("Claude projects", claude.ProjectsDir(root), newestJSONL, clock,
-			"run Claude Code once, or set CLAUDE_CONFIG_DIR")
+		onlyNested := false
+		reportJSONLTree("Claude projects", claude.ProjectsDir(root), func(projects string) (time.Time, int, error) {
+			newest, count, own, err := listTranscripts(projects)
+			onlyNested = err == nil && count > 0 && own == 0
+			return newest, count, err
+		}, clock, "run Claude Code once, or set CLAUDE_CONFIG_DIR")
+		if onlyNested {
+			fmt.Println("    note:     all of them are nested under a session (subagents, workflows): the daily totals count them, but they don't tell which session is the current one; run Claude Code to see it")
+		}
 	} else {
 		fmt.Println("  Claude projects: unavailable — cannot locate the home directory")
 	}
@@ -173,8 +202,9 @@ func reportJSONLTree(label, path string, newestOf func(string) (time.Time, int, 
 	}
 }
 
-// newestRollout is newestJSONL of the plain rollouts under sessions, those the
-// session and the limits come from: another .jsonl there isn't one.
+// newestRollout counts the plain rollouts under sessions, those the session and
+// the limits come from, and gives the newest one's time: another .jsonl there
+// isn't one.
 func newestRollout(sessions string) (newest time.Time, count int, err error) {
 	if _, err := os.Lstat(sessions); err != nil {
 		return newest, 0, err
@@ -188,44 +218,40 @@ func newestRollout(sessions string) (newest time.Time, count int, err error) {
 	return newest, len(files), err
 }
 
-func newestJSONL(root string) (time.Time, int, error) {
-	info, err := os.Stat(root)
-	if err != nil {
-		return time.Time{}, 0, err
-	}
-	if !info.IsDir() {
+// listTranscripts counts the transcripts under projects where the readers look
+// for them (claude.WalkTranscripts), so a .jsonl anywhere else isn't one, and
+// gives the newest one's time, a link's being that of the file it leads to
+// (#626). own is how many of the count are a session's own, the ones Claude's row
+// is read from; the others are nested under a session.
+func listTranscripts(projects string) (newest time.Time, count, own int, err error) {
+	info, err := os.Stat(projects)
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && agentpath.Absent(projects):
+		// No transcripts to WalkTranscripts, which isn't an error there.
+		return newest, 0, 0, err
+	case err == nil && !info.IsDir():
 		// A file (or a link to one) where the tree should be: the collectors
 		// can't list it, so it isn't a data source with one log (#440).
-		return time.Time{}, 0, fmt.Errorf("%s is not a directory", root)
+		return newest, 0, 0, fmt.Errorf("%s is not a directory", projects)
 	}
-	// WalkDir doesn't follow a symlink, not even the root: a projects or
-	// sessions directory linked into place would count no files, while the
-	// collectors (os.ReadDir) read through the link. Walk from where it
-	// leads (#440).
-	walkRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return time.Time{}, 0, err
-	}
-	var newest time.Time
-	count := 0
-	err = filepath.WalkDir(walkRoot, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	err = claude.WalkTranscripts(projects, func(path string, f fs.DirEntry) error {
+		info, err := claude.TranscriptInfo(path, f)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // removed while listing
 		}
-		if d.IsDir() || filepath.Ext(d.Name()) != ".jsonl" {
-			return nil
-		}
-		info, err := d.Info()
 		if err != nil {
 			return err
 		}
 		count++
+		if claude.IsSessionTranscript(projects, path) {
+			own++
+		}
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
 		return nil
 	})
-	return newest, count, err
+	return newest, count, own, err
 }
 
 // stillMissing goes with a cache file that isn't there: the runs that write it
@@ -951,21 +977,41 @@ func reportConfig() {
 		return
 	}
 	fmt.Println("config (" + dir + "):")
-	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	path := filepath.Join(dir, "config.json")
+	b, err := os.ReadFile(path)
+	err = inTheWay(path, err)
 	fmt.Println("  config.json:  " + jsonStateOf(b, err, config.Validate))
 	for _, w := range configValueWarnings(b, err) {
 		fmt.Println("    warning:  " + w)
 	}
-	reportFile("statusline.tmpl", filepath.Join(dir, "statusline.tmpl"))
+	tmpl, err := readTemplate(dir)
+	fmt.Println("  statusline.tmpl:  " + templateState(tmpl, inTheWay(filepath.Join(dir, "statusline.tmpl"), err)))
 	reportJSONFile("pricing.json", filepath.Join(dir, "pricing.json"), pricing.Validate)
 }
 
-func reportFile(label, path string) {
-	if _, err := os.Stat(path); err == nil {
-		fmt.Println("  " + label + ":  present")
-	} else {
-		fmt.Println("  " + label + ":  (default)")
+// inTheWay is err, the error reading path, unless it says that path doesn't exist
+// when a link that leads nowhere, or on Windows a file above it, is why: then it is
+// an error that says so. What belongs there isn't known, and setup can't write to
+// it, so it is neither the default nor yet to be set up (#626).
+func inTheWay(path string, err error) error {
+	if errors.Is(err, fs.ErrNotExist) && !agentpath.Absent(path) {
+		return &fs.PathError{Op: "open", Path: path, Err: errors.New("a link that leads nowhere, or a file, is in the way")}
 	}
+	return err
+}
+
+// templateState says what readTemplate found: the template the statusline uses,
+// or why it uses the default one (#626).
+func templateState(tmpl string, err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "(default)"
+	case err != nil:
+		return "unreadable (the default is used) — " + err.Error()
+	case tmpl == "":
+		return "present, but only blank lines and comments (the default is used)"
+	}
+	return "present"
 }
 
 // configValueWarnings lists the values in config.json's content b (read
@@ -984,8 +1030,8 @@ func configValueWarnings(b []byte, readErr error) []string {
 	return c.Warnings()
 }
 
-// reportJSONFile is reportFile plus a decode check, so a broken config.json /
-// pricing.json is visible here instead of being silently ignored by the
+// reportJSONFile reports whether a file is there, with a decode check, so a broken
+// config.json / pricing.json is visible here instead of being silently ignored by the
 // lenient render-path loaders. validate is the loader's own decode check
 // (config.Validate / pricing.Validate), which also catches a wrongly typed
 // value: the loaders ignore the whole file for that too (#260).
@@ -997,7 +1043,7 @@ func reportJSONFile(label, path string, validate func([]byte) error) {
 // validate checks JSON syntax only.
 func jsonFileState(path string, validate func([]byte) error) string {
 	b, err := os.ReadFile(path)
-	return jsonStateOf(b, err, validate)
+	return jsonStateOf(b, inTheWay(path, err), validate)
 }
 
 // jsonStateOf is jsonFileState for a file already read: b is its content,
