@@ -313,13 +313,31 @@ func TestSwiftBarSubfolderOutOfReach(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(*setting, "a", "b")); err == nil {
 		t.Error("the links to b aren't too many to follow")
 	}
-	p := filepath.Join(*setting, "a", "b")
-	for _, *setting = range []string{*setting, filepath.Join(*setting, "a")} {
-		if stderr := write(); !strings.Contains(stderr, "cannot read all of SwiftBar's plugin folder") || !strings.Contains(stderr, p) {
-			t.Errorf("one link too many: setup says %q, want %s named", stderr, p)
-		}
-		if out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }); !strings.Contains(out, "can't read all of SwiftBar's plugin folder: ") || !strings.Contains(out, p) {
-			t.Errorf("one link too many: doctor says %q, want %s named", out, p)
+	doctor := func() string { return capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }) }
+	p := filepath.Join(*setting, "z", "b", "tacho.1m.sh")
+	if stderr, out := write(), doctor(); !strings.Contains(stderr, p) || !strings.Contains(out, "plugin found ("+p+")") {
+		t.Errorf("reached by many links and by none: setup says %q, doctor %q, want %s named", stderr, out, p)
+	}
+	*setting = filepath.Join(*setting, "a")
+	p = filepath.Join(*setting, "b")
+	if stderr := write(); !strings.Contains(stderr, "cannot read all of SwiftBar's plugin folder") || !strings.Contains(stderr, p) {
+		t.Errorf("one link too many: setup says %q, want %s named", stderr, p)
+	}
+	if out := doctor(); !strings.Contains(out, "can't read all of SwiftBar's plugin folder: ") || !strings.Contains(out, p) {
+		t.Errorf("one link too many: doctor says %q, want %s named", out, p)
+	}
+	// No loop either when the way there is barred before its end.
+	if err := os.Chmod(elsewhere, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(elsewhere, 0o755) })
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(elsewhere, "bar"), p)
+	if _, err := os.Lstat(filepath.Join(elsewhere, "tacho.1m.sh")); os.IsPermission(err) { // not as root
+		if stderr := write(); !strings.Contains(stderr, p) {
+			t.Errorf("one link too many, to a folder out of reach: setup says %q, want %s named", stderr, p)
 		}
 	}
 
@@ -346,7 +364,7 @@ func TestSwiftBarSubfolderOutOfReach(t *testing.T) {
 	if stderr := write(); !strings.Contains(stderr, named) {
 		t.Errorf("a link out of reach, named like a plugin: setup says %q", stderr)
 	}
-	if out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }); !strings.Contains(out, "can't read all of SwiftBar's plugin folder: ") || !strings.Contains(out, named) {
+	if out := doctor(); !strings.Contains(out, "can't read all of SwiftBar's plugin folder: ") || !strings.Contains(out, named) {
 		t.Errorf("a link out of reach, named like a plugin: doctor says %q", out)
 	}
 	if err := os.Remove(filepath.Join(*setting, "tacho.1m.sh")); err != nil {

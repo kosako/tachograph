@@ -738,9 +738,21 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			unread = err
 		}
 	}
-	met := map[string]bool{resolved(dir): true} // folders, and the plugins directly in dir
-	for folders := []string{dir}; len(folders) > 0; folders = folders[1:] {
-		entries, err := os.ReadDir(folders[0])
+	met := map[string]bool{} // folders, and the plugins directly in dir
+	// The folders reached through a link come last, so one that is also there
+	// without it is read, and its plugin named, by its own path.
+	for folders, linked := []string{dir}, []string(nil); len(folders)+len(linked) > 0; {
+		var in string
+		if len(folders) > 0 {
+			in, folders = folders[0], folders[1:]
+		} else {
+			in, linked = linked[0], linked[1:]
+		}
+		if met[resolved(in)] {
+			continue
+		}
+		met[resolved(in)] = true
+		entries, err := os.ReadDir(in)
 		if err != nil {
 			failed(err)
 		}
@@ -749,7 +761,7 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			if !plugin && !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
 				continue
 			}
-			p := filepath.Join(folders[0], e.Name())
+			p := filepath.Join(in, e.Name())
 			info, err := os.Stat(p)
 			if err != nil {
 				if _, itself := os.Lstat(p); itself != nil || !leadsNowhere(p, err) {
@@ -759,18 +771,21 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 				}
 				continue
 			}
-			real := resolved(p)
 			switch {
 			case info.IsDir():
-				if below && !strings.HasPrefix(e.Name(), ".") && filepath.Ext(e.Name()) != ".swiftbar" && !met[real] {
-					met[real] = true
+				if !below || strings.HasPrefix(e.Name(), ".") || filepath.Ext(e.Name()) == ".swiftbar" {
+					continue
+				}
+				if e.IsDir() {
 					folders = append(folders, p)
+				} else {
+					linked = append(linked, p)
 				}
 			case !plugin || !info.Mode().IsRegular():
-			case folders[0] == dir:
-				met[real] = true
+			case in == dir:
+				met[resolved(p)] = true
 				found.plugins = append(found.plugins, p)
-			case !met[real]:
+			case !met[resolved(p)]:
 				found.nested = append(found.nested, p)
 			}
 		}
@@ -811,13 +826,16 @@ func resolved(path string) string {
 
 // leadsNowhere reports whether err, from following the link at path, says that
 // there is nothing at its end, rather than that the end couldn't be reached.
-// ELOOP says either: a loop, or more links than the system follows, which
-// EvalSymlinks still does. Windows, which SwiftBar doesn't run on, has errors of
-// its own for a loop.
+// ELOOP says either: a loop, or more links than the system follows. EvalSymlinks
+// follows those too, and for a loop its error has no path. Windows, which SwiftBar
+// doesn't run on, has errors of its own for a loop.
 func leadsNowhere(path string, err error) bool {
 	if errors.Is(err, syscall.ELOOP) || runtime.GOOS == "windows" {
 		_, err = filepath.EvalSymlinks(path)
-		return err != nil
+		var at *fs.PathError
+		if err != nil && (runtime.GOOS == "windows" || !errors.As(err, &at)) {
+			return true
+		}
 	}
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
