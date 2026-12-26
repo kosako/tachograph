@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,12 +15,13 @@ import (
 const otherPlugin = "#!/bin/bash\nexec tacho swiftbar\n"
 
 // pluginTree fills dir with entries: "path" is a plugin's file, "path/" a
-// folder, and "path -> target" a symlink, whose target is taken from dir's
-// parent when it isn't absolute.
+// folder, "path -> target" a symlink, and "path = target" a hard link, whose
+// target is below dir's parent.
 func pluginTree(t *testing.T, dir string, entries []string) {
 	t.Helper()
 	for _, e := range entries {
 		name, target, link := strings.Cut(e, " -> ")
+		name, linked, hard := strings.Cut(name, " = ")
 		p := filepath.Join(dir, name)
 		parent := filepath.Dir(p)
 		if strings.HasSuffix(name, "/") {
@@ -31,6 +33,10 @@ func pluginTree(t *testing.T, dir string, entries []string) {
 		switch {
 		case link:
 			symlinkOrSkip(t, filepath.Join(filepath.Dir(dir), target), p)
+		case hard:
+			if err := os.Link(filepath.Join(filepath.Dir(dir), linked), p); err != nil {
+				t.Fatal(err)
+			}
 		case !strings.HasSuffix(name, "/"):
 			if err := os.WriteFile(p, []byte(otherPlugin), 0o755); err != nil {
 				t.Fatal(err)
@@ -89,6 +95,7 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 		{"a link in a folder", []string{"ai/tacho.1m.sh -> dotfiles/tacho.1m.sh"}, []string{"dotfiles/tacho.1m.sh"}, refuse, []string{"ai/tacho.1m.sh"}},
 		// One plugin to SwiftBar, which knows a file by where it really is.
 		{"a link to one in a folder", []string{"tacho.1m.sh -> plugins/ai/tacho.1m.sh", "ai/tacho.1m.sh"}, nil, "plugins/ai/tacho.1m.sh", []string{"tacho.1m.sh"}},
+		{"a hard link to one in a folder", []string{"ai/tacho.1m.sh", "tacho.1m.sh = plugins/ai/tacho.1m.sh"}, nil, refuse, []string{"tacho.1m.sh", "ai/tacho.1m.sh"}},
 		{"two links to one, directly", []string{"tacho.1m.sh -> x.sh", "tacho.5m.sh -> x.sh"}, []string{"x.sh"}, refuse, []string{"tacho.1m.sh", "tacho.5m.sh"}}, // as before
 		{"a folder and a link to it", []string{"a/tacho.1m.sh", "b -> plugins/a"}, nil, refuse, []string{"a/tacho.1m.sh"}},
 		{"links round in a loop", []string{"a/up -> plugins", "a/tacho.1m.sh"}, nil, refuse, []string{"a/tacho.1m.sh"}},
@@ -134,6 +141,9 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 			if n := strings.Count(doctor, "plugin found ("); n > len(c.names) {
 				t.Errorf("doctor: %q; want only %q", doctor, c.names)
 			}
+			if dead := "can't be resolved"; strings.Contains(doctor, dead) != strings.Contains(stderr, dead) {
+				t.Errorf("doctor: %q, setup: %q; want both to stop at a dead link, or neither", doctor, stderr)
+			}
 			if many := len(c.names) > 1; many != strings.Contains(doctor, "multiple tacho plugins found in "+*setting+"\n") {
 				t.Errorf("doctor: %q; multiple plugins: %v", doctor, many)
 			}
@@ -158,54 +168,111 @@ func TestSwiftBarPluginsInSubfolders(t *testing.T) {
 	}
 }
 
-// A folder below that can't be read could hold an installed plugin: setup adds
-// none and names it, and so does doctor, but one directly in the plugin folder
-// is replaced all the same (#607).
+// A folder below that can't be listed, or listed but not entered, could hold an
+// installed plugin: setup writes nothing and names it, with a plugin directly in
+// the plugin folder or without, and so does doctor (#607).
 func TestSwiftBarSubfolderUnreadable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permission bits don't block listing there")
 	}
+	for _, c := range []struct {
+		name  string
+		mode  os.FileMode
+		inner string // in the folder
+	}{
+		{"not listed", 0o300, "tacho.5m.sh"},
+		{"not entered", 0o400, "tacho.5m.sh"},
+		{"a folder in it not entered", 0o400, "ai/other.sh"},
+	} {
+		for _, installed := range []bool{false, true} {
+			t.Run(c.name, func(t *testing.T) {
+				_, setting := isolateSwiftBar(t)
+				t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+				orig := resolveExe
+				resolveExe = func() string { return "/opt/tools/tacho" }
+				t.Cleanup(func() { resolveExe = orig })
+				*setting = t.TempDir()
+				locked := filepath.Join(*setting, "locked")
+				pluginTree(t, locked, []string{c.inner})
+				top := filepath.Join(*setting, "tacho.1m.sh")
+				if installed {
+					pluginTree(t, *setting, []string{"tacho.1m.sh"})
+				}
+				if err := os.Chmod(locked, c.mode); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.Chmod(locked, 0o755) })
+				if _, err := os.Stat(filepath.Join(locked, c.inner)); err == nil && c.mode == 0o400 {
+					t.Skip("the folder can still be entered (running as root?)")
+				}
+				if _, err := os.ReadDir(locked); err == nil && c.mode == 0o300 {
+					t.Skip("the folder stays listable (running as root?)")
+				}
+
+				var code int
+				stderr := capture(t, &os.Stderr, func() {
+					capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
+				})
+				if code != 1 || !strings.Contains(stderr, locked) {
+					t.Errorf("setup: exit %d, %q; want 1 naming %s", code, stderr, locked)
+				}
+				doctor := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
+				if !strings.Contains(doctor, "warning: can't read all of SwiftBar's plugin folder: ") || !strings.Contains(doctor, locked) {
+					t.Errorf("doctor: %q; want %s named", doctor, locked)
+				}
+				if strings.Contains(doctor, "plugin found ("+top+")") != installed || strings.Contains(doctor, "plugin not found") {
+					t.Errorf("doctor: %q; a plugin directly there: %v", doctor, installed)
+				}
+
+				os.Chmod(locked, 0o755)
+				want := map[string]string{"locked/" + c.inner: otherPlugin}
+				if installed {
+					want["tacho.1m.sh"] = otherPlugin
+				}
+				if got := fileContents(t, *setting); !maps.Equal(got, want) {
+					t.Errorf("setup: the folder holds %q, want it unchanged", got)
+				}
+			})
+		}
+	}
+}
+
+// Where doctor points to setup for a plugin in a folder below, it says first what
+// setup needs; a plugin with nothing wrong is fine where it is (#607).
+func TestDoctorOnAPluginBelowSaysToMoveIt(t *testing.T) {
 	_, setting := isolateSwiftBar(t)
-	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
-	orig := resolveExe
-	resolveExe = func() string { return "/opt/tools/tacho" }
-	t.Cleanup(func() { resolveExe = orig })
 	*setting = t.TempDir()
-	locked := filepath.Join(*setting, "locked")
-	if err := os.Mkdir(locked, 0o300); err != nil {
+	const move = "move it into "
+	pluginTree(t, *setting, []string{"ai/tacho.1m.sh"})
+	own := filepath.Join(t.TempDir(), "gauges.sh")
+	if err := os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(locked, 0o755) })
-	if _, err := os.ReadDir(locked); err == nil {
-		t.Skip("directory stays listable (running as root?)")
+	for _, c := range []struct {
+		name, script string
+		move         bool
+	}{
+		{"runs a tacho that is gone", setup.SwiftBarPlugin("/nonexistent-607/tacho"), true},
+		{"found on the PATH", otherPlugin, true},
+		{"fine", setup.SwiftBarPlugin(own), runtime.GOOS == "windows"}, // no POSIX path to run there
+	} {
+		if err := os.WriteFile(filepath.Join(*setting, "ai", "tacho.1m.sh"), []byte(c.script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
+		if strings.Contains(out, move+*setting+" itself first") != c.move {
+			t.Errorf("%s: doctor says %q; want it to say to move the plugin: %v", c.name, out, c.move)
+		}
 	}
-	write := func() (code int, stderr string) {
-		stderr = capture(t, &os.Stderr, func() {
-			capture(t, &os.Stdout, func() { code = runSetup([]string{"swiftbar", "--write"}) })
-		})
-		return code, stderr
-	}
-
-	if code, stderr := write(); code != 1 || !strings.Contains(stderr, locked) {
-		t.Errorf("setup: exit %d, %q; want 1 naming %s", code, stderr, locked)
-	}
-	if entries, err := os.ReadDir(*setting); err != nil || len(entries) != 1 {
-		t.Errorf("setup: the folder holds %v, %v; want only locked", entries, err)
-	}
-	doctor := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") })
-	if !strings.Contains(doctor, "can't read SwiftBar's plugin folder: ") || !strings.Contains(doctor, locked) {
-		t.Errorf("doctor: %q; want %s named", doctor, locked)
-	}
-
-	installed := filepath.Join(*setting, "tacho.1m.sh")
-	if err := os.WriteFile(installed, []byte(otherPlugin), 0o755); err != nil {
+	// One directly there is replaced where it is.
+	if err := os.Rename(filepath.Join(*setting, "ai", "tacho.1m.sh"), filepath.Join(*setting, "tacho.1m.sh")); err != nil {
 		t.Fatal(err)
 	}
-	if code, stderr := write(); code != 0 {
-		t.Errorf("setup with a plugin there: exit %d, %q", code, stderr)
+	if err := os.WriteFile(filepath.Join(*setting, "tacho.1m.sh"), []byte(otherPlugin), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(installed); string(b) != setup.SwiftBarPlugin("/opt/tools/tacho") {
-		t.Errorf("setup with a plugin there: %s holds %q", installed, b)
+	if out := capture(t, &os.Stdout, func() { reportSwiftBarPlugin("") }); strings.Contains(out, move) {
+		t.Errorf("doctor on a plugin directly in the folder says %q", out)
 	}
 }
 

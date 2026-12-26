@@ -360,9 +360,11 @@ func reportSwiftBarPlugin(exe string) {
 		// setup stops on it until it's mended, so pointing to setup would send
 		// the user round in a circle (#556).
 		fmt.Println("  SwiftBar:   warning: " + blocked + " (`tacho setup swiftbar --write` stops until then)")
-		return
 	}
 	if len(plugins) == 0 {
+		if blocked != "" {
+			return
+		}
 		fmt.Println("  SwiftBar:   plugin not found in the SwiftBar / xbar plugin folders — run `tacho setup swiftbar --write` (ignore this if you don't use SwiftBar)")
 		return
 	}
@@ -370,11 +372,11 @@ func reportSwiftBarPlugin(exe string) {
 		fmt.Println("  SwiftBar:   warning: multiple tacho plugins found in " + dir)
 	}
 	for _, plugin := range plugins {
-		reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1)
+		reportSwiftBarPluginFile(dir, plugin, exe, len(plugins) > 1)
 	}
 }
 
-func reportSwiftBarPluginFile(plugin, exe string, showOK bool) {
+func reportSwiftBarPluginFile(dir, plugin, exe string, showOK bool) {
 	fmt.Println("  SwiftBar:   plugin found (" + plugin + ")")
 	var warning, note string
 	if script, err := readPluginScript(plugin); err != nil {
@@ -387,6 +389,10 @@ func reportSwiftBarPluginFile(plugin, exe string, showOK bool) {
 	}
 	if note != "" {
 		fmt.Println("    note:     " + note)
+	}
+	if (warning != "" || note != "") && filepath.Dir(plugin) != dir {
+		// setup, which the lines above point to, writes to dir itself (#607).
+		fmt.Println("    note:     move it into " + dir + " itself first: `tacho setup swiftbar --write` stops while it is in a folder below")
 	}
 	if showOK && warning == "" && note == "" {
 		fmt.Println("    exec:     ok")
@@ -654,9 +660,9 @@ func isInertShellByte(c byte) bool {
 // folder that has any (#265), and that folder. A plugin is any tacho.*.sh: the
 // README invites renaming the interval (tacho.1m.sh). SWIFTBAR_PLUGIN_PATH is
 // the running plugin file itself, set only when doctor runs from inside a
-// plugin. When the folder setup writes to (SwiftBar's PluginDirectory setting)
-// has no tacho plugin but something setup stops on, a link whose target can't
-// be resolved or a folder that can't be read, it returns that as blocked:
+// plugin. When setup stops on something in the folder it writes to (SwiftBar's
+// PluginDirectory setting), a folder that can't be read or, with no tacho plugin
+// there, a link whose target can't be resolved, it returns that as blocked:
 // doctor reports it rather than send the user to setup (#556). The same in
 // another folder is passed over, as setup doesn't look there.
 func findSwiftBarPlugins() (dir string, plugins []string, blocked string) {
@@ -666,18 +672,17 @@ func findSwiftBarPlugins() (dir string, plugins []string, blocked string) {
 	setupDir := swiftBarPluginDirectory()
 	for _, dir := range swiftBarPluginDirs(setupDir) {
 		found, err := scanPluginDir(dir.path, dir.below)
-		if plugins := slices.Concat(found.plugins, found.nested); len(plugins) > 0 {
-			return dir.path, plugins, ""
+		plugins := slices.Concat(found.plugins, found.nested)
+		if dir.path == setupDir {
+			switch {
+			case err != nil && !errors.Is(err, fs.ErrNotExist): // a missing folder just has no plugin
+				blocked = "can't read all of SwiftBar's plugin folder: " + err.Error()
+			case len(plugins) == 0 && len(found.unresolved) > 0:
+				blocked = found.unresolved[0] + " is a symlink whose target can't be resolved; fix or remove it"
+			}
 		}
-		if dir.path != setupDir {
-			continue
-		}
-		// A missing folder just has no plugin to report.
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return dir.path, nil, "can't read SwiftBar's plugin folder: " + err.Error()
-		}
-		if len(found.unresolved) > 0 {
-			return dir.path, nil, found.unresolved[0] + " is a symlink whose target can't be resolved; fix or remove it"
+		if len(plugins) > 0 || blocked != "" {
+			return dir.path, plugins, blocked
 		}
 	}
 	return "", nil, ""
@@ -696,25 +701,24 @@ type pluginDir struct {
 
 // scanPluginDir sorts the tacho plugins in dir and, with below, in the folders
 // below it, which SwiftBar runs too (#607): links to a folder are followed,
-// hidden folders and .swiftbar packages, a plugin each, aren't. A file met again
-// through a link is one plugin to SwiftBar, so it counts where it is met first,
-// dir itself before those below. The error is that of the first folder that
-// couldn't be listed; what the others hold is returned all the same.
+// hidden folders and .swiftbar packages, a plugin each, aren't. SwiftBar knows a
+// file by its path with the links resolved, so one met again through a link
+// counts once, where it is met first, dir itself before those below; a hard link
+// is another plugin. The error is the first that kept something in dir from
+// being read; the rest is returned all the same.
 func scanPluginDir(dir string, below bool) (pluginDir, error) {
-	root, err := os.Stat(dir)
-	if err != nil {
-		return pluginDir{}, err
-	}
 	var found pluginDir
 	var unread error
-	met := []os.FileInfo{root}
-	meet := func(info os.FileInfo) (first bool) {
-		if slices.ContainsFunc(met, func(m os.FileInfo) bool { return os.SameFile(m, info) }) {
-			return false
+	met := map[string]bool{}
+	meet := func(path string) (first bool) {
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
 		}
-		met = append(met, info)
-		return true
+		first = !met[path]
+		met[path] = true
+		return first
 	}
+	meet(dir)
 	for folders := []string{dir}; len(folders) > 0; folders = folders[1:] {
 		entries, err := os.ReadDir(folders[0])
 		if err != nil && unread == nil {
@@ -729,18 +733,22 @@ func scanPluginDir(dir string, below bool) (pluginDir, error) {
 			info, err := os.Stat(p)
 			switch {
 			case err == nil && info.IsDir():
-				if below && !strings.HasPrefix(e.Name(), ".") && filepath.Ext(e.Name()) != ".swiftbar" && meet(info) {
+				if below && !strings.HasPrefix(e.Name(), ".") && filepath.Ext(e.Name()) != ".swiftbar" && meet(p) {
 					folders = append(folders, p)
 				}
-			case !plugin:
-			case err == nil && info.Mode().IsRegular():
-				if first := meet(info); folders[0] == dir {
+			case err != nil && plugin && link:
+				found.unresolved = append(found.unresolved, p)
+			case errors.Is(err, fs.ErrPermission):
+				// Its folder can be listed but not entered.
+				if unread == nil {
+					unread = err
+				}
+			case err == nil && plugin && info.Mode().IsRegular():
+				if first := meet(p); folders[0] == dir {
 					found.plugins = append(found.plugins, p)
 				} else if first {
 					found.nested = append(found.nested, p)
 				}
-			case err != nil && link:
-				found.unresolved = append(found.unresolved, p)
 			}
 		}
 	}
