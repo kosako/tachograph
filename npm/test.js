@@ -104,7 +104,11 @@ test("checksumFor reads the shared checksums.txt cases as the release check does
 // replaces fetch with the scenario's responses for this platform's asset and
 // checksums.txt, and tar (child_process.execFileSync, which install.js takes
 // once it loads) with a stub that records the call and then writes the
-// binary, writes nothing, or fails. install.js itself runs unchanged. A
+// binary, writes nothing, or fails. install.js itself runs unchanged. Each
+// request is logged with its answer's status, and each wait with its length
+// when it ends, which is at once. A list of statuses answers one request each,
+// the last one every request after it too; "timeout" for one waits until the
+// time is up. With timeoutWaiting, the time is up before a wait ends. A
 // network failure is thrown the way Node's fetch throws it: a TypeError
 // "fetch failed" (or "terminated" for a body cut off) whose cause is the
 // socket's error, an AggregateError of one per address tried, or a proxy's
@@ -149,10 +153,12 @@ const causes = {
 // its stub timer fires. Only timedOut fires it, so a timeout scenario fails
 // the install only through the signal install.js hands fetch (#444).
 const timers = new Map();
+let lastTimer;
 AbortSignal.timeout = (ms) => {
   const c = new AbortController();
   const fire = () => c.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
-  timers.set(c.signal, { ms, fire });
+  lastTimer = { ms, fire };
+  timers.set(c.signal, lastTimer);
   return c.signal;
 };
 // timedOut waits on fetch's signal as fetch does, and fires its timer.
@@ -165,8 +171,29 @@ function timedOut(signal) {
     setImmediate(timer.fire);
   });
 }
+const log = (line) => fs.appendFileSync(s.log, line + "\\n");
+globalThis.setTimeout = (fn, ms) => setImmediate(() => {
+  if (s.timeoutWaiting) {
+    log("time up in the wait of " + ms);
+    return lastTimer.fire();
+  }
+  log("wait " + ms);
+  fn();
+});
+const statuses = { sums: [s.sumsStatus || 200].flat(), download: [s.downloadStatus || 200].flat() };
+const signals = new Map();
+let unread = false;
 globalThis.fetch = async (url, options = {}) => {
   const which = url.endsWith("/checksums.txt") ? "sums" : "download";
+  // Every try of a file is under the file's own time limit, and the answer
+  // before it isn't left open (#615).
+  if (!signals.has(which)) {
+    if ([...signals.values()].includes(options.signal)) throw new Error("stub: one time limit for two files");
+    signals.set(which, options.signal);
+  }
+  if (signals.get(which) !== options.signal) throw new Error("stub: a new time limit for another try");
+  if (unread) throw new Error("stub: the last answer's body is still open");
+  if (options.signal?.aborted) throw options.signal.reason; // as fetch does
   if (s.timeout === which) return timedOut(options.signal); // waiting for the headers
   if (s.bodyTimeout === which) {
     return { ok: true, status: 200, arrayBuffer: () => timedOut(options.signal) }; // reading the body
@@ -184,8 +211,14 @@ globalThis.fetch = async (url, options = {}) => {
       },
     };
   }
-  const status = (which === "sums" ? s.sumsStatus : s.downloadStatus) || 200;
-  if (status !== 200) return new Response("", { status, statusText: "Stub Error" });
+  const status = statuses[which].length > 1 ? statuses[which].shift() : statuses[which][0];
+  log(which + " " + status);
+  if (status === "timeout") return timedOut(options.signal);
+  if (status !== 200) {
+    unread = true;
+    const body = new ReadableStream({ cancel() { unread = false; } });
+    return new Response(body, { status, statusText: "Stub Error" });
+  }
   return new Response(which === "sums" ? sums : archive);
 };
 cp.execFileSync = (cmd, args, opts) => {
@@ -212,6 +245,8 @@ function runInstall(scenario) {
     const stub = path.join(root, "stub.js");
     fs.writeFileSync(stub, INSTALL_STUB);
     const marker = path.join(root, "extract-called");
+    const log = path.join(root, "log");
+    fs.writeFileSync(log, "");
     const res = spawnSync(process.execPath, ["--require", stub, path.join(pkg, "install.js")], {
       encoding: "utf8",
       env: {
@@ -223,6 +258,7 @@ function runInstall(scenario) {
           ...scenario,
           assetModule: path.join(pkg, "asset.js"),
           extractMarker: marker,
+          log,
         }),
       },
     });
@@ -235,6 +271,7 @@ function runInstall(scenario) {
       installed: installed ? fs.readFileSync(binPath, "utf8") : null,
       mode: installed ? fs.statSync(binPath).mode & 0o777 : null,
       extracted: fs.existsSync(marker),
+      log: fs.readFileSync(log, "utf8").split("\n").slice(0, -1),
       leftovers: fs.readdirSync(tmp),
     };
   } finally {
@@ -280,6 +317,38 @@ for (const [name, scenario, want, extracted] of [
   });
 }
 
+// A file of a release just published can be missing for a while, and go missing
+// again after it was there: a 404 is tried again, three times at most and
+// within the file's one time limit, and nothing else is (#615).
+for (const [name, scenario, installed, want, error] of [
+  ["installs without a wait when every file is there", {}, true,
+    ["download 200", "sums 200"]],
+  ["tries a missing archive again", { downloadStatus: [404, 200] }, true,
+    ["download 404", "wait 2000", "download 200", "sums 200"]],
+  ["tries a missing checksums.txt again, up to three times", { sumsStatus: [404, 404, 404, 200] }, true,
+    ["download 200", "sums 404", "wait 2000", "sums 404", "wait 5000", "sums 404", "wait 10000", "sums 200"]],
+  ["gives up on an archive that stays missing", { downloadStatus: 404 }, false,
+    ["download 404", "wait 2000", "download 404", "wait 5000", "download 404", "wait 10000", "download 404"]],
+  ["doesn't try another status again", { downloadStatus: [500, 200] }, false,
+    ["download 500"]],
+  ["doesn't try another status after a 404 again", { sumsStatus: [404, 503, 200] }, false,
+    ["download 200", "sums 404", "wait 2000", "sums 503"], /^checksums download failed: 503 /m],
+  ["runs out of time on a later try", { downloadStatus: [404, "timeout"] }, false,
+    ["download 404", "wait 2000", "download timeout"], /^download timed out after 120s/m],
+  ["runs out of time between two tries", { sumsStatus: [404, 200], timeoutWaiting: true }, false,
+    ["download 200", "sums 404", "time up in the wait of 2000"], /^checksums download timed out after 120s/m],
+]) {
+  test(`install ${name}`, () => {
+    const r = runInstall({ sums: "listed", extract: "ok", ...scenario });
+    assert.deepStrictEqual(r.log, want);
+    assert.strictEqual(r.status, installed ? 0 : 1, r.stderr);
+    assert.strictEqual(r.installed, installed ? "binary" : null);
+    if (error) assert.match(r.stderr, error);
+    const waits = want.map((l) => /wait (?:of )?(\d+)$/.exec(l)).filter(Boolean).map((m) => m[1] / 1000);
+    assert.deepStrictEqual([...r.stderr.matchAll(/^tachograph: 404 for \S+; trying again in (\d+)s$/gm)].map((m) => +m[1]), waits);
+  });
+}
+
 // A network-level failure says what was fetched, from where, and why — the
 // cause Node keeps behind its bare "fetch failed" — so a proxy, DNS, or TLS
 // problem on the user's side can be told apart (#382).
@@ -313,6 +382,97 @@ for (const [name, scenario, want, extracted] of [
       assert.strictEqual(r.extracted, false);
       assert.strictEqual(r.installed, null);
       assert.deepStrictEqual(r.leftovers, []);
+    });
+  }
+}
+
+// releaseCheck is the script of npm-install-smoke.yml's step that looks for the
+// version's release before installing it, as GitHub hands it to bash.
+function releaseCheck() {
+  const yml = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "npm-install-smoke.yml"), "utf8");
+  const step = yml.split(/^      - /m).find((s) => /^ +id: release$/m.test(s));
+  const [, body] = /^        run: \|\n((?: {10}.*\n|\n)+)/m.exec(step);
+  return body.replace(/^ {10}/gm, "");
+}
+
+// The release gate waits for a release just published to have its files, for a
+// bit over two minutes each; a PR's check of a version that isn't published
+// doesn't wait. Anything but a 404 is final (#615). The script runs as GitHub
+// runs it, with curl and sleep replaced: curl answers with the next of a file's
+// statuses, its last one from then on, or fails as it does for a host it can't
+// resolve.
+{
+  const { version } = require("./package.json");
+  const sums = checksumsURL(version);
+  const archive = downloadURL(version, assetFor(process.platform, process.arch).asset);
+  const waits = [5, 10, 20, 40, 60];
+  const stays404 = (file) => [...waits.flatMap((s) => [file, `sleep ${s}`]), file];
+  const failed = (status, url) => `::error::HTTP ${status} checking ${url}`;
+  const exists = "true", skipped = "false";
+  for (const [name, release, answers, status, want, calls] of [
+    ["a PR of a published version", false, { sums: [200] }, 0, exists, ["sums"]],
+    ["a PR of a version not published yet", false, { sums: [404, 200] }, 0, skipped, ["sums"]],
+    ["a PR when GitHub fails", false, { sums: [500] }, 1, failed(500, sums), ["sums"]],
+    ["a PR without a network", false, { sums: ["dns"] }, 6, "", ["sums"]],
+    ["a release", true, { sums: [200], archive: [200] }, 0, exists, ["sums", "archive"]],
+    ["a release whose checksums.txt is late", true, { sums: [404, 404, 200], archive: [200] }, 0, exists,
+      ["sums", "sleep 5", "sums", "sleep 10", "sums", "archive"]],
+    ["a release whose archive is late", true, { sums: [200], archive: [404, 200] }, 0, exists,
+      ["sums", "archive", "sleep 5", "archive"]],
+    ["a release that is there at the last look", true, { sums: [404, 404, 404, 404, 404, 200], archive: [200] }, 0, exists,
+      [...stays404("sums"), "archive"]],
+    ["a release whose checksums.txt never comes", true, { sums: [404] }, 1, failed(404, sums), stays404("sums")],
+    ["a release whose archive never comes", true, { sums: [200], archive: [404] }, 1, failed(404, archive),
+      ["sums", ...stays404("archive")]],
+    ["a release when GitHub fails", true, { sums: [500, 200] }, 1, failed(500, sums), ["sums"]],
+    ["a release when GitHub fails after a 404", true, { sums: [404, 503, 200] }, 1, failed(503, sums), ["sums", "sleep 5", "sums"]],
+    ["a release without a network", true, { sums: ["dns"] }, 6, "", ["sums"]],
+    ["a release without a network after a 404", true, { sums: [404, "dns"] }, 6, "", ["sums", "sleep 5", "sums"]],
+    ["a release without a network for the archive", true, { sums: [200], archive: ["dns"] }, 6, "", ["sums", "archive"]],
+  ]) {
+    test(`the smoke's release check of ${name}`, { skip: process.platform === "win32" && "bash stubs" }, () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacho-smoke-test-"));
+      try {
+        const file = (name, text, mode) => {
+          fs.writeFileSync(path.join(root, name), text, { mode });
+          return path.join(root, name);
+        };
+        const log = file("log", ""), output = file("output", "");
+        for (const which of ["sums", "archive"]) file(which, (answers[which] || ["unexpected"]).join("\n") + "\n");
+        file("curl", `#!/bin/bash
+case "\${@: -1}" in "$SUMS") f=sums ;; "$ARCHIVE") f=archive ;; *) echo "curl: \${*}" >> "$LOG"; exit 2 ;; esac
+echo "$f" >> "$LOG"
+case " $* " in *" --max-time $MAX "*) ;; *) echo "not --max-time $MAX: $*" >> "$LOG" ;; esac
+answer="$(head -n 1 "$ROOT/$f")"
+if [ "$(wc -l < "$ROOT/$f")" -gt 1 ]; then rest="$(tail -n +2 "$ROOT/$f")"; echo "$rest" > "$ROOT/$f"; fi
+if [ "$answer" = dns ]; then exit 6; fi
+printf %s "$answer"
+`, 0o755);
+        file("sleep", '#!/bin/bash\necho "sleep $1" >> "$LOG"\n', 0o755);
+        const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", file("step.sh", releaseCheck())], {
+          cwd: path.join(__dirname, ".."),
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: root + path.delimiter + process.env.PATH,
+            ROOT: root,
+            LOG: log,
+            SUMS: sums,
+            ARCHIVE: archive,
+            GITHUB_OUTPUT: output,
+            REQUIRE_RELEASE: release ? "true" : "false",
+            MAX: release ? "30" : "0", // seconds; 0 is no limit
+          },
+        });
+        assert.deepStrictEqual(fs.readFileSync(log, "utf8").split("\n").slice(0, -1), calls, r.stderr);
+        assert.strictEqual(r.status, status, r.stderr);
+        // What the later steps go by is in the output file; the reason for a
+        // failure is on stdout, where GitHub looks for its commands.
+        assert.strictEqual(fs.readFileSync(output, "utf8"), `version=${version}\n` + (status === 0 ? `exists=${want}\n` : ""));
+        if (status !== 0) assert.strictEqual(r.stdout, want && want + "\n");
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     });
   }
 }
