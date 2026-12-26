@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -380,8 +381,13 @@ func reportSwiftBarPlugin(exe string) {
 		if !reportSwiftBarPluginFile(plugin, exe, len(plugins) > 1) {
 			continue
 		}
-		// What setup stops on first, unless it is said above (#607).
+		// What setup does with this one: nothing, in another folder, or stop on
+		// something first, unless that is said above (#607).
+		inSetup := slices.ContainsFunc(slices.Concat(found.plugins, found.nested), func(p string) bool { return samePlugin(p, plugin) })
 		switch {
+		case setupDir == "":
+		case !inSetup:
+			fmt.Println("    note:     that writes only in " + setupDir + " and leaves this file as it is; edit its exec line yourself, or remove it")
 		case stops:
 			first := moveUpAdvice(toMove, setupDir)
 			if !sameFolder(plugin, toMove) {
@@ -830,17 +836,19 @@ func joinable(dir string) string {
 // sameFolder reports whether two files are in one folder, whichever way their
 // paths lead there.
 func sameFolder(a, b string) bool {
-	inA, _ := filepath.Split(a) // Dir would drop a ".." after a link
-	inB, _ := filepath.Split(b)
-	infoA, errA := os.Stat(inA)
-	infoB, errB := os.Stat(inB)
+	in := func(path string) string {
+		dir, _ := filepath.Split(path) // Dir would drop a ".." after a link
+		return cmp.Or(dir, ".")
+	}
+	infoA, errA := os.Stat(in(a))
+	infoB, errB := os.Stat(in(b))
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 // samePlugin reports whether two paths lead, with the links in them resolved, to
-// one file in one folder. Where the case doesn't count, a link can spell its
-// target otherwise than the folder lists it; a hard link is listed by a name of
-// its own.
+// one file in one folder. Where the case or the Unicode form doesn't count, a
+// link can spell its target otherwise than the folder lists it; a hard link is
+// listed by a name of its own.
 func samePlugin(a, b string) bool {
 	a, b = resolved(a), resolved(b)
 	if !sameFolder(a, b) {
@@ -849,15 +857,17 @@ func samePlugin(a, b string) bool {
 	entries, _ := os.ReadDir(filepath.Dir(a))
 	listed := func(path string) string { // the name the folder lists it by
 		name := filepath.Base(path)
-		for _, same := range []func(string) bool{
-			func(entry string) bool { return entry == name },
-			func(entry string) bool { return strings.EqualFold(entry, name) },
-		} {
-			if i := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return same(e.Name()) }); i >= 0 {
-				return entries[i].Name()
+		if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name }) {
+			return name
+		}
+		file, _ := os.Lstat(path)
+		as := name
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && os.SameFile(info, file) && (as == name || strings.EqualFold(e.Name(), name)) {
+				as = e.Name()
 			}
 		}
-		return name
+		return as
 	}
 	return listed(a) == listed(b)
 }
