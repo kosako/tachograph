@@ -140,7 +140,7 @@ tacho help             # list the commands (also tacho -h / --help)
 
 ```
 claude Fable 5              ctx 32%  5h ███░░░░░ 37% ↻10:30  wk █████░░░ 68% ↻17:00
-codex  gpt-5.5        ⚠6h   ctx 13%  5h █░░░░░░░  7% ↻06/13  wk ░░░░░░░░  2% ↻06/17
+codex  gpt-5.5        ⚠6h   ctx 13%  5h --%  wk ░░░░░░░░  2% ↻06/17
 ```
 
 `⚠6h` marks stale data with its age, and the whole line is dimmed — a stale
@@ -268,9 +268,9 @@ tacho config statusline-preset moon      # pick one; writes statusline.tmpl (rep
 
 | Preset | For | Example |
 |---|---|---|
-| `bar` | default — context + rate limits (a gauge for the shortest window), plus Codex's | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻06/12 · wk 41% · …` |
+| `bar` | default — context + rate limits (a gauge for the shortest window), plus Codex's | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻02:00 · wk 41% · codex 5h 24% wk 41%` |
 | `minimal` | model + rate-limit percentages only | `Fable 5 5h 24% · wk 41%` |
-| `dial` | compact single-char dials (`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻06/12 · wk ◑ · codex 5h ◔ wk ◑` |
+| `dial` | compact single-char dials (`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻02:00 · wk ◑ · codex 5h ◔ wk ◑` |
 | `moon` | moon-phase dials (`🌑🌒🌓🌔🌕`) | `Fable 5 5h 🌒 24% · wk 🌓 · codex 5h 🌒 wk 🌓` |
 | `cost` | model + context + the shortest rate limit + this session's tokens/cost | `Fable 5 ctx 8% · 5h 24% · 989k $0.05` |
 | `cwd` | working dir + model + context + the shortest rate limit's gauge | `myproj · Fable 5 ctx 8% · 5h █░░░░░ 24%` |
@@ -294,7 +294,7 @@ Placeholders are `{tool.field}` with `tool` = `claude` | `codex`:
 |---|---|
 | `model` | model display name (`Fable 5`, `gpt-5.5`) |
 | `effort` | reasoning effort, `⚡xhi ` (`low`/`med`/`high`/`xhi`/`max`, marker + trailing space; Claude only, empty when the model doesn't support it) |
-| `ctx` | context window usage, `8%` |
+| `ctx` | Context usage, e.g. `8%`. In local sessions with auto-compact enabled, Claude Code 2.1.336 and later report input tokens as a percentage of the auto-compact window (with auto-compact off or on older versions, the denominator is `context_window_size`). For Codex, tacho divides the latest turn's input and output tokens by the model's context window size, so the percentage can differ slightly from Codex's own calculation. |
 | `5h.pct` / `wk.pct` | rate-limit **headroom** (percent left) for the 5-hour / weekly window, `76%`; usage with `limits.display: used` |
 | `5h.bar:8` / `wk.bar:8` | headroom gauge of the given width (8 when `:width` is omitted; drains as you use it; fills with `used`; with no data it keeps its width as a broken line, `┄┄┄┄┄┄┄┄`, distinct from the empty `░░░░░░░░` of 0% left), `██████░░` |
 | `5h.dial` / `wk.dial` | single-character headroom dial, `○◔◑◕●` (● = all left, or used up with `used`; `◌` when no data) |
@@ -439,12 +439,20 @@ folder and `chmod +x` it — but that script adds only `/opt/homebrew/bin` and
 npm global under nvm / mise, …).
 
 The `30s` in the filename is the refresh interval (rename to change). The
-script just execs `tacho swiftbar`, so display changes belong in the tacho
-renderer. Plugins launched by SwiftBar may not see your shell config (e.g.
+cache also lasts 30 seconds, so if nothing else runs tacho, the values used
+for display and notification checks can be up to about 60 seconds old.
+The script just execs `tacho swiftbar`, so display changes belong in the tacho
+renderer.
+
+Plugins launched by SwiftBar may not see your shell config (e.g.
 `~/.zshrc`), so set `TACHO_APPEARANCE` / `TACHO_SWIFTBAR_TEXT` in this file,
-before the `exec` line (e.g. `export TACHO_APPEARANCE=light`; re-running
-`tacho setup swiftbar --write` drops them, so copy them back from the saved
-file).
+before the `exec` line (e.g. `export TACHO_APPEARANCE=light`). If you set
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `TACHO_CONFIG_DIR` in your shell, export
+the same values here. If you use `XDG_CONFIG_HOME`, export `TACHO_CONFIG_DIR`
+with the full path including `tachograph` instead, since exporting
+`XDG_CONFIG_HOME` makes `tacho doctor` skip the plugin check. Re-running
+`tacho setup swiftbar --write` drops these settings, so copy them back from
+the saved file.
 
 #### Configuring what's shown
 
@@ -523,6 +531,13 @@ tacho config set menubar.limits hide    # drop 5h / weekly from the dropdown (sh
 tacho config set menubar.history hide   # drop the last 7 days from the dropdown (show | hide; skips the history pass too)
 tacho config set tools codex            # show only Codex (comma-separated claude-code / codex, shown in the order you list them)
 ```
+
+If you run tacho in parallel with different values of `CLAUDE_CONFIG_DIR`,
+tacho keeps only the Claude rate-limit snapshot for the configuration that
+last saved one. The other configuration shows no headroom until Claude Code
+next responds there. When you switch `CLAUDE_CONFIG_DIR` or `CODEX_HOME`,
+tacho recalculates history from the selected directory's logs, so SwiftBar
+shows the last 7 days with either configuration.
 
 If `config.json`, Claude Code's `settings.json`, or the SwiftBar plugin is a
 symlink (from a dotfiles repository, say), tacho — `tacho config set`, the
@@ -677,9 +692,9 @@ note: recomputed from the logs still on disk; days past Claude Code's transcript
   today's row still shows what the logs add up to when they can be read (0
   with no logs) and `--` when they can't. The tools shown follow the `tools`
   setting.
-- **tacho stores no history.** Every call recomputes from the Claude Code
-  transcripts and Codex session logs (a few seconds for 30 days, or over ten
-  when there are many compressed Codex logs to decompress), so the table only
+- `tacho daily` stores no history. It rereads the relevant Claude Code
+  transcripts and Codex session logs on every run, so the time it takes
+  depends on the volume of logs. The table only
   ever shows what is still on disk: a day whose transcripts
   Claude Code has deleted past its retention period reads smaller than it
   was (that is what the footnote warns about). For long-term retention or
