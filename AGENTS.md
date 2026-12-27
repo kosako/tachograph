@@ -41,6 +41,8 @@
     to (#583). Its test fails if a Go release changes that. The aggregates
     read those rollouts; the session and the limits come from the plain ones.
     `internal/zst/zsttest` is test-only.
+  - `internal/day` computes local calendar day boundaries and keys shared by
+    the daily aggregates and the cache.
   - `internal/daily` computes daily aggregates; `internal/pricing` holds the
     approximate price table and its `pricing.json` override.
   - `internal/core` assembles schema output, the statusline's too (from

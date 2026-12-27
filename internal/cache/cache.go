@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/kosako/tachograph/internal/atomicfile"
-	"github.com/kosako/tachograph/internal/daily"
+	"github.com/kosako/tachograph/internal/day"
 	"github.com/kosako/tachograph/internal/schema"
 )
 
@@ -82,7 +82,7 @@ type statusFile struct {
 	Roots map[string]string `json:"roots,omitempty"`
 	// DayStart and Day are the local day of the document's daily totals,
 	// recorded at the write: when it began (RFC 3339) and its date, as the
-	// totals key a day (daily.DayKey, #552).
+	// totals key a day (day.Key, #552).
 	DayStart string `json:"day_start,omitempty"`
 	Day      string `json:"day,omitempty"`
 	schema.Status
@@ -192,7 +192,7 @@ func inspectStatus(ttl time.Duration, now time.Time, clock func() time.Time, roo
 	// would be another day's. A document that records no day can't be placed
 	// on one, so it isn't served either.
 	r.DayStart, r.Day = f.DayStart, f.Day
-	if start, err := time.Parse(time.RFC3339, f.DayStart); err != nil || !start.Equal(daily.DayStart(now)) || f.Day != daily.DayKey(now) {
+	if start, err := time.Parse(time.RFC3339, f.DayStart); err != nil || !start.Equal(day.Start(now)) || f.Day != day.Key(now) {
 		r.State = StatusFileOtherDay
 		return nil, r
 	}
@@ -217,7 +217,7 @@ func ReadStatus(ttl time.Duration, now time.Time, clock func() time.Time, roots 
 func WriteStatus(s *schema.Status, roots map[string]string) error {
 	f := statusFile{Roots: storedRoots(roots), Status: *s}
 	if gen, err := time.Parse(time.RFC3339, s.GeneratedAt); err == nil {
-		f.DayStart, f.Day = daily.DayStart(gen).Format(time.RFC3339), daily.DayKey(gen)
+		f.DayStart, f.Day = day.Start(gen).Format(time.RFC3339), day.Key(gen)
 	}
 	return writeJSON("status.json", f)
 }
