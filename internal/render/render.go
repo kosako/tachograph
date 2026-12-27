@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kosako/tachograph/internal/schema"
 )
@@ -279,13 +280,19 @@ func DisplayText(s string) string {
 	}, s)
 }
 
+const minModelWidth = 14
+
 // ToolLine renders one tool as a single compact line.
 func ToolLine(t schema.Tool, now time.Time, st Style) string {
+	return toolLine(t, now, st, ModelShort(t.Model), minModelWidth)
+}
+
+func toolLine(t schema.Tool, now time.Time, st Style, model string, modelWidth int) string {
 	name := t.Tool
 	if name == schema.ToolClaudeCode {
 		name = "claude"
 	}
-	head := fmt.Sprintf("%-6s %-14s %-4s", name, ModelShort(t.Model), staleMark(t, now))
+	head := fmt.Sprintf("%-6s %-*s %-4s", name, modelWidth, model, staleMark(t, now))
 
 	if !t.Available {
 		return head + st.dim(" (not found)")
@@ -363,12 +370,19 @@ func limitPart(t schema.Tool, l schema.Limit, now time.Time, st Style) string {
 
 // StatusLines renders the whole document, one line per tool.
 func StatusLines(s schema.Status, now time.Time, st Style) string {
+	models := make([]string, len(s.Tools))
+	modelWidth := minModelWidth
+	for i, t := range s.Tools {
+		models[i] = ModelShort(t.Model)
+		modelWidth = max(modelWidth, utf8.RuneCountInString(models[i]))
+	}
+
 	var b strings.Builder
 	for i, t := range s.Tools {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(ToolLine(t, now, st))
+		b.WriteString(toolLine(t, now, st, models[i], modelWidth))
 	}
 	return b.String()
 }

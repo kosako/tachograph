@@ -311,6 +311,67 @@ func TestStatusLines(t *testing.T) {
 	}
 }
 
+func TestStatusLinesModelWidth(t *testing.T) {
+	tool := func(name, id string) schema.Tool {
+		return schema.Tool{Tool: name, Available: true, Model: &schema.Model{ID: id}}
+	}
+	claude := tool(schema.ToolClaudeCode, "claude-opus")
+	codex := tool(schema.ToolCodex, "gpt-5")
+	longClaude := tool(schema.ToolClaudeCode, "claude-opus")
+	display := "Opus 5.6 (1M context)"
+	longClaude.Model.DisplayName = &display
+	longCodex := tool(schema.ToolCodex, "gpt-5-codex-extended")
+	failed := tool(schema.ToolClaudeCode, "claude-haiku-4-5-20251001")
+	failed.Error = &schema.Error{Code: "read"}
+	stale := codex
+	stale.Stale = true
+	pct := 8.0
+	claude.Session = &schema.Session{ContextUsedPct: &pct}
+
+	cases := []struct {
+		name          string
+		claude, codex schema.Tool
+		style         Style
+		want          string
+	}{
+		{"long Claude display name", longClaude, codex, plain,
+			"claude Opus 5.6 (1M context)       ctx --%\n" +
+				"codex  gpt-5                       ctx --%"},
+		{"long Codex ID", claude, longCodex, plain,
+			"claude opus                       ctx 8%\n" +
+				"codex  gpt-5-codex-extended       ctx --%"},
+		{"missing Codex", longClaude, schema.Unavailable(schema.ToolCodex), plain,
+			"claude Opus 5.6 (1M context)       ctx --%\n" +
+				"codex  --                         (not found)"},
+		{"long name on error", failed, codex, plain,
+			"claude haiku-4-5-20251001      (error: read)\n" +
+				"codex  gpt-5                    ctx --%"},
+		{"longer name opposite error", failed, longCodex, plain,
+			"claude haiku-4-5-20251001        (error: read)\n" +
+				"codex  gpt-5-codex-extended       ctx --%"},
+		{"14 runes", claude, tool(schema.ToolCodex, "1234567890123é"), plain,
+			"claude opus                 ctx 8%\n" +
+				"codex  1234567890123é       ctx --%"},
+		{"15 runes", claude, tool(schema.ToolCodex, "12345678901234é"), plain,
+			"claude opus                  ctx 8%\n" +
+				"codex  12345678901234é       ctx --%"},
+		{"short names", claude, stale, plain,
+			"claude opus                 ctx 8%\n" +
+				"codex  gpt-5          ⚠     ctx --%"},
+		{"short names with color", claude, stale, Style{Color: true},
+			"claude opus                 ctx \x1b[32m8%\x1b[0m\n" +
+				"\x1b[2mcodex  gpt-5          ⚠     ctx --%\x1b[0m"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := schema.Status{Tools: []schema.Tool{c.claude, c.codex}}
+			if got := StatusLines(s, time.Time{}, c.style); got != c.want {
+				t.Errorf("StatusLines = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // A window whose reset time has passed reads "--%": its use belongs to an
 // ended window (#374). The running weekly window is unaffected.
 func TestToolLineResetPassedWindowUnknown(t *testing.T) {
