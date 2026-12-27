@@ -568,8 +568,11 @@ billable tokens, cache reads included — the same denominator as `cost`). For
 Claude Code, this includes regular sessions plus subagents / workflows
 transcripts under those sessions, and the advisor calls a response makes (the
 advisor tool consults another model), priced at the advisor model's standard
-rate. Cost is estimated from a per-model price table (tokens × rate). Prices are
-rough, not exact, so override or extend them in
+rate.
+
+tacho uses a per-model price table (tokens × rate) to estimate today's cost,
+per-day costs, and Codex session costs. Claude Code calculates its own
+session costs. You can override or extend the approximate rates in
 `~/.config/tachograph/pricing.json` (USD per million tokens):
 
 ```json
@@ -578,6 +581,9 @@ rough, not exact, so override or extend them in
   "gpt-5":        { "input": 1.25, "output": 10, "cache_read": 0.125, "cache_write": 1.25 }
 }
 ```
+
+tacho counts zero cache write tokens for Codex, so setting `cache_write` for
+an OpenAI model such as `gpt-5` above has no effect on cost.
 
 Only the fields you set override the built-in defaults (e.g. set just `input`
 and the other rates stay at their defaults — partial overrides merge). A **new
@@ -603,10 +609,19 @@ matches no key as written is retried without its `[region.]anthropic.` /
 `us.anthropic.claude-fable-5`, applies only to Bedrock ids starting with it —
 it is a new key with no built-in defaults, so set all four rates. When a Claude
 transcript records 1-hour cache writes, they are priced at 2x the input rate
-(`cache_write` is the 5-minute rate and does not apply to them). Long-prompt
-premiums are not modeled: Claude Haiku 5.5, for example, bills every category
-at 5x for prompts over 100K tokens, but tacho counts them at the standard rate,
-so those come out low. A response served in Claude's fast mode (Fable 5.2 /
+(`cache_write` is the 5-minute rate and does not apply to them).
+
+tacho ignores long-prompt premiums. Claude Haiku 5.5, for example, bills every
+category at 5x for prompts over 100K tokens, but tacho counts them at the
+standard rate, so those come out low.
+
+On Claude 4.6 and later, responses with `inference_geo` set to `us` (US-only
+inference) cost 1.1 times the default `global` rates for input, output, cache
+writes, and cache reads. Web search costs an extra $10 per 1,000 searches.
+tacho omits both the surcharge and the search fee, so using either makes
+the estimate too low. Search result tokens count as input.
+
+A response served in Claude's fast mode (Fable 5.2 /
 Mythos 5.2 / Opus 5.6 / Opus 5.5 / Opus 5 / Opus 4.8; the transcript's usage
 reports `speed` as `fast`) is priced
 at twice that model's rate — its `pricing.json` override, if any — in all four
