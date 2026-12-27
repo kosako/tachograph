@@ -10,8 +10,33 @@ import (
 
 	"github.com/kosako/tachograph/internal/cache"
 	"github.com/kosako/tachograph/internal/core"
+	"github.com/kosako/tachograph/internal/render"
 	"github.com/kosako/tachograph/internal/schema"
 )
+
+func TestWatchStatusSkipsDailyTotalsWithoutChangingDisplay(t *testing.T) {
+	_, now := needsEnv(t)
+	got, cfg := watchStatus(now, stoppedAt(now))
+	full := cfg.FilterStatus(core.Status(core.Options{Now: now, NoCache: true}))
+	if len(got.Tools) != 2 || len(full.Tools) != 2 {
+		t.Fatal("expected both tools in watch and full status")
+	}
+	for i, tool := range got.Tools {
+		if full.Tools[i].Daily == nil || tool.Daily != nil {
+			t.Errorf("%s: expected daily totals only in the full status", tool.Tool)
+		}
+	}
+	// Without Claude limits the line shows the whole session's tokens,
+	// including yesterday's and the subagent's (#603).
+	st := style(true, cfg)
+	want := render.StatusLines(full, now, st)
+	if !strings.Contains(want, "tokens ") {
+		t.Fatal("expected the session token fallback in the full display")
+	}
+	if lines := render.StatusLines(got, now, st); lines != want {
+		t.Errorf("watch = %q, want %q", lines, want)
+	}
+}
 
 func TestWatchStatusBypassesTTLCache(t *testing.T) {
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
