@@ -38,6 +38,8 @@ type Rate struct {
 var defaults = map[string]Rate{
 	// Opus 4.5+ — Opus 5 kept the same $5/$25, so claude-opus-5 intentionally
 	// resolves here by prefix; no dedicated entry needed (unlike Sonnet 5).
+	// Opus 4 (claude-opus-4-20250514), retired from the Claude API, also
+	// matches this prefix, so old logs use $5/$25 instead of its $15/$75.
 	"claude-opus":     {In: 5, Out: 25, CacheRead: 0.5, CacheWrite: 6.25},
 	"claude-opus-4-1": {In: 15, Out: 75, CacheRead: 1.5, CacheWrite: 18.75}, // Opus 4.1 kept the older $15/$75
 	// Opus 5.5 (2026-09-23) cut the price to $4/$20 and bills cache hits at
@@ -415,10 +417,10 @@ func (r Rate) Cost(in, cacheWrite, cacheRead, out int64) float64 {
 	return r.CostByTTL(in, cacheWrite, 0, 0, cacheRead, out)
 }
 
-// CodexCost prices usage reported the OpenAI way, as Codex logs it: input
-// includes the cached input, which is billed at the cache-read rate, and
-// there are no cache writes. Session and daily costs go through this one
-// rule (#383); a cached count above the input bills no uncached input.
+// CodexCost prices input as Codex logs it, including cached input, which
+// is billed at the cache-read rate. It counts zero cache writes, so the
+// cache_write rate in pricing.json has no effect on session or daily costs
+// (#383). A cached count above the input bills no uncached input.
 func (r Rate) CodexCost(input, cachedInput, output int64) float64 {
 	return r.Cost(max(input-cachedInput, 0), 0, cachedInput, output)
 }
