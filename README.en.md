@@ -532,9 +532,12 @@ tacho config set menubar.history hide   # drop the last 7 days from the dropdown
 tacho config set tools codex            # show only Codex (comma-separated claude-code / codex, shown in the order you list them)
 ```
 
-If you run tacho in parallel with different values of `CLAUDE_CONFIG_DIR` or
-`CODEX_HOME`, the Claude rate-limit snapshot and SwiftBar's 7-day history
-each retain only the data from the last configuration to save them.
+If you run tacho in parallel with different values of `CLAUDE_CONFIG_DIR`,
+tacho keeps only the Claude rate-limit snapshot for the configuration that
+last saved one. The other configuration shows no headroom until Claude Code
+next responds there. When you switch `CLAUDE_CONFIG_DIR` or `CODEX_HOME`,
+tacho recalculates history from the selected directory's logs, so SwiftBar
+shows the last 7 days with either configuration.
 
 If `config.json`, Claude Code's `settings.json`, or the SwiftBar plugin is a
 symlink (from a dotfiles repository, say), tacho — `tacho config set`, the

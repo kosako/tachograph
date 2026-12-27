@@ -262,7 +262,7 @@ tacho config set menubar.history hide      # 直近 7 日をドロップダウ�
 tacho config set tools codex               # Codexだけ表示(claude-code / codex をカンマ区切り、書いた順に表示)
 ```
 
-`CLAUDE_CONFIG_DIR` や `CODEX_HOME` を変えて並行して使う場合、Claude の残量のスナップショットと SwiftBar の直近 7 日の履歴は、それぞれ最後に保存した設定ディレクトリの分だけが残ります。
+`CLAUDE_CONFIG_DIR` を変えて並行して使う場合、Claude の残量を示すスナップショットは最後に保存した設定ディレクトリの分だけが残ります。もう一方では、そこで Claude Code が次に応答するまで残量が表示されません。`CLAUDE_CONFIG_DIR` か `CODEX_HOME` を切り替えると、tacho は切り替え先のログから履歴を再集計するので、SwiftBar ではどちらの設定でも直近 7 日分を表示できます。
 
 `config.json`・Claude Code の `settings.json`・SwiftBar のプラグインが dotfiles などからの symlink なら、tacho(`tacho config set`・ドロップダウンの Settings・`tacho setup ... --write`)は link 先の file を書き換え、link はそのまま残します。link 先が見つからないときや、link 先の場所に書けないとき(読み取り専用の場所など)は、link も link 先の file もそのままで、エラーになります。
 
