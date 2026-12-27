@@ -559,13 +559,19 @@ func TestRenderLimitsHidden(t *testing.T) {
 
 func TestRenderSanitizesHeaderText(t *testing.T) {
 	now := time.Now()
-	model := "Fable | bash=/tmp/pwn\nForged\x1b"
-	plan := "pro | href=https://example.invalid\n--fake"
+	const controls = "\u2028\u2029\u202e\u2066"
+	model := "Fable | bash=/tmp/pwn\nForged\x1b" + controls
+	plan := "pro | href=https://example.invalid\n--fake" + controls
 	tl := tool(schema.ToolCodex, false, 24, 41)
 	tl.Model = &schema.Model{ID: "gpt-safe", DisplayName: &model}
 	tl.Plan = &plan
 
 	out := (Renderer{}).Render(schema.Status{Tools: []schema.Tool{tl}}, now, true, config.Default(), core.DailyHistory{})
+	for _, r := range controls {
+		if strings.ContainsRune(out, r) {
+			t.Errorf("SwiftBar output contains %U", r)
+		}
+	}
 	for _, bad := range []string{
 		"Fable | bash=/tmp/pwn",
 		"\nForged",

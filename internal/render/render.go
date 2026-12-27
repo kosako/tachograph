@@ -268,11 +268,11 @@ func ModelShort(m *schema.Model) string {
 	return DisplayText(strings.TrimPrefix(m.ID, "claude-"))
 }
 
-// DisplayText removes characters that can break line-oriented renderers or
+// DisplayText removes characters that can split lines, reorder text, or
 // inject renderer parameters.
 func DisplayText(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '|' || unicode.IsControl(r) {
+		if r == '|' || unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Bidi_Control) {
 			return -1
 		}
 		return r

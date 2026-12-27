@@ -164,6 +164,17 @@ func limitsTool() schema.Tool {
 	}
 }
 
+func TestToolLineStripsSeparatorsAndBidiControls(t *testing.T) {
+	const controls = "\u2028\u2029\u202e\u2066"
+	tool := limitsTool()
+	name := "Fab" + controls + "le 5"
+	tool.Model.DisplayName = &name
+	got := ToolLine(tool, time.Now(), plain)
+	if strings.ContainsAny(got, controls) || !strings.Contains(got, "Fable 5") {
+		t.Errorf("ToolLine = %q, want sanitized model name", got)
+	}
+}
+
 func TestToolLineWithLimits(t *testing.T) {
 	setLocal(t, resetZone)
 	now, _ := time.Parse(time.RFC3339, "2026-06-12T21:00:00+09:00")
