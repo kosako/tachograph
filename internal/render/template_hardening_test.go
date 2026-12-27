@@ -36,18 +36,21 @@ func TestTemplateWidthCapped(t *testing.T) {
 // Log-sourced display strings are stripped of control characters before
 // reaching the terminal (#194 L-05).
 func TestTemplateStripsControlCharacters(t *testing.T) {
-	cwd := "/tmp/evil\x1b]0;owned\x07dir"
-	effort := "hi\x1bgh"
+	const controls = "\u2028\u2029\u202e\u2066"
+	cwd := "/tmp/evil\x1b]0;owned\x07" + controls + "dir"
+	effort := "hi\x1b" + controls + "gh"
 	tool := schema.Tool{
 		Tool: schema.ToolClaudeCode, Available: true,
-		Model:   &schema.Model{ID: "claude-x", Effort: &effort},
+		Model:   &schema.Model{ID: "claude-日本語" + controls + "👩\u200d💻✈\ufe0f", Effort: &effort},
 		Session: &schema.Session{CWD: &cwd},
 	}
-	out := Template("{claude.cwd} {claude.effort}", hardeningStatus(tool), time.Now(), Style{})
-	if strings.ContainsAny(out, "\x1b\x07") {
+	out := Template("{claude.model} {claude.cwd} {claude.effort}", hardeningStatus(tool), time.Now(), Style{})
+	if strings.ContainsAny(out, "\x1b\x07"+controls) {
 		t.Errorf("output still contains control characters: %q", out)
 	}
-	if !strings.Contains(out, "owneddir") || !strings.Contains(out, "high") {
-		t.Errorf("output = %q, want control chars stripped but text kept", out)
+	for _, want := range []string{"日本語👩\u200d💻✈\ufe0f", "owneddir", "high"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output = %q, missing %q", out, want)
+		}
 	}
 }
