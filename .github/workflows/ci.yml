@@ -117,7 +117,7 @@ jobs:
       # pinned version as release.yml (#351).
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.18.3
+          version: v2.20.7
           args: check
 
   # The whole suite on Windows (#353): the snapshot lock has its own Windows
@@ -252,7 +252,7 @@ jobs:
           date +%s > "$GOCACHE_DIR/trim.txt"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.18.3
+          version: v2.20.7
           args: release --snapshot --clean --skip=publish
       - run: node -e 'for (const a of require("./npm/asset.js").allAssets()) console.log(a.asset + " " + a.binary)' > "$RUNNER_TEMP/npm-assets.txt"
       - run: go run ./scripts/check-release-assets -skip-version -npm-assets "$RUNNER_TEMP/npm-assets.txt" dist
