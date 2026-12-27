@@ -36,7 +36,11 @@
 npm install -g --allow-scripts=tachograph tachograph
 ```
 
-postinstall でGitHubリリースから該当プラットフォームのバイナリ(macOS / Linux / Windows の x64・arm64)を取得します。`--allow-scripts=tachograph` は、この postinstall の実行を許可する指定です。npm 12 からは許可の無い postinstall が実行されないので、付けずに入れると、npm は成功で終わるのにバイナリが入らず、`tacho` は動きません。対応バイナリが無い環境や、Goユーザは `go install` でもどうぞ:
+postinstall でGitHubリリースから該当プラットフォームのバイナリ(macOS / Linux / Windows の x64・arm64)を取得します。`--allow-scripts=tachograph` は、この postinstall の実行を許可する指定です。npm 12 からは許可の無い postinstall が実行されないので、付けずに入れると、npm は成功で終わるのにバイナリが入らず、`tacho` は動きません。
+
+プロキシが必要な場合は、`npm install` に環境変数 `HTTPS_PROXY` と `NODE_USE_ENV_PROXY=1` を渡します([コマンド例](npm/README.md))。`.npmrc` の `https-proxy` だけでは本体を取得できません。`NODE_USE_ENV_PROXY` は Node.js 22 系の 22.21.0 以降と 24 以降で使えます。古い版では下記の GitHub Releases から手動で導入してください。
+
+対応バイナリが無い環境や、Goユーザは `go install` でもどうぞ:
 
 ```sh
 go install github.com/kosako/tachograph/cmd/tacho@latest
