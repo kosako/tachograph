@@ -6,14 +6,21 @@ context window, at a glance.
 
 ```sh
 npm install -g --allow-scripts=tachograph tachograph
-tacho                 # one-shot compact status
-tacho setup claude    # print the Claude Code statusLine config (--write installs it)
 ```
 
-Claude Code gives its limits only to its statusLine command, and only on a
-subscription plan: run `tacho setup claude --write` and restart Claude Code, and
-they show up after its next response. Codex's come from its logs, with nothing
-to set up.
+The next command sets up Claude Code's `statusLine`. If you only use Codex,
+skip both the setup and the restart and go straight to `tacho`.
+
+```sh
+tacho setup claude --write
+```
+
+Restart Claude Code. If you're on a subscription plan, you'll see Claude's
+rate-limit headroom once it replies to your first message.
+
+```sh
+tacho
+```
 
 `npm install` downloads the prebuilt `tacho` binary for your platform from the
 matching [GitHub release](https://github.com/kosako/tachograph/releases)
