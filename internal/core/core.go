@@ -27,6 +27,10 @@ type Options struct {
 	// it took Now from; without one the time stands at Now.
 	Clock   func() time.Time
 	NoCache bool
+	// SkipDailyTotals lets Status skip reading every log written today
+	// for a view that doesn't show daily totals (#603). A fresh cache hit
+	// still includes them unless NoCache bypasses it.
+	SkipDailyTotals bool
 }
 
 // Status returns the unified document, served from the TTL cache when fresh
@@ -39,7 +43,7 @@ func Status(opts Options) schema.Status {
 		return s
 	}
 	s, _ := assemble(opts, false)
-	if !opts.NoCache {
+	if !opts.NoCache && !opts.SkipDailyTotals { // other readers need a complete document
 		_ = cache.WriteStatus(&s, Roots(opts)) // serving the live result matters more than caching it
 	}
 	return s
@@ -112,8 +116,8 @@ func assemble(opts Options, models bool) (schema.Status, map[string][]ModelRow) 
 		{&claudeT, opts.ClaudeRoot, daily.ClaudeTotals},
 		{&codexT, opts.CodexRoot, daily.CodexTotals},
 	} {
-		if !models && (!d.t.Available || d.t.Error != nil) {
-			continue // no daily to attach (addDaily)
+		if !models && (opts.SkipDailyTotals || !d.t.Available || d.t.Error != nil) {
+			continue // no daily requested or no row to attach it to (addDaily)
 		}
 		tot, used, err := d.today(d.root, opts.Now, prices)
 		if err != nil {

@@ -691,7 +691,8 @@ func watchInterval(sec int) (time.Duration, error) {
 // elsewhere (dropdown, `tacho config set`) applies without a restart.
 func watchStatus(now time.Time, clock func() time.Time) (schema.Status, config.Config) {
 	cfg := config.Load()
-	return cfg.FilterStatus(core.Status(core.Options{Now: now, Clock: clock, NoCache: true})), cfg
+	s := core.Status(core.Options{Now: now, Clock: clock, NoCache: true, SkipDailyTotals: true})
+	return cfg.FilterStatus(s), cfg
 }
 
 // runStatusline is the R1 renderer: it consumes the session JSON Claude

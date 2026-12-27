@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -35,6 +36,43 @@ func TestStatusAssemblesBothTools(t *testing.T) {
 	}
 	if s.Tools[1].Fallback == nil || s.Tools[1].Fallback.EstimatedCostUSD == nil {
 		t.Errorf("Codex session cost was not attached: %+v", s.Tools[1].Fallback)
+	}
+}
+
+func TestStatusSkipsOnlyDailyTotals(t *testing.T) {
+	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	root, _ := claudeRootWithSubagent(t, 100000)
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T12:05:00Z")
+	opts := Options{ClaudeRoot: root, CodexRoot: codexRoot, Now: now, NoCache: true}
+	want := Status(opts)
+	for i, tool := range want.Tools {
+		if tool.Daily == nil {
+			t.Fatalf("missing daily total for %s in the full status", tool.Tool)
+		}
+		want.Tools[i].Daily = nil
+	}
+
+	opts.SkipDailyTotals = true
+	got, rows := assemble(opts, false)
+	if len(rows) != 0 {
+		t.Errorf("unexpected models from scanning today's logs: %v", rows)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("status = %+v, want the full status without daily totals %+v", got, want)
+	}
+}
+
+func TestStatusWithoutDailyTotalsIsNeverCached(t *testing.T) {
+	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
+	now, _ := time.Parse(time.RFC3339, "2026-06-12T12:05:00Z")
+	for _, noCache := range []bool{false, true} {
+		dir := t.TempDir()
+		t.Setenv("TACHO_CACHE_DIR", dir)
+		Status(Options{ClaudeRoot: claudeRoot, CodexRoot: codexRoot, Now: now, NoCache: noCache, SkipDailyTotals: true})
+		if _, err := os.Stat(filepath.Join(dir, "status.json")); !os.IsNotExist(err) {
+			t.Errorf("NoCache=%t: stat status.json = %v, want file not found", noCache, err)
+		}
 	}
 }
 
