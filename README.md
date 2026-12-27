@@ -17,6 +17,24 @@
 
 対応エージェント: **Claude Code** / **Codex CLI**
 
+## はじめかた
+
+```sh
+npm install -g --allow-scripts=tachograph tachograph
+```
+
+次のコマンドで Claude Code の `statusLine` を設定します。Codex だけを使う場合は、設定と再起動を省いて最後の `tacho` を実行してください。
+
+```sh
+tacho setup claude --write
+```
+
+Claude Code を再起動します。サブスクリプションで使っている場合は、再起動後に Claude Code が一度応答すると残量が表示されます。
+
+```sh
+tacho
+```
+
 ## なぜ "tachograph"?
 
 タコグラフは、トラックに搭載が義務付けられた、運転時間・休憩義務・運転再開可能時刻を記録する計器です。このツールがコーディングエージェントに対してやることはまさにそれです — レートリミット枠をどれだけ使ったか、いつリセットされるか、いま何が動いているかを記録・表示します。
@@ -85,6 +103,25 @@ go install github.com/kosako/tachograph/cmd/tacho@latest
 ```
 
 バージョンを固定したい場合は、npm なら `tachograph@0.11.2`、go なら `@v0.11.2` のように指定します。`tacho version` はインストール時に埋め込んだ版(タグ)を表示します — タグ無しのローカルビルドはコミットベースの擬似バージョンになります。
+
+### アンインストール
+
+本体を先に削除すると、存在しない `tacho` を呼び出す設定が残るので、次の順に削除します。
+
+1. Claude Code の `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` を設定している場合はその下の `settings.json`) から、`tacho` を呼び出す `statusLine` だけを削除します。
+   以前の `statusLine` に戻す場合は、同じフォルダの `settings.json.bak` からその項目だけをコピーします。
+   このバックアップには、tacho が最初に書き込む直前の設定全体が入っています。ファイルごと戻すと、その後に追加した設定が消えます。
+2. SwiftBar を使っている場合は、プラグインフォルダから `tacho.30s.sh` (名前を変えた場合はそのファイル) を削除します。
+3. 設定も削除する場合は、先に `tacho config path` で `config.json` の場所を控えておきます。それから、インストール方法に応じて本体を削除します。
+   - npm で入れた場合は `npm uninstall -g tachograph` を実行します。
+   - `go install` で入れた場合は `$(go env GOPATH)/bin` (既定は `~/go/bin`) から `tacho` を削除します。`go env GOBIN` がパスを返す場合は、そちらから削除します。
+   - アーカイブから入れた場合は、自分で置いた `tacho` を削除します。
+4. 設定とキャッシュのフォルダは、中身を確認して不要なら削除します。
+   - 設定フォルダは、手順 3 で控えた `config.json` がある場所です。自分で書いた設定やテンプレートのほか、SwiftBar プラグインのバックアップ (`swiftbar-plugin.bak` と `swiftbar-plugin.<日時>.bak`) が残っていることもあります。
+   - キャッシュの場所は OS によって異なります。
+     - macOS は `~/Library/Caches/tachograph`
+     - Linux は `~/.cache/tachograph` (`XDG_CACHE_HOME` を設定していれば `$XDG_CACHE_HOME/tachograph`)
+     - Windows は `%LocalAppData%\tachograph`
 
 ## 使い方
 

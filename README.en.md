@@ -19,6 +19,26 @@ headroom you have left:
 
 Supported agents: **Claude Code** and **Codex CLI**.
 
+## Quick start
+
+```sh
+npm install -g --allow-scripts=tachograph tachograph
+```
+
+The next command sets up Claude Code's `statusLine`. If you only use Codex,
+skip both the setup and the restart and go straight to `tacho`.
+
+```sh
+tacho setup claude --write
+```
+
+Restart Claude Code. If you're on a subscription plan, you'll see Claude's
+rate-limit headroom once it replies to your first message.
+
+```sh
+tacho
+```
+
 ## Why "tachograph"?
 
 A tachograph is the legally mandated instrument in trucks that records driving
@@ -121,6 +141,37 @@ go install github.com/kosako/tachograph/cmd/tacho@latest
 To pin a specific version, use `tachograph@0.11.2` with npm or a tag like
 `@v0.11.2` with go. `tacho version` reports the version embedded at install time
 (the tag) — an untagged local build shows a commit-based pseudo-version.
+
+### Uninstall
+
+Follow these steps in order so Claude Code and SwiftBar don't try to run
+`tacho` after you've removed it.
+
+1. In Claude Code's `~/.claude/settings.json` (or `settings.json` under
+   `CLAUDE_CONFIG_DIR` if set), remove only the `statusLine` entry that calls
+   `tacho`. To restore your previous `statusLine`, copy just that entry from
+   `settings.json.bak` in the same folder. The backup contains all your
+   settings from just before tacho first wrote the file. Restoring the
+   entire file would erase any settings you added since then.
+2. If you use SwiftBar, delete `tacho.30s.sh` from your plugin folder (or
+   the file under its new name if you renamed it).
+3. If you also want to remove your settings, run `tacho config path` first
+   and note the path to `config.json`. Then remove tacho according to how
+   you installed it.
+   - For npm, run `npm uninstall -g tachograph`.
+   - For `go install`, delete `tacho` from `$(go env GOPATH)/bin` (default
+     `~/go/bin`). If `go env GOBIN` prints a path, use that directory instead.
+   - For an archive, delete the `tacho` binary from wherever you put it.
+4. Optionally, check the contents of the config and cache directories and
+   delete them if you no longer need them.
+   - The config directory contains the `config.json` file from step 3.
+     Along with your settings and templates, it may contain SwiftBar plugin
+     backups (`swiftbar-plugin.bak` and `swiftbar-plugin.<timestamp>.bak`).
+   - The cache directory depends on your OS.
+     - macOS: `~/Library/Caches/tachograph`
+     - Linux: `~/.cache/tachograph` (or `$XDG_CACHE_HOME/tachograph` if
+       `XDG_CACHE_HOME` is set)
+     - Windows: `%LocalAppData%\tachograph`
 
 ## Usage
 
@@ -533,9 +584,10 @@ tacho config set tools codex            # show only Codex (comma-separated claud
 ```
 
 If you run tacho in parallel with different values of `CLAUDE_CONFIG_DIR`,
-tacho keeps only the Claude rate-limit snapshot for the configuration that
-last saved one. The other configuration shows no headroom until Claude Code
-next responds there. When you switch `CLAUDE_CONFIG_DIR` or `CODEX_HOME`,
+tacho keeps a single Claude rate-limit snapshot. It belongs to the
+configuration directory used when tacho last saved a snapshot. With the
+other configuration, tacho doesn't display Claude's headroom until Claude
+Code next responds there. When you switch `CLAUDE_CONFIG_DIR` or `CODEX_HOME`,
 tacho recalculates history from the selected directory's logs, so SwiftBar
 shows the last 7 days with either configuration.
 
