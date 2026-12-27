@@ -156,7 +156,7 @@ gh run download <run-id> -n fuzz-FuzzParseEvent -D internal/collector/codex/test
 - `release.yml` publishes to npm only after two gates pass on the published
   GitHub Release: an install through the npm wrapper on ubuntu / macOS /
   Windows (`npm-install-smoke.yml`) and a static check of all six archives
-  (`scripts/check-release-assets`). GoReleaser is pinned (`v2.18.3`) in both
+  (`scripts/check-release-assets`). GoReleaser is pinned (`v2.20.7`) in both
   workflows, and so is the npm CLI that publishes (`11.21.0`, the
   `npm-publish` job); raise them on purpose. A test in
   `scripts/check-release-assets` fails unless every GoReleaser step's pin and
