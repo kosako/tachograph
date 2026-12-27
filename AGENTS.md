@@ -149,7 +149,8 @@ gh run download <run-id> -n fuzz-FuzzParseEvent -D internal/collector/codex/test
 - Release prep is a `chore: prepare vX.Y.Z release` PR that bumps
   `npm/package.json` and the version-pin examples in `README.md` /
   `README.en.md`. The `vX.Y.Z` tag push then runs GoReleaser and npm publish;
-  the release workflow fails if the tag and `npm/package.json` disagree.
+  the release workflow fails if the tag and `npm/package.json` disagree, or
+  if the tag's commit isn't on `main` (#617).
 - GoReleaser builds the GitHub Release changelog from commit subjects and
   drops those starting with exactly `docs:` / `test:` / `chore:`; scoped
   prefixes such as `chore(pricing):` are kept.
@@ -166,8 +167,10 @@ gh run download <run-id> -n fuzz-FuzzParseEvent -D internal/collector/codex/test
   `go test ./...` on Windows too. A release target is added in
   `.goreleaser.yaml`, `npm/asset.js`, and the check's `platforms` together.
 - When a release run fails: never move or reuse a published tag (the Go
-  module proxy caches it); re-run the failed jobs for a transient network
-  error; for a broken asset, delete the GitHub Release, keep the tag, fix,
-  and release the next patch; if only npm publish failed, re-run that job.
-  Once the gates pass, never delete or replace that version's assets — the
-  published npm version downloads them on every install.
+  module proxy caches it); for a tag whose commit isn't on `main`, keep the
+  tag and release the next patch from `main`; re-run the failed jobs for a
+  transient network error; for a broken asset, delete the GitHub Release,
+  keep the tag, fix, and release the next patch; if only npm publish failed,
+  re-run that job. Once the gates pass, never delete or replace that
+  version's assets — the published npm version downloads them on every
+  install.

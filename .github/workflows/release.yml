@@ -11,6 +11,8 @@ name: release
 # When a run fails (also in AGENTS.md, "Release Notes"):
 # - Never move or reuse a published tag: the Go module proxy caches a tag's
 #   content, and moving it breaks `go install ...@vX.Y.Z`.
+# - The tag's commit isn't on main: keep the tag, and release the next patch
+#   from main.
 # - A gate failing on a transient network error: re-run the failed jobs.
 # - A broken asset: delete the GitHub Release (keep the tag), fix it, and
 #   release the next patch.
@@ -41,7 +43,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # main's history too, for the step below
+      # A release is built from what was merged into main, so a tag on any
+      # other commit (an unmerged branch's, say) stops here, before anything
+      # is published (#617). Not being able to tell stops it too. This catches
+      # a mistake and is no permission boundary: the tag is already public.
+      - name: Verify the tag's commit is on main
+        run: |
+          status=0
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main || status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "::error::the commit of $GITHUB_REF_NAME is not on main; keep the tag and release the next patch from main"
+            exit 1
+          elif [ "$status" -ne 0 ]; then
+            echo "::error::can't tell whether the commit of $GITHUB_REF_NAME is on main (git merge-base: exit $status)"
+            exit 1
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
