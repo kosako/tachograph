@@ -104,7 +104,7 @@ tacho help             # コマンドの一覧(tacho -h / --help も可)
 
 ```
 claude Fable 5              ctx 32%  5h ███░░░░░ 37% ↻10:30  wk █████░░░ 68% ↻17:00
-codex  gpt-5.5        ⚠6h   ctx 13%  5h █░░░░░░░  7% ↻06/13  wk ░░░░░░░░  2% ↻06/17
+codex  gpt-5.5        ⚠6h   ctx 13%  5h --%  wk ░░░░░░░░  2% ↻06/17
 ```
 
 `⚠6h` は古いデータの印(数値は経過時間)で、その行は全体が薄く表示されます — stale な値は最終観測時点の残量で、その後のリセット(残量の回復)や別セッションでの消費は反映していません。stale 扱いになる閾値はツール別で、Claude は60分(約1時間)、Codex はライブ入力が無くリミット枠が数時間有効なため5時間です。時計が進んだ状態で書かれ、時刻が未来になっているログしか無いときも stale になり、`⚠` だけが付きます。行が stale でなくても、観測がこの閾値より古い 5h / weekly の枠は、その枠だけを薄く表示して観測からの経過時間(例: `⚠3h`)を付けます(行が stale のときは行頭の印に任せます)。リセット時刻を過ぎた枠は、終わった周期の値なので `--%` と表示します(今の周期の使用量は、次に観測するまで分かりません)。レートリミット枠の情報が無いとき(Bedrock上のClaude Codeのように枠が存在しないバックエンドなど)は、セッショントークン数と推定コスト(分かる場合)の表示に自動で切り替わります。Claude のレートリミットとコンテキスト% は statusLine 経由でしか取得できないため、statusLine を設定して Claude Code で一度動かすまで(直近 30 日にスナップショットが無いとき)は、サブスクリプションでも Claude の行はトランスクリプトから数えたセッショントークン数だけの表示になります(ctx は `--%`。statusLine は後述の `tacho setup claude` で設定できます)。トランスクリプトに記録された、使用量のある最後の応答から 60 分を超えると、行は stale になり、セッションのトークン数も出ません。
@@ -157,9 +157,9 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 
 | プリセット | 用途 | 例 |
 |---|---|---|
-| `bar` | デフォルト。コンテキスト+レートリミット(一番短い枠はゲージつき。Codex の枠も併記) | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻06/12 · wk 41% · …` |
+| `bar` | デフォルト。コンテキスト+レートリミット(一番短い枠はゲージつき。Codex の枠も併記) | `Fable 5 ctx 8% · 5h █░░░░░ 24% ↻02:00 · wk 41% · codex 5h 24% wk 41%` |
 | `minimal` | モデル+レートリミットの%だけ | `Fable 5 5h 24% · wk 41%` |
-| `dial` | 1文字ダイヤルでコンパクト(`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻06/12 · wk ◑ · codex 5h ◔ wk ◑` |
+| `dial` | 1文字ダイヤルでコンパクト(`○◔◑◕●`) | `Fable 5 ctx 8% · 5h ◔ 24% ↻02:00 · wk ◑ · codex 5h ◔ wk ◑` |
 | `moon` | 月齢ダイヤル(`🌑🌒🌓🌔🌕`) | `Fable 5 5h 🌒 24% · wk 🌓 · codex 5h 🌒 wk 🌓` |
 | `cost` | モデル+コンテキスト+一番短い枠のリミット+現セッションのトークン/コスト | `Fable 5 ctx 8% · 5h 24% · 989k $0.05` |
 | `cwd` | 作業ディレクトリ+モデル+コンテキスト+一番短い枠のゲージ | `myproj · Fable 5 ctx 8% · 5h █░░░░░ 24%` |
@@ -176,7 +176,7 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 |---|---|
 | `model` | モデル表示名(`Fable 5`、`gpt-5.5`) |
 | `effort` | reasoning effort、`⚡xhi `(`low`/`med`/`high`/`xhi`/`max`、印+末尾スペース。Claudeのみ、非対応モデルでは空) |
-| `ctx` | コンテキストウィンドウ使用率、`8%` |
+| `ctx` | コンテキスト使用率、`8%`。Claude Code 2.1.336 以降のローカルセッションで自動 compact が有効なら、自動 compact までの枠に対する入力トークンの割合です(無効時や 2.1.336 より前は `context_window_size` が分母)。Codex では直近の応答で使った総トークン数(入力と出力)をモデルのコンテキストウィンドウサイズで割るため、計算方法が違う Codex の画面とは少しずれることがあります |
 | `5h.pct` / `wk.pct` | 5時間枠 / 週次枠のリミット**残量**(残り割合)、`76%`。`limits.display: used` なら使用率 |
 | `5h.bar:8` / `wk.bar:8` | 指定幅の残量ゲージ(`:幅` 省略時は 8。使うほど減る。`used` なら使うほど増える。データ無しは幅を保った破線 `┄┄┄┄┄┄┄┄` で、残量 0% の `░░░░░░░░` と見分けられる)、`██████░░` |
 | `5h.dial` / `wk.dial` | 1文字の残量ダイヤル、`○◔◑◕●`(● = 全部残っている。`used` なら ● = 使い切り。データ無しは `◌`) |
@@ -232,7 +232,9 @@ tacho setup swiftbar --write   # プラグインフォルダに tacho.30s.sh を
 
 `tacho setup swiftbar` は、この tacho を絶対パスで実行するプラグインを作ります(SwiftBar から起動されるプラグインにはシェルの PATH が効かないため)。`--write` を付けると SwiftBar の設定からプラグインフォルダを読んで書き込み、付けなければ標準出力に出すだけです。フォルダに tacho のプラグイン(`tacho.*.sh`)が既にあれば、名前を保ったまま置き換えます。tacho のプラグインが複数ある場合、`--write` は書き込まずに止まるので、1 つだけをプラグインフォルダの直下に残して実行し直してください。SwiftBar は下位のフォルダのプラグインも動かします。tacho のプラグインが下位のフォルダにあるときも、`--write` は書き込まずに場所を示して止まります。直下に移すか削除してから実行し直してください。シンボリックリンクは、移さずに直下に作り直します。ただし、直下と下位のプラグインが同じファイルに行き着き、少なくとも一方がシンボリックリンクのときは、合わせて 1 つとして扱い、今までどおりそのファイルを置き換えます。置き換える元のファイルが空でなく、書く内容と違うときは、最初に設定ディレクトリ(後述の CLI の設定と同じ場所で、`tacho config path` が出す `config.json` と同じディレクトリ)の `swiftbar-plugin.bak` に退避します。再実行時にその退避と内容が同じなら新しい退避は作りません。違う場合は、同じフォルダに `swiftbar-plugin.<UTC の YYYYmmddTHHMMSSZ>.bak` として残します。既存の退避は上書きしません。退避が要るとき(既存のプラグインが空でなく、書く内容と違うとき)に `swiftbar-plugin.bak` が通常のファイルでない(シンボリックリンクやディレクトリ)と、内容を比べる前に、プラグインを書き換えずに止まるので、別の場所へ動かしてから実行し直してください。tacho を移したり入れ直したりしたら(npm で入れた場合は Node のバージョンを切り替えたときも)、もう一度実行してください。プラグインの `exec` の行が実行する tacho が無い・実行できない・この tacho と別のインストールのときは、`tacho doctor` が警告します。確かめるのは tacho が書く形のプラグインだけです。PATH で探す `exec tacho swiftbar`、`export` の行のほかにコマンドを足したもの、`export` で `PATH`・`TACHO_` で始まる変数・`CLAUDE_CONFIG_DIR`・`CODEX_HOME` 以外を設定するものは確かめず、その旨の note を出します。手で置くなら `contrib/tacho.30s.sh` をプラグインフォルダにコピーして `chmod +x` します。ただしこのファイルが PATH に足すのは `/opt/homebrew/bin` と `~/go/bin` だけなので、それ以外の場所(`GOBIN`、nvm / mise 管理下の npm グローバルなど)に入れた tacho は見つかりません。
 
-ファイル名の `30s` が更新間隔です(リネームで変更可)。実体は `tacho swiftbar` を呼ぶだけなので、出力を変えたければ tacho 側のレンダラを直します。SwiftBar から起動されるプラグインにはシェルの設定(`~/.zshrc` など)が効かないことがあるため、`TACHO_APPEARANCE` / `TACHO_SWIFTBAR_TEXT` はこのファイルの `exec` の行の前に書きます(例: `export TACHO_APPEARANCE=light`。`tacho setup swiftbar --write` で置き直すと消えるので、退避したファイルから書き戻します)。
+ファイル名の `30s` が更新間隔です(リネームで変更可)。キャッシュの有効期限も 30 秒なので、ほかに tacho が動いていなければ、表示と通知の判定に使う値は最大で約 60 秒前のものになります。実体は `tacho swiftbar` を呼ぶだけなので、出力を変えたければ tacho 側のレンダラを直します。
+
+SwiftBar から起動されるプラグインにはシェルの設定(`~/.zshrc` など)が効かないことがあります。`TACHO_APPEARANCE` / `TACHO_SWIFTBAR_TEXT` はこのファイルの `exec` の前に書きます(例: `export TACHO_APPEARANCE=light`)。`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `TACHO_CONFIG_DIR` をシェルで変えている場合も、同じ値をここで `export` してください。`XDG_CONFIG_HOME` を使っている場合は、これをプラグインに書くと `tacho doctor` の検査対象から外れるので、`TACHO_CONFIG_DIR` に `tachograph` までの絶対パスを書きます。`tacho setup swiftbar --write` で置き直すと消えるので、退避したファイルから書き戻します。
 
 #### 表示内容の設定
 
@@ -259,6 +261,8 @@ tacho config set menubar.limits hide       # 5h / weekly をドロップダウ�
 tacho config set menubar.history hide      # 直近 7 日をドロップダウンから消す(show / hide。履歴の集計もしない)
 tacho config set tools codex               # Codexだけ表示(claude-code / codex をカンマ区切り、書いた順に表示)
 ```
+
+`CLAUDE_CONFIG_DIR` や `CODEX_HOME` を変えて並行して使う場合、Claude の残量のスナップショットと SwiftBar の直近 7 日の履歴は、それぞれ最後に保存した設定ディレクトリの分だけが残ります。
 
 `config.json`・Claude Code の `settings.json`・SwiftBar のプラグインが dotfiles などからの symlink なら、tacho(`tacho config set`・ドロップダウンの Settings・`tacho setup ... --write`)は link 先の file を書き換え、link はそのまま残します。link 先が見つからないときや、link 先の場所に書けないとき(読み取り専用の場所など)は、link も link 先の file もそのままで、エラーになります。
 
@@ -321,7 +325,7 @@ note: recomputed from the logs still on disk; days past Claude Code's transcript
 ```
 
 - 値の定義は当日合計(`cost.all` / `tokens.all`、SwiftBar の `/d`)と同じです。今日の行は `tacho status` の `daily` と一致し、昨日の行は、昨日の時点で「今日」だった値をログから計算し直したものです。ただし、ツールが見つからない(`available: false`)か取得に失敗した(`error` が非 null)ときは、`tacho status` の `daily` は null になります。日次一覧の今日の行は、ログを読めればその値(ログが無ければ 0)、読めなければ `--` です。表示するツールは `tools` 設定に従います
-- **tacho は履歴を保存しません。** 毎回 Claude Code の transcript と Codex のセッションログから再計算します(30 日で数秒)。Codex の圧縮されたログが多いと、展開のために 10 秒を超えることがあります。表に出るのはディスクに残っているログの分だけで、Claude Code が保持期間を過ぎた transcript を削除した日は小さく出ます(脚注はその注意です)。長期保存や分析が要る場合は、別のツールに任せてください
+- `tacho daily` は履歴を保存しません。対象期間の Claude Code の transcript と Codex のセッションログを毎回読み直すため、集計時間はログの量によります。表に出るのはディスクに残っているログの分だけで、Claude Code が保持期間を過ぎた transcript を削除した日は小さく出ます(脚注はその注意です)。長期保存や分析が要る場合は、別のツールに任せてください
 - Codex は、最後の書き込みから約 7 日たったログを圧縮します。圧縮されたログ(`.jsonl.zst`)と、アーカイブしたスレッドのログ(`archived_sessions`)も数えます。どちらも当日合計・日次一覧・`tacho doctor` の `models used today`(今日使ったモデル)に入り、残量と、現在のセッションやそのモデルを調べるのには使いません
 - `--` はそのツールのログが読めなかった(不明)印です。0 は「ログ上に使用が無い」を意味します。コストは、使用があっても推定額が 0 の日(価格付きモデルが一つも無い日や、使ったモデルの単価がすべて 0 の日)は `--`、使用が 0 の日は `$0.00` です。`total` 行は、不明な日を 1 日でも含むとそのツールの列が `--` に、コストが `--` の日を含むとコストが `--` になります
 
