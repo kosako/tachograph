@@ -53,6 +53,13 @@ the GitHub release in its postinstall step. `--allow-scripts=tachograph` allows
 that step to run: since npm 12, a postinstall that isn't allowed is skipped, so
 without the option npm reports success but installs no binary, and `tacho`
 doesn't run.
+
+Behind a proxy, set the environment variables `HTTPS_PROXY` and
+`NODE_USE_ENV_PROXY=1` for `npm install` ([example](npm/README.md)).
+Setting only `https-proxy` in `.npmrc` isn't enough to download the binary.
+`NODE_USE_ENV_PROXY` requires Node.js 22.x (starting with 22.21.0) or 24+.
+On older versions, install manually from GitHub Releases as shown below.
+
 If no prebuilt binary fits your platform, or you prefer Go, use `go install`:
 
 ```sh

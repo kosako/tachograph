@@ -20,8 +20,23 @@ matching [GitHub release](https://github.com/kosako/tachograph/releases)
 (macOS / Linux / Windows, x64 or arm64) and verifies it against the release's
 `checksums.txt`. The download runs in the package's postinstall script
 (Node.js 22+), so installing with `--ignore-scripts`, or with npm 12 or later
-without `--allow-scripts=tachograph`, leaves no binary. If no prebuilt binary
-fits your platform, install from source instead:
+without `--allow-scripts=tachograph`, leaves no binary.
+
+Behind a proxy, set both environment variables below, using your proxy's URL.
+Setting only `https-proxy` in `.npmrc` isn't enough for Node's `fetch` to
+download the binary.
+
+```sh
+HTTPS_PROXY=http://proxy.example.com:8080 NODE_USE_ENV_PROXY=1 \
+  npm install -g --allow-scripts=tachograph tachograph
+```
+
+`NODE_USE_ENV_PROXY` requires Node.js 22.x (starting with 22.21.0) or 24+.
+On older versions, download your platform's archive from
+[GitHub Releases](https://github.com/kosako/tachograph/releases) and put the
+extracted `tacho` binary on your PATH.
+
+If no prebuilt binary fits your platform, install from source instead:
 
 ```sh
 go install github.com/kosako/tachograph/cmd/tacho@latest
