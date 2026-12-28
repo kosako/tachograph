@@ -2,6 +2,8 @@
 // docs/schema.md is the authoritative specification.
 package schema
 
+import "time"
+
 const Version = "3.1"
 
 // Tool name values.
@@ -68,6 +70,13 @@ type Tool struct {
 	// of any other (#601). It is judged as the log is read; collected_at can't
 	// tell it later, by another clock and in whole seconds. Such a row is Stale.
 	FromFuture bool `json:"-"`
+
+	// SessionActiveAt dates the session of a row made from a statusline payload:
+	// the later of its last API response and its start, or zero when it can't be
+	// told. collected_at doesn't, since an idle session's payload is received as
+	// late as any. Only the snapshot keeps it, to tell which of two sessions'
+	// rows to hold (#596).
+	SessionActiveAt time.Time `json:"-"`
 }
 
 // Daily holds today's aggregate usage across every session of a tool. Tokens
