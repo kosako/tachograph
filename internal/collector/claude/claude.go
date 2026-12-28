@@ -201,10 +201,19 @@ func fromStatusline(opts Options) schema.Tool {
 	var lastResponse time.Time // the session's latest API response on record
 	var lastUsage *Usage       // its usage
 	var ahead bool             // it is from the future, and lastResponse not its date
+	var tail []byte            // the transcript's end, from before that response on
+	var read time.Time         // when it was read
 	if in.TranscriptPath != "" {
+		var last TranscriptLine
+		var future, ok bool
 		// Only its date is wanted. One from the future has none to go by, and the
 		// limits are dated at receipt, whatever opts.Now makes of it (#601).
-		if last, future, ok, err := lastUsageLineOf(in.TranscriptPath, opts.Clock, true); err == nil && ok {
+		err := eachTail(in.TranscriptPath, func(b []byte) bool {
+			tail, read = b, opts.Clock()
+			last, future, ok = lastUsageLine(b, read, true)
+			return ok
+		})
+		if err == nil && ok {
 			lastUsage = last.Message.Usage
 			if future {
 				lastResponse, ahead = opts.Now, true
@@ -215,7 +224,9 @@ func fromStatusline(opts Options) schema.Tool {
 	}
 	start := sessionStart(in.Cost, opts.Now)
 	if !ahead {
-		t.SessionActiveAt = sessionActiveAt(&in, opts, lastUsage, lastResponse, start)
+		t.SessionActiveAt = sessionActiveAt(&in, lastUsage, lastResponse, start, opts.Now, func() time.Time {
+			return lastMessageAt(tail, read) // in what was read already: a pipe can't be read twice
+		})
 	}
 	t.Session = sess
 	if in.Cost != nil {
@@ -271,13 +282,13 @@ func limitsObservedAt(lastResponse, sessionStart, now time.Time) time.Time {
 // The start alone dates only a session that has had no response. When it has,
 // or the payload doesn't say, and nothing on record tells since when, it may
 // have been active at any time: it has no date (#596).
-func sessionActiveAt(in *StatuslineInput, opts Options, last *Usage, lastResponse, start time.Time) time.Time {
+func sessionActiveAt(in *StatuslineInput, last *Usage, lastResponse, start, now time.Time, lastMessage func() time.Time) time.Time {
 	active, responded := lastResponse, last != nil || in.ContextWindow == nil
 	if cw := in.ContextWindow; cw != nil && cw.CurrentUsage != nil {
 		// All zeros after a compaction, as null (AwaitsResponse), tells of none.
 		if u := cw.CurrentUsage.inputs(); u != [3]int64{} && (last == nil || u != last.inputs()) {
 			responded = true
-			if at := lastMessageAt(in.TranscriptPath, opts.Clock); at.After(active) {
+			if at := lastMessage(); at.After(active) {
 				active = at
 			}
 		}
@@ -285,11 +296,11 @@ func sessionActiveAt(in *StatuslineInput, opts Options, last *Usage, lastRespons
 	if active.IsZero() && responded {
 		return time.Time{}
 	}
-	if start.After(active) && !start.After(opts.Now) { // after it: the clock was set back since
+	if start.After(active) && !start.After(now) { // after it: the clock was set back since
 		active = start
 	}
-	if active.After(opts.Now) {
-		return opts.Now // it came in while this run was at work
+	if active.After(now) {
+		return now // it came in while this run was at work
 	}
 	return active
 }

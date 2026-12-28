@@ -178,32 +178,27 @@ func lastUsageLineOf(path string, clock func() time.Time, dated bool) (last Tran
 	return last, future, ok, err
 }
 
-// lastMessageAt is when the last message in the transcript at path was written,
-// the user's (a tool's result included) or the assistant's; zero when there is
-// none, or the transcript can't be read. A message without a date, or from the
-// future (schema.FromFuture), is passed over.
-func lastMessageAt(path string, clock func() time.Time) (at time.Time) {
-	_ = eachTail(path, func(b []byte) bool {
-		read := clock()
-		for {
-			i := bytes.LastIndexByte(b, '\n')
-			var line struct {
-				Type      string `json:"type"`
-				Timestamp string `json:"timestamp"`
-			}
-			if json.Unmarshal(b[i+1:], &line) == nil && (line.Type == "user" || line.Type == "assistant") {
-				if ts, err := time.Parse(time.RFC3339Nano, line.Timestamp); err == nil && !schema.FromFuture(ts, read) {
-					at = ts
-					return true
-				}
-			}
-			if i < 0 {
-				return false
-			}
-			b = b[:i]
+// lastMessageAt is when the last message in b was written, the user's (a tool's
+// result included) or the assistant's; zero when there is none. A message
+// without a date, or from the future (schema.FromFuture) at read, the time b was
+// read at, is passed over.
+func lastMessageAt(b []byte, read time.Time) time.Time {
+	for {
+		i := bytes.LastIndexByte(b, '\n')
+		var line struct {
+			Type      string `json:"type"`
+			Timestamp string `json:"timestamp"`
 		}
-	})
-	return at
+		if json.Unmarshal(b[i+1:], &line) == nil && (line.Type == "user" || line.Type == "assistant") {
+			if ts, err := time.Parse(time.RFC3339Nano, line.Timestamp); err == nil && !schema.FromFuture(ts, read) {
+				return ts
+			}
+		}
+		if i < 0 {
+			return time.Time{}
+		}
+		b = b[:i]
+	}
 }
 
 // eachTail calls fn with whole lines from the end of the transcript at path, a

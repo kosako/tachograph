@@ -283,16 +283,16 @@ Claude Code pipes its session JSON (model, context, rate limits) to
 As a side effect each invocation snapshots the Claude rate limits, so bare
 `tacho` / `tacho watch` in other terminals can show them too (kept as a
 last-known value for up to 30 days, shown as stale after 60 minutes; ctx and
-the session's tokens / cost describe the session that responded last, so
-they turn into `--` once stale. With several sessions open, an idle one
-redrawing its status line doesn't replace them until then). While you use
-Claude outside the status line (IDE, desktop, `claude -p`), the snapshot is
-still shown until it goes stale; after that a fresher transcript supplies the
-model and session instead, and only the limit windows that haven't reset yet
-are carried over. The snapshot (and the 30-second cache) is tied to the config
-directories (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, `~/.claude` / `~/.codex` by
-default) it was observed from; a tacho run against other directories does not
-use it.
+the session's tokens / cost describe the session used last (the one with the
+latest response or start), so they turn into `--` once stale. With several
+sessions open, an idle one redrawing its status line doesn't replace them until
+then). While you use Claude outside the status line (IDE, desktop, `claude -p`),
+the snapshot is still shown until it goes stale; after that a fresher transcript
+supplies the model and session instead, and only the limit windows that haven't
+reset yet are carried over. The snapshot (and the 30-second cache) is tied to
+the config directories (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, `~/.claude` /
+`~/.codex` by default) it was observed from; a tacho run against other
+directories does not use it.
 
 **Current limitation (freshness of Claude's limits, #331)**: the only Claude
 5h / weekly figures tacho can read are the ones Claude Code passes to the
