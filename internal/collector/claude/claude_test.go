@@ -752,6 +752,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 		synthetic    // a response, then a line Claude Code wrote itself (#597)
 		clockAhead   // a response, then one an hour ahead of now and one without a timestamp (#601)
 		clockSetBack // a response before now, from the future once the clock has been set back (#601)
+		datedBefore  // a response out of the tail read first, then one without a timestamp (#596)
 	)
 	cases := []struct {
 		name         string
@@ -775,6 +776,7 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 		{name: "unreadable transcript, no start", transcript: unreadable, want: 0},
 		{name: "no timestamp, start given", transcript: noTimestamp, running: ms(600000), want: 10 * time.Minute},
 		{name: "unparsable timestamp, no start", transcript: badTimestamp, want: 0},
+		{name: "no timestamp, one dated out of the tail", transcript: datedBefore, lastResponse: 3 * time.Hour, want: 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -801,6 +803,10 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 					`{"type":"assistant",` + usage + `}`
 			case noTimestamp:
 				line = `{"type":"assistant",` + usage + `}`
+			case datedBefore:
+				line = `{"type":"assistant","timestamp":"` + now.Add(-c.lastResponse).UTC().Format(time.RFC3339Nano) + `",` + usage + "}\n" +
+					`{"type":"attachment","content":"` + strings.Repeat("x", transcriptTailBytes) + "\"}\n" +
+					`{"type":"assistant",` + usage + `}`
 			case badTimestamp:
 				line = `{"type":"assistant","timestamp":"not-a-time",` + usage + `}`
 			}
@@ -890,6 +896,7 @@ func TestFromStatuslineSessionActiveAt(t *testing.T) {
 		{"no response yet, started ahead of now", nil, awaiting, -time.Hour, none},
 		{"a response, no transcript", nil, recorded, 10 * time.Minute, none},
 		{"a response without a date", []string{`{` + usage}, recorded, 10 * time.Minute, none},
+		{"a later response, the last one without a date, the message out of the tail", []string{line("user", time.Minute), pad, `{` + usage}, later, 4 * time.Hour, time.Minute},
 		{"no telling whether it had a response", nil, "", 10 * time.Minute, none},
 	} {
 		t.Run(c.name, func(t *testing.T) {

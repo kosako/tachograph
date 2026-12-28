@@ -201,26 +201,29 @@ func fromStatusline(opts Options) schema.Tool {
 	var lastResponse time.Time // the session's latest API response on record
 	var lastUsage *Usage       // its usage
 	var ahead bool             // it is from the future, and lastResponse not its date
-	var tail []byte            // the transcript's end, from before that response on
+	var tail []byte            // the transcript's end, that response in it
 	var read time.Time         // when it was read
 	if in.TranscriptPath != "" {
-		var last TranscriptLine
-		var future, ok bool
-		// Only its date is wanted. One from the future has none to go by, and the
-		// limits are dated at receipt, whatever opts.Now makes of it (#601).
-		err := eachTail(in.TranscriptPath, func(b []byte) bool {
+		_ = eachTail(in.TranscriptPath, func(b []byte) bool {
 			tail, read = b, opts.Clock()
-			last, future, ok = lastUsageLine(b, read, true)
-			return ok
-		})
-		if err == nil && ok {
-			lastUsage = last.Message.Usage
-			if future {
-				lastResponse, ahead = opts.Now, true
-			} else if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
-				lastResponse = ts
+			if lastUsage == nil { // the first one found stays the one, however far the reading goes
+				last, future, ok := lastUsageLine(b, read, true)
+				if !ok {
+					return false
+				}
+				// Only its date is wanted. One from the future has none to go by, and the
+				// limits are dated at receipt, whatever opts.Now makes of it (#601).
+				lastUsage = last.Message.Usage
+				if future {
+					lastResponse, ahead = opts.Now, true
+				} else if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
+					lastResponse = ts
+				}
 			}
-		}
+			// Without a date it leaves the session to the messages, which may be
+			// further back.
+			return !lastResponse.IsZero() || !lastMessageAt(b, read).IsZero()
+		})
 	}
 	start := sessionStart(in.Cost, opts.Now)
 	if !ahead {
