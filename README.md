@@ -102,7 +102,7 @@ tacho version    # 現在の版を確認(tacho doctor でも先頭に表示)
 go install github.com/kosako/tachograph/cmd/tacho@latest
 ```
 
-バージョンを固定したい場合は、npm なら `tachograph@0.11.3`、go なら `@v0.11.3` のように指定します。`tacho version` はインストール時に埋め込んだ版(タグ)を表示します — タグ無しのローカルビルドはコミットベースの擬似バージョンになります。
+バージョンを固定したい場合は、npm なら `tachograph@0.11.4`、go なら `@v0.11.4` のように指定します。`tacho version` はインストール時に埋め込んだ版(タグ)を表示します — タグ無しのローカルビルドはコミットベースの擬似バージョンになります。
 
 ### アンインストール
 
