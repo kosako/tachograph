@@ -439,7 +439,7 @@ the ring turns gray and the number and moon-text displays get a `⚠` (e.g.
 a cycle that has ended: the ring shows no value, the number reads `--`, and
 the moon text `◌` (without switching to another window); the window's
 dropdown row reads `--` too. In the dropdown, besides each tool's header (`⚠` + age when the row
-is stale), a 5h / weekly row whose observation is old is dimmed and shows its
+is stale), a limit window's row whose observation is old is dimmed and shows its
 age (e.g. `⚠3h`). The logo and track are
 white by default (for Dark mode or a wallpaper-darkened menu bar); set
 `TACHO_APPEARANCE=light` if your menu bar is light. Set
@@ -509,16 +509,17 @@ the saved file.
 
 #### Configuring what's shown
 
-The dropdown lists every metric per tool (5h / weekly / context / cost /
+The dropdown lists every metric per tool (limit windows / context / cost /
 tokens); the menu bar shows the one you select. If a tool doesn't report the
 selected 5h / weekly window (e.g. Codex temporarily without a 5h window), the
 menu bar shows a window it does report instead (tagged like `X wk85%` in the
 number style). The moon-dial text (`TACHO_SWIFTBAR_TEXT=1`) also draws the
-selected window and falls back the same way. Likewise, when a tool reports
-only one of the 5h / weekly windows, the dropdown leaves out the row of the
-one it doesn't report. A window without a value or past its reset time reads
-`--`, and a tool reporting neither window (e.g. on Bedrock) shows both as
-`--`. Once Claude's row has switched to a fresher transcript (see above),
+selected window and falls back the same way. Likewise, the
+dropdown lists only the windows a tool reports, shortest first. A window of
+another length than 5h or weekly is named by it, like `720h` (30 days); one
+whose length is unknown is named `unknown` and comes last. A window without a
+value or past its reset time reads `--`, and a tool reporting no window at all
+(e.g. on Bedrock) shows both 5h and weekly as `--`. Once Claude's row has switched to a fresher transcript (see above),
 windows past their reset aren't carried over: if only one window is left,
 only its row is shown, and if neither is, both read `--`.
 
@@ -556,7 +557,7 @@ choice is check-marked):
 - **Metric**: 5h limit / weekly limit / cost / tokens (radio; context is excluded — it churns per session and isn't a useful at-a-glance menu-bar figure. Any other value written into config.json by hand, `context` included, shows `--` in the menu bar, and `tacho doctor` / `tacho config show` warn about it). cost / tokens show today's total (marked `/d`) and fall back to the current session's value (no `/d`) when the daily total is unknown, with a `⚠` if the tool's row is stale
 - **Limit display**: remaining / used (what the 5h / weekly percentages, gauges, and ring show; the same setting drives the status line and `tacho`; colors still follow usage)
 - **Tools**: Claude / Codex (checkboxes). Besides the menu bar, dropdown, and notifications, this also filters `tacho`, `tacho watch`, and `tacho daily` (listed in `tools` order; with both unchecked, these three say why there is nothing to show, and how to undo it, on stderr). The status line is not filtered: it shows whichever tools its template names (the default template includes Codex), and `tacho status --json` always lists both tools
-- **Sections**: limits (5h / weekly) / last 7 days (checkboxes). With limits unchecked, the dropdown drops each tool's 5h / weekly rows, the limit display submenu, and the 5h / weekly metrics; a menu bar still set to a limit window shows cost instead (the stored choice is kept and comes back when you check it again). Meant for backends without subscription windows — Bedrock / Vertex / an API key. The status line, `tacho`, `tacho status --json`, and the headroom notifications are unaffected. With the last 7 days unchecked, that section is gone and the history is neither computed nor read from / written to `daily-history.json` (`tacho daily` is unaffected)
+- **Sections**: limits (5h / weekly) / last 7 days (checkboxes). With limits unchecked, the dropdown drops each tool's window rows (5h / weekly and any other), the limit display submenu, and the 5h / weekly metrics; a menu bar still set to a limit window shows cost instead (the stored choice is kept and comes back when you check it again). Meant for backends without subscription windows — Bedrock / Vertex / an API key. The status line, `tacho`, `tacho status --json`, and the headroom notifications are unaffected. With the last 7 days unchecked, that section is gone and the history is neither computed nor read from / written to `daily-history.json` (`tacho daily` is unaffected)
 
 These submenu labels are shown in Japanese: Display = 表示形式 (meter / number =
 メーター / 数字), Metric = 指標, Limit display = リミット表示 (remaining / used =

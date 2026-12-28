@@ -344,13 +344,15 @@ func title(s schema.Status, now time.Time, metric string, limits render.LimitDis
 // this keeps the info rows at full opacity. Clicking runs /usr/bin/true.
 const enableParams = "bash=/usr/bin/true terminal=false refresh=false"
 
-// section renders one tool's dropdown block. showLimits adds the 5h / weekly
+// section renders one tool's dropdown block. showLimits adds the rate-limit
 // rows. It comes from menubar.limits alone, not the backend: a user of a
 // backend without subscription windows hides them with menubar.limits=hide
-// (#301). Within it, a tool reporting only one of the two windows gets that
-// window's row alone: the provider dropped the other (as OpenAI did with
-// Codex's 5h in 2026-07), and the menu bar already falls back to the window
-// that remains (#544). A tool reporting neither keeps both rows as "--".
+// (#301). Within it, each window the tool reports gets a row, whatever its
+// length, as in the one-shot CLI: the provider adds and drops windows (OpenAI
+// dropped Codex's 5h in 2026-07), and the menu bar falls back to whichever
+// remains (#544, #600). One whose use is unknown (#322) or whose reset time
+// has passed (#374) still counts: its row reads "--" instead of disappearing.
+// A tool reporting none keeps the 5h and weekly rows as "--".
 func (r Renderer) section(b *strings.Builder, t schema.Tool, now time.Time, limits render.LimitDisplay, showLimits bool) {
 	name := "Codex"
 	if t.Tool == schema.ToolClaudeCode {
@@ -382,12 +384,12 @@ func (r Renderer) section(b *strings.Builder, t schema.Tool, now time.Time, limi
 	// Show every metric in the dropdown — the menu bar shows one, the
 	// dropdown is the full readout. Limits carry a moon + reset time.
 	if showLimits {
-		has5h, hasWeekly := reportsWindow(t, schema.WindowFiveHour), reportsWindow(t, schema.WindowWeekly)
-		if has5h || !hasWeekly {
-			r.limitRow(b, t, schema.WindowFiveHour, "5h", now, limits)
+		shown := t.Limits
+		if len(shown) == 0 {
+			shown = []schema.Limit{{Window: schema.WindowFiveHour}, {Window: schema.WindowWeekly}}
 		}
-		if hasWeekly || !has5h {
-			r.limitRow(b, t, schema.WindowWeekly, "weekly", now, limits)
+		for _, l := range shown {
+			r.limitRow(b, t, l, now, limits)
 		}
 	}
 	r.metricRow(b, t, render.MetricContext, "context", limits)
@@ -560,44 +562,29 @@ func lineBar(pct float64, width int) string {
 // labelW pads metric labels so the bars line up in the monospace font.
 const labelW = 7
 
-// limitRow renders a rate-limit window with a bar and figure showing what
-// is left or what is used per limits, reset time, and pressure color by use
-// (or "--" when the window is absent, or its reset time has passed by now:
-// its use belongs to an ended window, #374). A window observed longer ago
-// than the tool's stale threshold is grayed and marked with its age, "⚠3h"
-// (#331).
-func (r Renderer) limitRow(b *strings.Builder, t schema.Tool, window, label string, now time.Time, limits render.LimitDisplay) {
-	for _, l := range t.Limits {
-		if l.Window == window && l.UsedPct != nil && !schema.ResetPassed(l, now) {
-			used := *l.UsedPct
-			shown := render.LimitPct(used, limits)
-			line := fmt.Sprintf("%-*s %s %.0f%%", labelW, label, lineBar(shown, barWidth), shown)
-			if l.ResetsAt != nil {
-				line += " " + render.ResetShort(*l.ResetsAt, now)
-			}
-			color := r.lineColor(t, render.PressureFor(used))
-			if schema.ObservedStale(t.Tool, l, now) {
-				line += " " + staleMark + render.Age(*l.ObservedAt, now)
-				color = colorGray
-			}
-			r.dataRow(b, line, color)
-			return
-		}
+// limitRow renders l, one of t's rate-limit windows, with a bar and figure
+// showing what is left or what is used per limits, reset time, and pressure
+// color by use (or "--" when its use is unknown, or its reset time has passed
+// by now: its use belongs to an ended window, #374). A window observed longer
+// ago than the tool's stale threshold is grayed and marked with its age,
+// "⚠3h" (#331).
+func (r Renderer) limitRow(b *strings.Builder, t schema.Tool, l schema.Limit, now time.Time, limits render.LimitDisplay) {
+	if l.UsedPct == nil || schema.ResetPassed(l, now) {
+		r.dataRow(b, fmt.Sprintf("%-*s %s", labelW, l.Window, render.Missing), r.staleOnly(t))
+		return
 	}
-	r.dataRow(b, fmt.Sprintf("%-*s %s", labelW, label, render.Missing), r.staleOnly(t))
-}
-
-// reportsWindow reports whether the tool's limits carry an entry for window,
-// with or without a value. An entry whose use is unknown (#322) or whose reset
-// time has passed (#374) still counts: its row reads "--" instead of
-// disappearing.
-func reportsWindow(t schema.Tool, window string) bool {
-	for _, l := range t.Limits {
-		if l.Window == window {
-			return true
-		}
+	used := *l.UsedPct
+	shown := render.LimitPct(used, limits)
+	line := fmt.Sprintf("%-*s %s %.0f%%", labelW, l.Window, lineBar(shown, barWidth), shown)
+	if l.ResetsAt != nil {
+		line += " " + render.ResetShort(*l.ResetsAt, now)
 	}
-	return false
+	color := r.lineColor(t, render.PressureFor(used))
+	if schema.ObservedStale(t.Tool, l, now) {
+		line += " " + staleMark + render.Age(*l.ObservedAt, now)
+		color = colorGray
+	}
+	r.dataRow(b, line, color)
 }
 
 // metricRow renders context/cost/tokens. Percentage metrics get a usage bar;
