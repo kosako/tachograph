@@ -326,6 +326,36 @@ func TestCollectLimitsAscendingWindowMinutes(t *testing.T) {
 	}
 }
 
+// A window of unknown length sorts after the ones whose length is known,
+// whichever slot the server put it in; two of them keep the server's order
+// (#600).
+func TestCollectLimitsUnknownLengthLast(t *testing.T) {
+	const unknown, week, month = `{"used_percent":1,"window_minutes":null}`, `{"used_percent":2,"window_minutes":10080}`, `{"used_percent":3,"window_minutes":43200}`
+	for _, tc := range []struct{ name, primary, secondary, want string }{
+		{"unknown first", unknown, week, "[weekly 2 unknown 1]"},
+		{"unknown second", month, unknown, "[720h 3 unknown 1]"},
+		{"both unknown", unknown, `{"used_percent":4}`, "[unknown 1 unknown 4]"},
+		{"other lengths", month, week, "[weekly 2 720h 3]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, day := bucketDay(t)
+			event := `{"timestamp":"2026-09-26T10:05:00.000Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":` + tc.primary + `,"secondary":` + tc.secondary + `,"credits":null,"plan_type":"free"}}}`
+			writeRollout(t, day, "rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000600.jsonl",
+				ctxLine("2026-09-26T10:00:00.000Z", "gpt-x", "/x")+"\n"+event,
+				time.Date(2026, 9, 26, 10, 5, 0, 0, time.UTC))
+			now, _ := time.Parse(time.RFC3339, "2026-09-26T10:06:00Z")
+			got := Collect(Options{Root: root, Now: now})
+			var order []any
+			for _, l := range got.Limits {
+				order = append(order, l.Window, *l.UsedPct)
+			}
+			if s := fmt.Sprint(order); s != tc.want {
+				t.Errorf("limits = %s, want %s (error %+v)", s, tc.want, got.Error)
+			}
+		})
+	}
+}
+
 // The account's limits come from the latest token_count that carries them: a
 // turn writes several, and every rollout keeps its own, so the readings
 // compete within a file and across files, and an older one would show the

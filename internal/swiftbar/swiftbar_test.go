@@ -2,6 +2,7 @@ package swiftbar
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -383,6 +384,72 @@ func TestRenderDropdownUnreportedWindow(t *testing.T) {
 			}
 			if !strings.Contains(out, fmt.Sprintf("\n%-*s ", labelW, "context")) {
 				t.Errorf("context row missing:\n%s", out)
+			}
+		})
+	}
+}
+
+// A window of another length than 5h or weekly gets its row too, alone or
+// beside those, in the order and under the name the one-shot CLI shows (#600).
+func TestRenderDropdownOtherWindows(t *testing.T) {
+	t.Setenv("TACHO_SWIFTBAR_TEXT", "1")
+	now, _ := time.Parse(time.RFC3339, "2026-06-13T11:00:00+09:00")
+	reset, passed := "2026-06-20T11:00:00+09:00", "2026-06-13T10:59:00+09:00"
+	observed := "2026-06-13T03:00:00+09:00" // 8h ago; Codex's threshold is 5h
+	limit := func(window string, used float64) schema.Limit {
+		return schema.Limit{Window: window, UsedPct: &used}
+	}
+	month := limit("720h", 30)
+	month.ResetsAt = &reset
+	noUse := limit("720h", 0)
+	noUse.UsedPct = nil
+	ended := limit("720h", 30)
+	ended.ResetsAt = &passed
+	old := limit("720h", 95)
+	old.ObservedAt = &observed
+	row := func(text, color string) string {
+		return text + " | font=" + dataFont + " color=" + color + " " + enableParams
+	}
+	missing := func(label string) string { return fmt.Sprintf("%-*s %s", labelW, label, render.Missing) }
+	ink := inkLight
+
+	for _, tc := range []struct {
+		name   string
+		limits []schema.Limit
+		want   []string
+	}{
+		{"30 days only", []schema.Limit{month}, []string{row(barRow("720h", 70, " "+render.ResetShort(reset, now)), ink)}},
+		{"without a value", []schema.Limit{noUse}, []string{row(missing("720h"), ink)}},
+		{"reset passed", []schema.Limit{ended}, []string{row(missing("720h"), ink)}},
+		{"old observation", []schema.Limit{old}, []string{row(barRow("720h", 5, " "+staleMark+"8h"), colorGray)}},
+		{"danger", []schema.Limit{limit("720h", 95)}, []string{row(barRow("720h", 5, ""), (Renderer{}).attnRed())}},
+		{"unknown length", []schema.Limit{limit(schema.WindowUnknown, 30)}, []string{row(barRow("unknown", 70, ""), ink)}},
+		{"beside weekly", []schema.Limit{limit(schema.WindowWeekly, 10), limit("720h", 30)},
+			[]string{row(barRow("weekly", 90, ""), ink), row(barRow("720h", 70, ""), ink)}},
+		{"shorter than 5h", []schema.Limit{limit("1h", 10), limit(schema.WindowFiveHour, 30)},
+			[]string{row(barRow("1h", 90, ""), ink), row(barRow("5h", 70, ""), ink)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tool(schema.ToolCodex, false, 0, 0)
+			c.Limits = tc.limits
+			render := func(cfg config.Config) []string {
+				out := (Renderer{}).Render(schema.Status{Tools: []schema.Tool{c}}, now, true, cfg, core.DailyHistory{})
+				_, rows, _ := strings.Cut(out, "\nCodex — ")
+				_, rows, _ = strings.Cut(rows, "\n") // the rest of the header
+				rows, _, ok := strings.Cut(rows, "\n"+fmt.Sprintf("%-*s ", labelW, "context"))
+				if !ok {
+					// The context row comes first: no limit rows.
+					return nil
+				}
+				return strings.Split(rows, "\n")
+			}
+			if got := render(config.Default()); !slices.Equal(got, tc.want) {
+				t.Errorf("limit rows =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+			hidden := config.Default()
+			hidden.Menubar.Limits = config.VisibilityHide
+			if got := render(hidden); got != nil {
+				t.Errorf("limit rows while hidden = %q, want none", got)
 			}
 		})
 	}

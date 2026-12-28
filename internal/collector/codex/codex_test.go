@@ -690,25 +690,58 @@ func TestCollectCreditsFromObject(t *testing.T) {
 
 // toLimit must keep an absent/zero resets_at as null, not 1970-01-01.
 func pctOf(v float64) *float64 { return &v }
+func minsOf(v int) *int        { return &v }
 
 func TestToLimitNullResetsAt(t *testing.T) {
-	l := toLimit(&rlWindow{WindowMinutes: 300, UsedPercent: pctOf(5), ResetsAt: 0})
+	l := toLimit(&rlWindow{WindowMinutes: minsOf(300), UsedPercent: pctOf(5), ResetsAt: 0})
 	if l.ResetsAt != nil {
 		t.Errorf("ResetsAt = %v, want nil for zero epoch", *l.ResetsAt)
 	}
-	l = toLimit(&rlWindow{WindowMinutes: 300, UsedPercent: pctOf(5), ResetsAt: 1779646858})
+	l = toLimit(&rlWindow{WindowMinutes: minsOf(300), UsedPercent: pctOf(5), ResetsAt: 1779646858})
 	if l.ResetsAt == nil {
 		t.Error("ResetsAt = nil, want set for a real epoch")
+	}
+}
+
+// A window is named by its length, and one whose length isn't known has no
+// window_minutes instead of reading as "0m" (#600).
+func TestToLimitWindowLength(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mins *int
+		want string
+	}{
+		{"5h", minsOf(300), schema.WindowFiveHour},
+		{"weekly", minsOf(10080), schema.WindowWeekly},
+		{"30 days", minsOf(43200), "720h"},
+		{"not whole hours", minsOf(299), "299m"},
+		{"null", nil, schema.WindowUnknown},
+		{"zero", minsOf(0), schema.WindowUnknown},
+		{"negative", minsOf(-60), schema.WindowUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := toLimit(&rlWindow{WindowMinutes: tc.mins, UsedPercent: pctOf(5)})
+			if l.Window != tc.want {
+				t.Errorf("Window = %q, want %q", l.Window, tc.want)
+			}
+			if tc.want == schema.WindowUnknown {
+				if l.WindowMinutes != nil {
+					t.Errorf("WindowMinutes = %d, want null", *l.WindowMinutes)
+				}
+			} else if l.WindowMinutes == nil || *l.WindowMinutes != *tc.mins {
+				t.Errorf("WindowMinutes = %v, want %d", l.WindowMinutes, *tc.mins)
+			}
+		})
 	}
 }
 
 // A window without used_percent reports an unknown use, not 0% (#322); a
 // real 0 is still 0.
 func TestToLimitMissingUsedPercent(t *testing.T) {
-	if l := toLimit(&rlWindow{WindowMinutes: 300, ResetsAt: 1779646858}); l.UsedPct != nil {
+	if l := toLimit(&rlWindow{WindowMinutes: minsOf(300), ResetsAt: 1779646858}); l.UsedPct != nil {
 		t.Errorf("UsedPct = %v, want nil without used_percent", *l.UsedPct)
 	}
-	if l := toLimit(&rlWindow{WindowMinutes: 300, UsedPercent: pctOf(0)}); l.UsedPct == nil || *l.UsedPct != 0 {
+	if l := toLimit(&rlWindow{WindowMinutes: minsOf(300), UsedPercent: pctOf(0)}); l.UsedPct == nil || *l.UsedPct != 0 {
 		t.Errorf("UsedPct = %v, want 0 for an explicit 0", l.UsedPct)
 	}
 }

@@ -56,8 +56,8 @@
   },
   "limits": [                         // 枠がないか値を取得できないときは null。枠の有無は backend で判定
     {
-      "window": "5h",                 // "5h" | "weekly"。Codex がそれ以外の長さの枠を返すと "<N>h"(60分の倍数のとき)/ "<N>m"
-      "window_minutes": 300,
+      "window": "5h",                 // "5h" | "weekly"。Codex がそれ以外の長さの枠を返すと "<N>h"(60分の倍数のとき)/ "<N>m"、長さが分からないと "unknown"
+      "window_minutes": 300,          // 枠の長さ(分)。不明なら null(window は "unknown")
       "used_pct": 5.0,                // 使用率(残量ではない)
       "resets_at": "2026-06-13T02:00:58+09:00",  // 不明なら null
       "saved_resets": null,           // Codex「保存式リセット」用に予約。現状は常に null
@@ -105,7 +105,7 @@
 | `session.transcript_path` | 例外的に nil 時はキーごと省略(`omitempty`)。「キー集合は常に一定」原則の唯一の例外 |
 | `observed_at` | その枠の `used_pct` / `resets_at` を観測した時刻。Claude の statusline の値は、Claude Code がその値を取った時刻の推定で、その session の transcript に記録された最後の API 応答(`<synthetic>` の行は除く、#597)と、session の開始(`cost.total_duration_ms` から逆算。起動時の取得)のうち新しい方。Claude Code は値を API 応答でしか更新しないが、statusline はリセット時刻の通過やプロンプトキャッシュの期限などでも描き直すため、アイドルな session が出した値は古い時刻になる(#330)。どちらも無い payload は `collected_at`。同じ秒の中の観測の順を保つため小数秒を含むことがある。snapshot から持ち越した枠(`stale` の項)は元の観測時刻のままで、tool の `collected_at` より古いことがある。Codex は limits を含む `token_count` の timestamp(usage の `collected_at` より新しいことがある) |
 | `projection` | 最新の観測 1 点からの窓平均の外挿(#295)。D = `window_minutes`、R = `resets_at`、O = `observed_at`、U = `used_pct`、E = O − (R − D)(分)として、`elapsed_pct_at_observation` = 100 × E / D、`pace_pct_per_hour` = 60 × U / E、`used_pct_at_reset` = U × D / E(上限で丸めない)、`headroom_pct_at_reset` = 100 − `used_pct_at_reset`(負は超過見込み)。**前提**: 窓は R − D に始まり、その時点の使用率は 0(保存式リセット等でこの前提が崩れる枠は `unsupported_window`)。**参考値**: 「これまでの平均が続いた場合」の外挿で、精度は未検証。開始できる量の保証ではなく、別マシンの消費は次の観測まで反映されない。履歴の蓄積や曜日の学習はしない(設計原則 1 のまま)。0 は有効な結果、null は算出不能。算出不能のとき `pace_pct_per_hour` / `used_pct_at_reset` / `headroom_pct_at_reset` は揃って null で、`unavailable_reason` に最初に当たった理由: `missing_input`(U / R / D / O のどれかが無い)、`invalid_window`(D ≤ 0、E ≤ 0、または E > D)、`unsupported_window`(`saved_resets` が非 null)、`reset_passed`(R が `generated_at` 以前)、`stale`(O が tool の stale 閾値(Claude 60 分 / Codex 5 時間)より古い、または未来の時刻の記録から作った行のもの #601)。`elapsed_pct_at_observation` は窓自体が妥当なら残す。窓の経過が浅いときの閾値は持たない(値と経過割合を返し、採用条件は利用側)。`method` は常に `window_average` |
-| `limits` | レートリミットの概念がないか、値を取得できていないときは null。概念の有無は `backend` で判定する。`window_minutes` の昇順(Claude は 5h → weekly。Codex は `rate_limits.primary` / `secondary` をサーバーの割り当て順ではなく長さで並べる、#268)。枠は配列の位置ではなく `window` / `window_minutes` で引く |
+| `limits` | レートリミットの概念がないか、値を取得できていないときは null。概念の有無は `backend` で判定する。`window_minutes` の昇順(Claude は 5h → weekly。Codex は `rate_limits.primary` / `secondary` をサーバーの割り当て順ではなく長さで並べる、#268)。長さが分からない(`window_minutes` が null の)枠は最後(#600)。枠は配列の位置ではなく `window` / `window_minutes` で引く |
 | `used_pct` | 「使った割合」(%)。ツールが報告した値をそのまま入れる(通常は 0–100 だが範囲外の補正はせず、0–100 に丸めるのは表示のときだけ)。ツールが値を報告しない枠(キー欠落 / null)は null のまま(0 とはみなさない、#322)。JSON はこの意味のまま。レンダラは既定で残量 `100 - used_pct` を表示し(`limits.display: used` で使用率)、色分けは `used_pct` 基準(#223 / #228) |
 | `fallback` | `limits: null` のときの主表示(セッショントークン数+推定コスト)。値自体は `limits` の有無に関わらず取れる限り入る(`session_tokens` は `session.tokens.total` と同じ値) |
 | `daily.tokens` / `session_today.tokens` | 課金対象トークン(`input` + `output`。`input` は cache write / cache read 込み)で、`session.tokens.total` および `cost_usd` と分母が同じ(#234)。`input` / `cached_input` / `output` の内訳を併せて持つ。Claude は、応答の途中で呼ばれた advisor の分(usage の `iterations` のうち `type` が `advisor_message` のもの。応答の最上位の usage には入っていない)も含む(#577)。ほかの `type` の iteration は足さない。Codex は、応答ごとの使用量の記録(`token_usage_record`)を足す。数え方と、`session.tokens` との違いは下の「Codex のトークン集計規約」(#584) |

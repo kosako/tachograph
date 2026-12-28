@@ -21,10 +21,11 @@ const (
 	BackendUnknown      = "unknown"
 )
 
-// Limit window values.
+// Limit window values. A window of another length is named by it ("720h").
 const (
 	WindowFiveHour = "5h"
 	WindowWeekly   = "weekly"
+	WindowUnknown  = "unknown" // its length isn't known (window_minutes is null)
 )
 
 // StaleAfterMinutes is the age of collected_at beyond which stale is set for

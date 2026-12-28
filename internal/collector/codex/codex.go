@@ -555,8 +555,10 @@ func build(path string, from latest, now time.Time) schema.Tool {
 		// primary / secondary is the server's assignment, not a size order
 		// (the weekly window moved to primary when the 5h one was lifted in
 		// 2026-07); schema.md promises ascending window_minutes (#268).
+		// A window of unknown length goes last (#600).
 		sort.SliceStable(t.Limits, func(i, j int) bool {
-			return *t.Limits[i].WindowMinutes < *t.Limits[j].WindowMinutes
+			a, b := t.Limits[i].WindowMinutes, t.Limits[j].WindowMinutes
+			return a != nil && (b == nil || *a < *b)
 		})
 		// The windows were observed when their token_count was written, which
 		// can be later than the usage snapshot collected_at follows (#295).
@@ -569,10 +571,12 @@ func build(path string, from latest, now time.Time) schema.Tool {
 }
 
 func toLimit(w *rlWindow) schema.Limit {
-	mins := w.WindowMinutes
-	l := schema.Limit{
-		Window:        windowName(mins),
-		WindowMinutes: &mins,
+	l := schema.Limit{Window: schema.WindowUnknown}
+	// A length that is absent or not positive is unknown: it stays null
+	// rather than naming a window "0m" (#600).
+	if w.WindowMinutes != nil && *w.WindowMinutes > 0 {
+		mins := *w.WindowMinutes
+		l.Window, l.WindowMinutes = windowName(mins), &mins
 	}
 	// A window without used_percent is one whose use is unknown; it stays
 	// null rather than reading as 0% used / 100% left (#322).
@@ -589,6 +593,7 @@ func toLimit(w *rlWindow) schema.Limit {
 	return l
 }
 
+// windowName names a window by its length in minutes, which is positive.
 func windowName(mins int) string {
 	switch mins {
 	case 300:
@@ -596,7 +601,7 @@ func windowName(mins int) string {
 	case 10080:
 		return schema.WindowWeekly
 	}
-	if mins > 0 && mins%60 == 0 {
+	if mins%60 == 0 {
 		return fmt.Sprintf("%dh", mins/60)
 	}
 	return fmt.Sprintf("%dm", mins)
