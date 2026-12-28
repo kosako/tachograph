@@ -372,6 +372,31 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+// The snapshot keeps when its session was active, to the nanosecond, though
+// the row's JSON doesn't tell it (#596).
+func TestSnapshotKeepsSessionActiveAt(t *testing.T) {
+	setCacheDir(t)
+	now := time.Now()
+	collected := now.Format(time.RFC3339)
+	tool := schema.Unavailable(schema.ToolClaudeCode)
+	tool.Available, tool.CollectedAt = true, &collected
+	for _, active := range []time.Time{now.Add(-3*time.Hour + time.Nanosecond), {}} {
+		tool.SessionActiveAt = active
+		if err := WriteSnapshot(tool, time.Time{}, snapRoot); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := ReadSnapshot(schema.ToolClaudeCode, SnapshotMaxAge, now, nil, snapRoot)
+		if !ok || !got.SessionActiveAt.Equal(active) {
+			t.Errorf("SessionActiveAt = %v, %v, want %v", got.SessionActiveAt, ok, active)
+		}
+	}
+	tool.SessionActiveAt = now
+	row, err := json.Marshal(tool)
+	if err != nil || strings.Contains(strings.ToLower(string(row)), "active") {
+		t.Errorf("row's JSON = %s, %v, want no session_active_at", row, err)
+	}
+}
+
 // ReadSnapshotLimits ages limits from their original observation, not the
 // snapshot's CollectedAt, so re-saved snapshots can't extend them (#186).
 func TestReadSnapshotLimits(t *testing.T) {

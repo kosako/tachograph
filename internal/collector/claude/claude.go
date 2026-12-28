@@ -196,18 +196,26 @@ func fromStatusline(opts Options) schema.Tool {
 	// Claude Code v2.1.132 the statusline's context_window.total_* mean
 	// "currently in the context window" (the figure shrinks on /compact), so
 	// they are never used for it (#185): core.AddSessionTree counts it from
-	// the transcripts. Here the transcript only dates the rate limits.
+	// the transcripts. Here the transcript only dates the rate limits and the
+	// session.
 	var lastResponse time.Time // the session's latest API response on record
+	var lastUsage *Usage       // its usage
+	var ahead bool             // it is from the future, and lastResponse not its date
 	if in.TranscriptPath != "" {
 		// Only its date is wanted. One from the future has none to go by, and the
 		// limits are dated at receipt, whatever opts.Now makes of it (#601).
 		if last, future, ok, err := lastUsageLineOf(in.TranscriptPath, opts.Clock, true); err == nil && ok {
+			lastUsage = last.Message.Usage
 			if future {
-				lastResponse = opts.Now
+				lastResponse, ahead = opts.Now, true
 			} else if ts, err := time.Parse(time.RFC3339Nano, last.Timestamp); err == nil {
 				lastResponse = ts
 			}
 		}
+	}
+	start := sessionStart(in.Cost, opts.Now)
+	if !ahead {
+		t.SessionActiveAt = sessionActiveAt(&in, opts, lastUsage, lastResponse, start)
 	}
 	t.Session = sess
 	if in.Cost != nil {
@@ -218,7 +226,7 @@ func fromStatusline(opts Options) schema.Tool {
 	if rl := in.RateLimits; rl != nil && t.Backend == schema.BackendSubscription {
 		// Sub-second precision keeps two readings in the same second in order
 		// when merged into the snapshot (#330).
-		observed := limitsObservedAt(lastResponse, sessionStart(in.Cost, opts.Now), opts.Now).Local().Format(time.RFC3339Nano)
+		observed := limitsObservedAt(lastResponse, start, opts.Now).Local().Format(time.RFC3339Nano)
 		var limits []schema.Limit
 		if rl.FiveHour != nil {
 			limits = append(limits, toLimit(schema.WindowFiveHour, 300, rl.FiveHour, observed))
@@ -249,6 +257,41 @@ func limitsObservedAt(lastResponse, sessionStart, now time.Time) time.Time {
 		return now
 	}
 	return observed
+}
+
+// sessionActiveAt dates the payload's session (schema.Tool.SessionActiveAt):
+// the later of its last response on record (at lastResponse, with usage last;
+// zero and nil without one) and its start.
+//
+// Claude Code redraws the statusline for a response before it has written it to
+// the transcript, about as often as not. The payload then tells of a response
+// other than the one on record, and since it came after every message there is,
+// the last of them dates the session: an idle session's is as old as ever.
+//
+// The start alone dates only a session that has had no response. When it has,
+// or the payload doesn't say, and nothing on record tells since when, it may
+// have been active at any time: it has no date (#596).
+func sessionActiveAt(in *StatuslineInput, opts Options, last *Usage, lastResponse, start time.Time) time.Time {
+	active, responded := lastResponse, last != nil || in.ContextWindow == nil
+	if cw := in.ContextWindow; cw != nil && cw.CurrentUsage != nil {
+		// All zeros after a compaction, as null (AwaitsResponse), tells of none.
+		if u := cw.CurrentUsage.inputs(); u != [3]int64{} && (last == nil || u != last.inputs()) {
+			responded = true
+			if at := lastMessageAt(in.TranscriptPath, opts.Clock); at.After(active) {
+				active = at
+			}
+		}
+	}
+	if active.IsZero() && responded {
+		return time.Time{}
+	}
+	if start.After(active) && !start.After(opts.Now) { // after it: the clock was set back since
+		active = start
+	}
+	if active.After(opts.Now) {
+		return opts.Now // it came in while this run was at work
+	}
+	return active
 }
 
 // sessionStart is when the payload's session began, from the time Claude

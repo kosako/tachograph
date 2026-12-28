@@ -118,7 +118,8 @@ func shouldWriteStatuslineSnapshot(input []byte, t schema.Tool) bool {
 }
 
 // writeStatuslineSnapshot merges the payload's limits with the snapshot's and
-// saves it, holding the snapshot's lock (taken with lock, cache.LockSnapshot)
+// saves it, with the rest of the payload's row or of the one that laterSession
+// keeps. It holds the snapshot's lock (taken with lock, cache.LockSnapshot)
 // from the read to the write: another session's statusline saving in between
 // would otherwise be overwritten by this older merge (#330). When the lock
 // isn't had — another session still holds it after the wait — the merge
@@ -132,11 +133,43 @@ func writeStatuslineSnapshot(t *schema.Tool, now time.Time, clock func() time.Ti
 		defer unlock()
 	}
 	save := err == nil || errors.Is(err, errors.ErrUnsupported)
+	kept := laterSession(*t, now, clock, root)
 	limitsObserved := mergeSnapshotLimits(t, now, clock, root)
 	AddProjections(t, now) // the statusline row bypasses Status's assemble for Claude (#295)
-	if save {
-		_ = cache.WriteSnapshot(*t, limitsObserved, root)
+	if !save {
+		return
 	}
+	row := *t
+	if kept != nil {
+		if t.Backend != schema.BackendSubscription || kept.Backend != schema.BackendSubscription {
+			return // the limits weren't merged, and nothing else here is newer
+		}
+		kept.Limits = t.Limits
+		row = *kept
+	}
+	_ = cache.WriteSnapshot(row, limitsObserved, root)
+}
+
+// laterSession is the snapshot's row when it is to be kept over t's: another
+// session's, active since t's was (schema.Tool.SessionActiveAt). An idle session
+// redraws its statusline too, and would otherwise put its model, context, and
+// cost, hours old, in place of the ones of the session in use (#596). The row
+// kept is as its own session saved it, collected_at included, so another's
+// redraws don't keep it fresh; once it is stale it no longer vouches for its
+// session (#235), and gives way. It is nil too when the two can't be told apart
+// or put in order: a session without an id or a date, or two of the same time.
+func laterSession(t schema.Tool, now time.Time, clock func() time.Time, root string) *schema.Tool {
+	snap, ok := cache.ReadSnapshot(t.Tool, cache.SnapshotMaxAge, now, clock, root)
+	if !ok || snap.Stale || !otherSession(t.Session, snap.Session) ||
+		t.SessionActiveAt.IsZero() || !snap.SessionActiveAt.After(t.SessionActiveAt) {
+		return nil
+	}
+	return snap
+}
+
+// otherSession reports whether a and b are known to be two sessions.
+func otherSession(a, b *schema.Session) bool {
+	return a != nil && b != nil && a.ID != nil && b.ID != nil && *a.ID != *b.ID
 }
 
 // mergeSnapshotLimits merges the cached snapshot's windows into the live

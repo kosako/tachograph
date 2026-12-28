@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -828,6 +830,90 @@ func TestFromStatuslineLimitsObservedAtFromSession(t *testing.T) {
 			want := now.Add(-c.want).Local().Format(time.RFC3339Nano)
 			if l := got.Limits[0]; l.ObservedAt == nil || *l.ObservedAt != want {
 				t.Errorf("ObservedAt = %v, want %s", l.ObservedAt, want)
+			}
+		})
+	}
+}
+
+// The payload's session is dated by the later of its last response on record
+// and its start; by the last message on record when the payload already tells
+// of a later response. The start alone dates only a session that has had none:
+// one that has, but none on record to date it by, has no date, nor has one
+// whose responses are from the future (#596).
+func TestFromStatuslineSessionActiveAt(t *testing.T) {
+	now := time.Date(2026, 6, 12, 21, 0, 0, 0, time.UTC)
+	const (
+		recorded = `,"context_window":{"current_usage":{"input_tokens":3,"cache_creation_input_tokens":4,"cache_read_input_tokens":5,"output_tokens":900}}`
+		later    = `,"context_window":{"current_usage":{"input_tokens":3,"cache_creation_input_tokens":4,"cache_read_input_tokens":9,"output_tokens":6}}`
+		awaiting = `,"context_window":{"used_percentage":null,"current_usage":null}`
+		zeros    = `,"context_window":{"used_percentage":0,"current_usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}`
+		none     = time.Duration(-1 << 62)
+	)
+	at := func(ago time.Duration) string { return now.Add(-ago).Format(time.RFC3339Nano) }
+	usage := `"type":"assistant","message":{"model":"claude-x","usage":{"input_tokens":3,"cache_creation_input_tokens":4,"cache_read_input_tokens":5,"output_tokens":6}}}`
+	response := func(ago time.Duration) string { return `{"timestamp":"` + at(ago) + `",` + usage }
+	line := func(kind string, ago time.Duration) string {
+		return `{"type":"` + kind + `","timestamp":"` + at(ago) + `"}`
+	}
+	pad := strings.Repeat(`{"type":"attachment","content":"`+strings.Repeat("x", 1000)+`"}`+"\n", transcriptTailBytes/1000+1)
+	for _, c := range []struct {
+		name       string
+		transcript []string // none for one that can't be read
+		context    string
+		running    time.Duration // 0 = not given
+		want       time.Duration // before now; none = no date
+	}{
+		{"the last response", []string{response(3*time.Hour + 250*time.Millisecond)}, recorded, 4 * time.Hour, 3*time.Hour + 250*time.Millisecond},
+		{"the last response, no start", []string{response(3 * time.Hour)}, recorded, 0, 3 * time.Hour},
+		{"the last response, no context window", []string{response(3 * time.Hour), line("user", time.Minute)}, "", 0, 3 * time.Hour},
+		{"the last response, a message since", []string{response(3 * time.Hour), line("user", time.Minute)}, recorded, 0, 3 * time.Hour},
+		{"compacted since, null", []string{response(3 * time.Hour), line("user", time.Minute)}, awaiting, 4 * time.Hour, 3 * time.Hour},
+		{"compacted since, zeros", []string{response(3 * time.Hour), line("user", time.Minute)}, zeros, 4 * time.Hour, 3 * time.Hour},
+		{"started since", []string{response(3 * time.Hour)}, recorded, 10 * time.Minute, 10 * time.Minute},
+		{"started ahead of now, the clock set back", []string{response(3 * time.Hour)}, recorded, -time.Hour, 3 * time.Hour},
+		{"a response as the run went on", []string{response(-time.Second)}, recorded, time.Hour, 0},
+		{"a response from the future", []string{line("user", time.Minute), response(-time.Hour)}, later, time.Hour, none},
+
+		{"a later response, not on record", []string{response(3 * time.Hour), line("user", time.Minute)}, later, 4 * time.Hour, time.Minute},
+		{"a later response, what isn't a message since", []string{response(3 * time.Hour), line("user", time.Minute), line("system", time.Second), line("attachment", 0)}, later, 4 * time.Hour, time.Minute},
+		{"a later response, the message out of the tail", []string{response(3 * time.Hour), line("user", time.Minute), pad}, later, 4 * time.Hour, time.Minute},
+		{"a later response, a message without a date", []string{response(3 * time.Hour), line("user", time.Minute), `{"type":"user"}`}, later, 4 * time.Hour, time.Minute},
+		{"a later response, a message from the future", []string{response(3 * time.Hour), line("user", time.Minute), line("user", -time.Hour)}, later, 4 * time.Hour, time.Minute},
+		{"a later response, no message since", []string{response(3 * time.Hour)}, later, 4 * time.Hour, 3 * time.Hour},
+		{"a later response, a message dated before the last one", []string{response(3 * time.Hour), line("user", 5*time.Hour)}, later, 6 * time.Hour, 3 * time.Hour},
+		{"a later response, the assistant's message since", []string{response(3 * time.Hour), line("assistant", time.Minute)}, later, 4 * time.Hour, time.Minute},
+		{"a first response, not on record", []string{line("user", time.Minute)}, recorded, time.Hour, time.Minute},
+
+		{"no response yet", nil, awaiting, 10 * time.Minute, 10 * time.Minute},
+		{"no response yet, a message", []string{line("user", time.Minute)}, awaiting, 10 * time.Minute, 10 * time.Minute},
+		{"no response yet, no start", nil, awaiting, 0, none},
+		{"no response yet, started ahead of now", nil, awaiting, -time.Hour, none},
+		{"a response, no transcript", nil, recorded, 10 * time.Minute, none},
+		{"a response without a date", []string{`{` + usage}, recorded, 10 * time.Minute, none},
+		{"no telling whether it had a response", nil, "", 10 * time.Minute, none},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "session.jsonl")
+			if c.transcript != nil {
+				if err := os.WriteFile(path, []byte(strings.Join(c.transcript, "\n")+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			name, _ := json.Marshal(path)
+			input := `{"model":{"id":"claude-x"},"transcript_path":` + string(name) + c.context
+			if c.running != 0 {
+				input += `,"cost":{"total_duration_ms":` + strconv.FormatInt(c.running.Milliseconds(), 10) + `}`
+			}
+			got := Collect(Options{Root: t.TempDir(), Now: now, StatuslineInput: []byte(input + "}"), Getenv: noEnv})
+			if got.Error != nil {
+				t.Fatal(got.Error)
+			}
+			want := now.Add(-c.want)
+			if c.want == none {
+				want = time.Time{}
+			}
+			if !got.SessionActiveAt.Equal(want) {
+				t.Errorf("SessionActiveAt = %v, want %v", got.SessionActiveAt, want)
 			}
 		})
 	}

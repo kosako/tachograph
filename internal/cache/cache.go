@@ -59,6 +59,11 @@ type snapshotFile struct {
 	// original time, so preserved limits age out from their real observation
 	// instead of being re-stamped fresh on every rewrite (#186).
 	LimitsCollectedAt *string `json:"limits_collected_at,omitempty"`
+	// SessionActiveAt is the row's schema.Tool.SessionActiveAt, which the row
+	// itself leaves out: sub-second, so two sessions active in the same second
+	// stay in order. A snapshot without it — its session can't be dated, or it
+	// was written before the field was — gives way to any session (#596).
+	SessionActiveAt *string `json:"session_active_at,omitempty"`
 	schema.Tool
 }
 
@@ -236,6 +241,10 @@ func WriteSnapshot(t schema.Tool, limitsObserved time.Time, root string) error {
 		s := limitsObserved.Local().Format(time.RFC3339)
 		f.LimitsCollectedAt = &s
 	}
+	if !t.SessionActiveAt.IsZero() {
+		s := t.SessionActiveAt.Local().Format(time.RFC3339Nano)
+		f.SessionActiveAt = &s
+	}
 	return writeJSON("snapshot-"+t.Tool+".json", f)
 }
 
@@ -340,6 +349,11 @@ func ReadSnapshot(tool string, maxAge time.Duration, now time.Time, clock func()
 	}
 	t := snap.Tool
 	t.Stale = r.State == SnapshotStale
+	if snap.SessionActiveAt != nil {
+		if at, err := time.Parse(time.RFC3339Nano, *snap.SessionActiveAt); err == nil {
+			t.SessionActiveAt = at
+		}
+	}
 	if len(t.Limits) > 0 {
 		observed, ok := snap.limitsObservedAt()
 		if !ok || schema.FromFuture(observed, r.ReadAt) || now.Sub(observed) > maxAge {

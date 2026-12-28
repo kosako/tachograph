@@ -80,6 +80,13 @@ func (m *TranscriptMessage) EachCall(fn func(model string, u *Usage)) {
 	}
 }
 
+// inputs are the figures that tell one response's usage from another's: what it
+// read, set as it begins and growing over a session. The output is counted as
+// the response goes on.
+func (u *Usage) inputs() [3]int64 {
+	return [3]int64{u.InputTokens, u.CacheCreationInputTokens, u.CacheReadInputTokens}
+}
+
 type CacheCreation struct {
 	Ephemeral5mInputTokens int64 `json:"ephemeral_5m_input_tokens"`
 	Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
@@ -154,52 +161,88 @@ func lastUsageLine(b []byte, read time.Time, dated bool) (last TranscriptLine, f
 	}
 }
 
-// transcriptTailBytes is how much of a transcript's end lastUsageLineOf reads
+// transcriptTailBytes is how much of a transcript's end eachTail reads
 // first.
 const transcriptTailBytes = 256 << 10
 
-// lastUsageLineOf is lastUsageLine over the transcript at path. It reads the
-// file from its end, a larger part each time until the line is found or the
-// whole file has been read: a long session's transcript grows to hundreds of
-// megabytes, and its last response is almost always near the end (#581). clock
-// tells the time each part was read at. A part
-// whose responses are all from the future is the last one read: any before them
-// are older observations, and looking for one would read the transcript whole,
-// on every run, until the clock caught up with it (#601).
+// lastUsageLineOf is lastUsageLine over the transcript at path (eachTail).
+// clock tells the time each part of it was read at. A part whose responses are
+// all from the future is the last one read: any before them are older
+// observations, and looking for one would read the transcript whole, on every
+// run, until the clock caught up with it (#601).
 func lastUsageLineOf(path string, clock func() time.Time, dated bool) (last TranscriptLine, future, ok bool, err error) {
+	err = eachTail(path, func(b []byte) bool {
+		last, future, ok = lastUsageLine(b, clock(), dated)
+		return ok
+	})
+	return last, future, ok, err
+}
+
+// lastMessageAt is when the last message in the transcript at path was written,
+// the user's (a tool's result included) or the assistant's; zero when there is
+// none, or the transcript can't be read. A message without a date, or from the
+// future (schema.FromFuture), is passed over.
+func lastMessageAt(path string, clock func() time.Time) (at time.Time) {
+	_ = eachTail(path, func(b []byte) bool {
+		read := clock()
+		for {
+			i := bytes.LastIndexByte(b, '\n')
+			var line struct {
+				Type      string `json:"type"`
+				Timestamp string `json:"timestamp"`
+			}
+			if json.Unmarshal(b[i+1:], &line) == nil && (line.Type == "user" || line.Type == "assistant") {
+				if ts, err := time.Parse(time.RFC3339Nano, line.Timestamp); err == nil && !schema.FromFuture(ts, read) {
+					at = ts
+					return true
+				}
+			}
+			if i < 0 {
+				return false
+			}
+			b = b[:i]
+		}
+	})
+	return at
+}
+
+// eachTail calls fn with whole lines from the end of the transcript at path, a
+// larger part each time until fn has found what it looks for or been given the
+// whole file: a long session's transcript grows to hundreds of megabytes, and
+// its last response is almost always near the end (#581).
+func eachTail(path string, fn func(b []byte) (found bool)) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return last, false, false, err
+		return err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return last, false, false, err
+		return err
 	}
 	if !info.Mode().IsRegular() {
 		// Its size doesn't say where it ends. Reading a directory fails here;
 		// one whose size reads as 0 would otherwise pass as an empty file.
 		b, err := io.ReadAll(f)
-		if err != nil {
-			return last, false, false, err
+		if err == nil {
+			fn(b)
 		}
-		last, future, ok = lastUsageLine(b, clock(), dated)
-		return last, future, ok, nil
+		return err
 	}
 	for size := int64(transcriptTailBytes); ; size *= 4 {
 		off := max(info.Size()-size, 0)
 		b := make([]byte, info.Size()-off)
 		n, err := f.ReadAt(b, off)
 		if err != nil && !errors.Is(err, io.EOF) { // EOF: the file shrank since Stat
-			return last, false, false, err
+			return err
 		}
 		b = b[:n]
 		if off > 0 {
 			// The first line is most likely cut; the next, larger part has it whole.
 			_, b, _ = bytes.Cut(b, []byte("\n"))
 		}
-		if last, future, ok = lastUsageLine(b, clock(), dated); ok || off == 0 {
-			return last, future, ok, nil
+		if fn(b) || off == 0 {
+			return nil
 		}
 	}
 }
