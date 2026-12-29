@@ -225,6 +225,7 @@ func TestStatuslineMergesLimitsIntoLaterSessionsRow(t *testing.T) {
 		{name: "the redraw on an API key", envB: "ANTHROPIC_API_KEY", a: map[string]float64{seven: 50}, want: map[string]float64{schema.WindowWeekly: 50}, untouched: true},
 		{name: "a on an API key", envA: "ANTHROPIC_API_KEY", b: map[string]float64{seven: 40}, want: map[string]float64{}, untouched: true},
 		{name: "a on Bedrock", envA: "CLAUDE_CODE_USE_BEDROCK", b: map[string]float64{seven: 40}, want: map[string]float64{}, untouched: true},
+		{name: "a on Foundry", envA: "CLAUDE_CODE_USE_FOUNDRY", b: map[string]float64{seven: 40}, want: map[string]float64{}, untouched: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := statuslineEnv(t)

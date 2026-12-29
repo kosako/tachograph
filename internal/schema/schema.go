@@ -78,6 +78,11 @@ type Tool struct {
 	// late as any. Only the snapshot keeps it, to tell which of two sessions'
 	// rows to hold (#596).
 	SessionActiveAt time.Time `json:"-"`
+
+	// KeyOnly is set on a Claude Code row whose backend is api for no reason but
+	// ANTHROPIC_API_KEY, which may be there for another tool: until its session
+	// has a response, it can be a subscription's as well (#625).
+	KeyOnly bool `json:"-"`
 }
 
 // Daily holds today's aggregate usage across every session of a tool. Tokens

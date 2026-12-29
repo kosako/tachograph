@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kosako/tachograph/internal/schema"
+	"github.com/kosako/tachograph/internal/testhome"
 )
 
 func noEnv(string) string { return "" }
@@ -205,26 +207,98 @@ func TestFromStatuslineBedrockDegradesLimits(t *testing.T) {
 	}
 }
 
-// Vertex has no subscription windows either: its env wins over an ambient
-// ANTHROPIC_API_KEY and over a payload that carries rate_limits, and the
-// limits are dropped as on Bedrock (#445).
-func TestFromStatuslineVertexDegradesLimits(t *testing.T) {
+// envOf is an environment of vars alone.
+func envOf(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+// No provider has subscription windows: its variable wins over an ambient
+// ANTHROPIC_API_KEY and over a payload that carries rate_limits, and the limits
+// are dropped as on Bedrock (#445, #598). That holds for those that read as api
+// too, though a key's api gives way to such a payload.
+func TestFromStatuslineProvidersDegradeLimits(t *testing.T) {
 	input, _ := os.ReadFile("testdata/statusline_input.json")
-	env := func(k string) string {
-		switch k {
-		case "CLAUDE_CODE_USE_VERTEX":
-			return "1"
-		case "ANTHROPIC_API_KEY":
-			return "sk-test"
+	for name, want := range map[string]string{
+		"CLAUDE_CODE_USE_BEDROCK":                schema.BackendBedrock,
+		"CLAUDE_CODE_USE_MANTLE":                 schema.BackendBedrock,
+		"CLAUDE_CODE_USE_VERTEX":                 schema.BackendVertex,
+		"CLAUDE_CODE_USE_FOUNDRY":                schema.BackendAPI,
+		"CLAUDE_CODE_USE_ANTHROPIC_AWS":          schema.BackendAPI,
+		"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD": schema.BackendAPI,
+	} {
+		env := envOf(map[string]string{name: "1", "ANTHROPIC_API_KEY": "sk-test"})
+		got := Collect(Options{Root: "testdata/clauderoot", StatuslineInput: input, Getenv: env})
+		if got.Backend != want || got.KeyOnly || got.Limits != nil {
+			t.Errorf("%s: backend = %q (key only: %v), limits = %+v, want %q without limits", name, got.Backend, got.KeyOnly, got.Limits, want)
 		}
-		return ""
+		got = Collect(Options{Root: "testdata/clauderoot", Getenv: env})
+		if got.Backend != want || got.KeyOnly {
+			t.Errorf("%s, from the transcripts: backend = %q (key only: %v), want %q", name, got.Backend, got.KeyOnly, want)
+		}
 	}
-	got := Collect(Options{Root: "testdata/clauderoot", StatuslineInput: input, Getenv: env})
-	if got.Backend != schema.BackendVertex {
-		t.Errorf("Backend = %q, want vertex", got.Backend)
+}
+
+// With several providers on, the backend is that of the one Claude Code takes:
+// `claude auth status` (2.1.358) reports, of any two, the one earlier here.
+func TestDetectBackendProviderOrder(t *testing.T) {
+	order := []struct{ env, backend string }{
+		{"CLAUDE_CODE_USE_BEDROCK", "bedrock"},
+		{"CLAUDE_CODE_USE_FOUNDRY", "api"},
+		{"CLAUDE_CODE_USE_ANTHROPIC_AWS", "api"},
+		{"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "api"},
+		{"CLAUDE_CODE_USE_MANTLE", "bedrock"},
+		{"CLAUDE_CODE_USE_VERTEX", "vertex"},
 	}
-	if got.Limits != nil {
-		t.Errorf("Limits = %+v, want null on vertex", got.Limits)
+	for i, first := range order {
+		all := map[string]string{first.env: "1"}
+		for _, other := range order[i+1:] {
+			all[other.env] = "1"
+			if got, _ := detectBackend(envOf(map[string]string{first.env: "1", other.env: "1"})); got != first.backend {
+				t.Errorf("%s and %s: backend = %q, want %q", first.env, other.env, got, first.backend)
+			}
+		}
+		if got, _ := detectBackend(envOf(all)); got != first.backend {
+			t.Errorf("%s and all after it: backend = %q, want %q", first.env, got, first.backend)
+		}
+	}
+}
+
+// A provider's variable is read as Claude Code reads it: on for these values
+// only (what `claude auth status`, 2.1.358, makes of each; #598). The key isn't
+// a switch, so what turns one off, "no" say, is a key like any other.
+func TestDetectBackendValues(t *testing.T) {
+	for _, c := range []struct {
+		values   []string
+		provider string
+		key      string
+	}{
+		{[]string{"1", "true", "TRUE", "yes", "Yes", "on", "ON", " 1 ", "\t1\n"}, schema.BackendBedrock, schema.BackendAPI},
+		{[]string{"no", "NO", "off", "Off", "False", " no ", "2", "enabled", "y", "t"}, schema.BackendSubscription, schema.BackendAPI},
+		{[]string{"", "0", "false"}, schema.BackendSubscription, schema.BackendSubscription},
+	} {
+		for _, v := range c.values {
+			if got, keyOnly := detectBackend(envOf(map[string]string{"CLAUDE_CODE_USE_BEDROCK": v})); got != c.provider || keyOnly {
+				t.Errorf("CLAUDE_CODE_USE_BEDROCK=%q: backend = %q (key only: %v), want %q", v, got, keyOnly, c.provider)
+			}
+			if got, keyOnly := detectBackend(envOf(map[string]string{"ANTHROPIC_API_KEY": v})); got != c.key || keyOnly != (c.key == schema.BackendAPI) {
+				t.Errorf("ANTHROPIC_API_KEY=%q: backend = %q (key only: %v), want %q", v, got, keyOnly, c.key)
+			}
+		}
+	}
+}
+
+// The other packages' tests clear the variables testhome lists: a provider left
+// out of it would change their rows on a machine that uses it.
+func TestTesthomeListsBackendEnv(t *testing.T) {
+	want := []string{"ANTHROPIC_API_KEY"}
+	for _, p := range providers {
+		want = append(want, p.env)
+	}
+	got := slices.Clone(testhome.ClaudeBackendEnv)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("testhome.ClaudeBackendEnv = %q, want %q", got, want)
 	}
 }
 

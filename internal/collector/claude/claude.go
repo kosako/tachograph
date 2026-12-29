@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/kosako/tachograph/internal/agentpath"
@@ -60,32 +61,55 @@ func errTool(code, msg string) schema.Tool {
 	return t
 }
 
-// detectBackend distinguishes the auth backend from process environment.
-func detectBackend(getenv func(string) string) string {
-	switch {
-	case truthy(getenv("CLAUDE_CODE_USE_BEDROCK")):
-		return schema.BackendBedrock
-	case truthy(getenv("CLAUDE_CODE_USE_VERTEX")):
-		return schema.BackendVertex
-	case truthy(getenv("ANTHROPIC_API_KEY")):
-		return schema.BackendAPI
-	}
-	return schema.BackendSubscription
+// providers are the variables that point Claude Code at a provider other than
+// Anthropic's own service, none of which has subscription windows, and the
+// backend each reads as: Mantle is an endpoint of Bedrock's, and those without
+// a value of their own are api. With several on, Claude Code takes the first in
+// this order (what `claude auth status` reports, 2.1.358; #598).
+var providers = []struct{ env, backend string }{
+	{"CLAUDE_CODE_USE_BEDROCK", schema.BackendBedrock},
+	{"CLAUDE_CODE_USE_FOUNDRY", schema.BackendAPI},                // Microsoft Foundry
+	{"CLAUDE_CODE_USE_ANTHROPIC_AWS", schema.BackendAPI},          // Claude Platform on AWS
+	{"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", schema.BackendAPI}, // Claude Models on Google Cloud
+	{"CLAUDE_CODE_USE_MANTLE", schema.BackendBedrock},
+	{"CLAUDE_CODE_USE_VERTEX", schema.BackendVertex},
 }
 
-func truthy(v string) bool {
-	return v != "" && v != "0" && v != "false"
+// detectBackend distinguishes the auth backend from process environment.
+// keyOnly reports that it is api for ANTHROPIC_API_KEY alone, which may be there
+// for another tool (schema.Tool.KeyOnly).
+func detectBackend(getenv func(string) string) (backend string, keyOnly bool) {
+	for _, p := range providers {
+		if turnedOn(getenv(p.env)) {
+			return p.backend, false
+		}
+	}
+	// A key is no switch: any value but these is one.
+	if key := getenv("ANTHROPIC_API_KEY"); key != "" && key != "0" && key != "false" {
+		return schema.BackendAPI, true
+	}
+	return schema.BackendSubscription, false
+}
+
+// turnedOn reads a switch as Claude Code does: these values turn it on, in any
+// casing, and any other leaves it off, "no" and "2" alike (#598).
+func turnedOn(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // backendFromStatusline lets Claude Code's live payload override an ambient
-// ANTHROPIC_API_KEY from other tools. Explicit Bedrock/Vertex env still wins:
-// those backends do not expose subscription windows.
-func backendFromStatusline(getenv func(string) string, rl *statuslineRateLimits) string {
-	backend := detectBackend(getenv)
-	if backend == schema.BackendAPI && hasRateLimitWindow(rl) {
-		return schema.BackendSubscription
+// ANTHROPIC_API_KEY from other tools. A provider's variable still wins: none of
+// them exposes subscription windows.
+func backendFromStatusline(getenv func(string) string, rl *statuslineRateLimits) (backend string, keyOnly bool) {
+	backend, keyOnly = detectBackend(getenv)
+	if keyOnly && hasRateLimitWindow(rl) {
+		return schema.BackendSubscription, false
 	}
-	return backend
+	return backend, keyOnly
 }
 
 func hasRateLimitWindow(rl *statuslineRateLimits) bool {
@@ -150,11 +174,8 @@ func fromStatusline(opts Options) schema.Tool {
 	if err := json.Unmarshal(opts.StatuslineInput, &in); err != nil {
 		return errTool("statusline_parse", err.Error())
 	}
-	t := schema.Tool{
-		Tool:      schema.ToolClaudeCode,
-		Available: true,
-		Backend:   backendFromStatusline(opts.Getenv, in.RateLimits),
-	}
+	t := schema.Tool{Tool: schema.ToolClaudeCode, Available: true}
+	t.Backend, t.KeyOnly = backendFromStatusline(opts.Getenv, in.RateLimits)
 	collected := opts.Now.Local().Format(time.RFC3339)
 	t.CollectedAt = &collected // stdin data is live by definition
 
@@ -410,11 +431,8 @@ func fromTranscripts(opts Options) schema.Tool {
 		return errTool("no_usage", "no assistant usage entries in recent transcripts")
 	}
 
-	t := schema.Tool{
-		Tool:      schema.ToolClaudeCode,
-		Available: true,
-		Backend:   detectBackend(opts.Getenv),
-	}
+	t := schema.Tool{Tool: schema.ToolClaudeCode, Available: true}
+	t.Backend, t.KeyOnly = detectBackend(opts.Getenv)
 	sess := &schema.Session{}
 	sess.TranscriptPath = &path
 	t.Fallback = &schema.Fallback{} // session_tokens is core.AddSessionTree's to fill

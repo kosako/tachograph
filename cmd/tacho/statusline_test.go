@@ -18,6 +18,7 @@ import (
 	"github.com/kosako/tachograph/internal/core"
 	"github.com/kosako/tachograph/internal/render"
 	"github.com/kosako/tachograph/internal/schema"
+	"github.com/kosako/tachograph/internal/testhome"
 )
 
 func TestRunStatuslineUsesLiveInputAndPreservesDaily(t *testing.T) {
@@ -488,7 +489,7 @@ func subscriptionStatuslineEnv(t *testing.T) string {
 	t.Helper()
 	t.Setenv("TACHO_CACHE_DIR", t.TempDir())
 	t.Setenv("TACHO_CONFIG_DIR", t.TempDir())
-	for _, k := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_API_KEY"} {
+	for _, k := range testhome.ClaudeBackendEnv {
 		t.Setenv(k, "")
 	}
 	t.Setenv("CODEX_HOME", t.TempDir())

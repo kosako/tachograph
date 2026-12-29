@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kosako/tachograph/internal/schema"
+	"github.com/kosako/tachograph/internal/testhome"
 )
 
 // fixtureSessionTokens is the claudeRoot fixture's main transcript total:
@@ -80,7 +81,7 @@ func TestStatusWidensSessionTokensToTree(t *testing.T) {
 
 func clearClaudeBackendEnvCore(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_API_KEY"} {
+	for _, k := range testhome.ClaudeBackendEnv {
 		t.Setenv(k, "")
 	}
 }

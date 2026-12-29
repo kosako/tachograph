@@ -9,6 +9,19 @@ import (
 	"testing"
 )
 
+// ClaudeBackendEnv are the variables the Claude Code row's backend is read from.
+// A test that reads one clears them first: set in the developer's shell, they
+// would turn a subscription's row into another's.
+var ClaudeBackendEnv = []string{
+	"CLAUDE_CODE_USE_BEDROCK",
+	"CLAUDE_CODE_USE_FOUNDRY",
+	"CLAUDE_CODE_USE_ANTHROPIC_AWS",
+	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+	"CLAUDE_CODE_USE_MANTLE",
+	"CLAUDE_CODE_USE_VERTEX",
+	"ANTHROPIC_API_KEY",
+}
+
 // Run runs m with a throwaway home and exits with its code. Call it as the
 // whole of TestMain:
 //
