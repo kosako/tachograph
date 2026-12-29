@@ -8,6 +8,7 @@ import (
 
 	"github.com/kosako/tachograph/internal/cache"
 	"github.com/kosako/tachograph/internal/schema"
+	"github.com/kosako/tachograph/internal/testhome"
 )
 
 // The claudeRoot fixture's newest transcript entry is at 2026-06-12T12:01:30Z
@@ -16,7 +17,7 @@ const fixtureTranscriptAt = "2026-06-12T12:01:30Z"
 
 func clearClaudeBackendEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_API_KEY"} {
+	for _, k := range testhome.ClaudeBackendEnv {
 		t.Setenv(k, "")
 	}
 }

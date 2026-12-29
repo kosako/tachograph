@@ -22,6 +22,7 @@ var fuzzEnvs = []map[string]string{
 	{"ANTHROPIC_API_KEY": "sk-test"},
 	{"CLAUDE_CODE_USE_BEDROCK": "1"},
 	{"CLAUDE_CODE_USE_VERTEX": "1", "ANTHROPIC_API_KEY": "sk-test"},
+	{"CLAUDE_CODE_USE_FOUNDRY": "1", "ANTHROPIC_API_KEY": "sk-test"},
 }
 
 func FuzzStatusline(f *testing.F) {

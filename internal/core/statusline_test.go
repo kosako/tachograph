@@ -76,9 +76,10 @@ func snapshotUsed(t *testing.T, now time.Time, root string) map[string]float64 {
 // With ANTHROPIC_API_KEY set (for another tool, say), a payload without
 // rate_limits reads as api, but before the session's first response it may as
 // well be a subscription's: it leaves the snapshot, and its windows, alone.
-// Once there is a response, the row is saved as the API session it is. Bedrock
-// and Vertex don't depend on the payload, nor does a subscription without the
-// key, which carries the windows over (#625).
+// Once there is a response, the row is saved as the API session it is. The
+// providers' variables don't depend on the payload, those that read as api
+// included (#598), nor does a subscription without the key, which carries the
+// windows over (#625).
 func TestStatuslineKeepsSnapshotUntilAPISessionResponds(t *testing.T) {
 	const (
 		awaiting   = `{"context_window_size":200000,"used_percentage":null,"current_usage":null}`
@@ -104,6 +105,9 @@ func TestStatuslineKeepsSnapshotUntilAPISessionResponds(t *testing.T) {
 		{"api key, rate limits before the first response", "ANTHROPIC_API_KEY", awaiting, withWindow, schema.BackendSubscription, "new", 95},
 		{"bedrock, before the first response", "CLAUDE_CODE_USE_BEDROCK", awaiting, "", schema.BackendBedrock, "new", 0},
 		{"vertex, before the first response", "CLAUDE_CODE_USE_VERTEX", awaiting, "", schema.BackendVertex, "new", 0},
+		{"foundry, before the first response", "CLAUDE_CODE_USE_FOUNDRY", awaiting, "", schema.BackendAPI, "new", 0},
+		{"foundry, rate limits before the first response", "CLAUDE_CODE_USE_FOUNDRY", awaiting, withWindow, schema.BackendAPI, "new", 0},
+		{"mantle, before the first response", "CLAUDE_CODE_USE_MANTLE", awaiting, "", schema.BackendBedrock, "new", 0},
 		{"no key, before the first response", "", awaiting, "", schema.BackendSubscription, "new", 92},
 	} {
 		t.Run(c.name, func(t *testing.T) {
