@@ -392,8 +392,10 @@ function stepScript(workflow, key) {
   const yml = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", workflow), "utf8");
   const steps = yml.split(/^      - /m).filter((s) => key.test(s));
   assert.strictEqual(steps.length, 1, `${workflow}: steps matching ${key}`);
-  const [, body] = /^        run: \|\n((?: {10}.*\n|\n)+)/m.exec(steps[0]);
-  return body.replace(/^ {10}/gm, "");
+  // A line of spaces alone is part of the script, however few they are.
+  const [, body] = /^        run: \|\n((?: {10}.*\n| *\n)+)/m.exec(steps[0]);
+  assert.match(body, /\S/, `${workflow}: an empty script for ${key}`);
+  return body.replace(/^ {1,10}/gm, "");
 }
 
 // runStep runs a step's script as GitHub runs it.
