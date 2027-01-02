@@ -476,12 +476,15 @@ func TestRenderSettingsChecksOneOfEach(t *testing.T) {
 	now := time.Now()
 	s := schema.Status{Tools: []schema.Tool{tool(schema.ToolClaudeCode, false, 24, 41)}}
 	groups := map[string]map[string]string{ // the config key, its values, and their labels
-		"menubar.style":  {config.StyleMeter: "メーター", config.StyleNumber: "数字"},
-		"menubar.metric": {},
+		"menubar.style": {config.StyleMeter: "メーター", config.StyleNumber: "数字"},
+		"menubar.metric": {
+			render.MetricLimit5h: "5h limit", render.MetricLimitWeekly: "weekly limit",
+			render.MetricCost: "cost", render.MetricTokens: "tokens",
+		},
 		"limits.display": {string(render.LimitRemaining): "残量", string(render.LimitUsed): "使用率"},
 	}
-	for _, m := range render.MenubarMetrics {
-		groups["menubar.metric"][m] = render.MetricLabel(m)
+	if n := len(groups["menubar.metric"]); n != len(render.MenubarMetrics) {
+		t.Errorf("%d metrics here, tacho has %d", n, len(render.MenubarMetrics))
 	}
 	for key, options := range groups {
 		for picked := range options {
