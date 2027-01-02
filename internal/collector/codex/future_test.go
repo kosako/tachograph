@@ -143,6 +143,51 @@ func TestCollectReadingsFromTheFuture(t *testing.T) {
 	}
 }
 
+// The model and the directory are of the turn the usage is of. A turn from the
+// future that began after a usage that isn't from it is a later one's (#700).
+func TestCollectTurnOfTheReading(t *testing.T) {
+	now := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
+	const ahead = 48 * time.Hour
+	ts := func(d time.Duration) string { return now.Add(d).Format("2006-01-02T15:04:05.000Z") }
+	before := ctxLine(ts(-2*time.Minute), "gpt-before", "/before")
+	after := ctxLine(ts(ahead), "gpt-ahead", "/ahead")
+	undated := ctxLine("", "gpt-undated", "/undated")
+	usage := func(d time.Duration, total int64) string { return tcLine(ts(d), total) }
+	output := strings.TrimSuffix(strings.Repeat(`{"timestamp":"`+ts(-time.Minute)+`","type":"response_item","payload":{"text":"`+strings.Repeat("x", 1000)+`"}}`+"\n", tailBytes/1000+1), "\n")
+	for _, c := range []struct {
+		name  string
+		lines []string
+		model string
+		total int64
+	}{
+		{"a later turn from the future, with its usage", []string{before, usage(-time.Minute, 90), after, usage(ahead, 40)}, "before", 90},
+		{"a later turn from the future, without", []string{before, usage(-time.Minute, 90), after}, "before", 90},
+		{"two later turns from the future", []string{before, usage(-time.Minute, 90), ctxLine(ts(ahead-time.Hour), "gpt-x", "/x"), usage(ahead-time.Hour, 30), after}, "before", 90},
+		{"the usage's own turn from the future", []string{before, usage(-2*time.Minute, 80), after, usage(-time.Minute, 90)}, "ahead", 90},
+		{"all from the future", []string{ctxLine(ts(ahead-time.Hour), "gpt-x", "/x"), usage(ahead-time.Hour, 30), after, usage(ahead, 40)}, "ahead", 40},
+		{"the usage from the future, an earlier turn not", []string{before, after, usage(ahead, 40)}, "ahead", 40},
+		{"no turn but a later one from the future", []string{usage(-time.Minute, 90), after}, "ahead", 90},
+		{"a later turn not from the future", []string{after, usage(-2*time.Minute, 90), ctxLine(ts(-time.Minute), "gpt-before", "/before")}, "before", 90},
+		{"a later turn without a time", []string{before, usage(-time.Minute, 90), undated}, "undated", 90}, // not known to be from the future
+		{"the usage's turn out of the tail", []string{before, output, usage(-time.Minute, 90), after}, "before", 90},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root, day := bucketDay(t)
+			writeRollout(t, day, "rollout-2026-09-26T10-00-00-019e5933-2289-7e72-88fd-000000000000.jsonl", strings.Join(c.lines, "\n"), now)
+			got := Collect(Options{Root: root, Now: now})
+			if got.Session == nil || got.Session.Tokens == nil || got.Session.Tokens.Total != c.total {
+				t.Fatalf("Session = %+v, want %d tokens", got.Session, c.total)
+			}
+			if got.Model == nil || got.Model.ID != "gpt-"+c.model {
+				t.Errorf("Model = %+v, want gpt-%s", got.Model, c.model)
+			}
+			if got.Session.CWD == nil || *got.Session.CWD != "/"+c.model {
+				t.Errorf("CWD = %v, want /%s", got.Session.CWD, c.model)
+			}
+		})
+	}
+}
+
 // Rollouts from the future are read no further than others are: all of them
 // would be read whole otherwise, on every run, until the clock caught up (#601).
 func TestCollectFutureReadingsBoundTheReading(t *testing.T) {

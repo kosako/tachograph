@@ -109,6 +109,10 @@ func (r *reading) supersedes(cur *reading) bool {
 type latest struct {
 	tc   *reading // usable: the session's
 	turn *TurnContext
+	// later is the latest turn when that is from the future and tc, which isn't,
+	// was written before it: tc is of an earlier turn, and later stands in only
+	// when that one isn't found (#700).
+	later *TurnContext
 	// account is the account's limits (AccountLimits), whose plan and credits
 	// are shown, and windows the account's limits that hold a window. They are
 	// one token_count but for the moments when Codex writes one with a plan and
@@ -330,6 +334,9 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		}
 		found, _ = lastEvents(lines, clock())
 	}
+	if found.turn == nil {
+		found.turn = found.later
+	}
 	return found, nil
 }
 
@@ -422,7 +429,8 @@ func allLines(path string) ([][]byte, error) {
 // limitsFloor: older limits would be discarded anyway, and a session without
 // limits (API-key use) must not be parsed back to its start. A token_count
 // from the future at read, the time lines were read at, stands in only for a
-// kind they hold no other of (#601).
+// kind they hold no other of (#601). A turn from the future that began after the
+// session's token_count, when that isn't from it, goes to later, not turn (#700).
 //
 // future reports whether lines themselves are from the future: the session's
 // token_count found is or, without one, every line that is dated.
@@ -459,11 +467,21 @@ func lastEvents(lines [][]byte, read time.Time) (found latest, future bool) {
 			}
 		}
 		if found.turn == nil {
-			found.turn = ev.TurnContext()
+			if turn := ev.TurnContext(); turn != nil {
+				ts, _ := time.Parse(time.RFC3339Nano, ev.Timestamp) // zero, not from the future, when it doesn't parse
+				if found.tc != nil || !schema.FromFuture(ts, read) {
+					found.turn = turn
+				} else if found.later == nil {
+					found.later = turn
+				}
+			}
 		}
 		if found.tc != nil && found.windows != nil && found.turn != nil {
 			break // and the account's, no older than its windows
 		}
+	}
+	if found.tc == nil && found.later != nil {
+		found.turn = found.later // the token_count to show is from the future too
 	}
 	for _, r := range []*reading{ahead.tc, ahead.account, ahead.windows} {
 		if r != nil {
