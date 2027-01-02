@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"slices"
 	"testing"
@@ -167,8 +168,8 @@ func TestStatusJSON(t *testing.T) {
 	}
 }
 
-// Every view lists the windows in this order; the collectors and the merge of
-// the snapshots all sort with SortLimits (#704).
+// Every view lists the windows in this order; the Codex collector and the merge
+// of Claude's snapshot with the payload sort with SortLimits (#704).
 func TestSortLimits(t *testing.T) {
 	limit := func(name string, mins int) Limit {
 		l := Limit{Window: name}
@@ -178,7 +179,7 @@ func TestSortLimits(t *testing.T) {
 		return l
 	}
 	got := []Limit{
-		limit("unknown-1", 0), limit("weekly-1", 10080), limit("five_hour", 300),
+		limit("unknown-1", 0), limit("longest", math.MaxInt), limit("weekly-1", 10080), limit("five_hour", 300),
 		limit("unknown-2", 0), limit("weekly-2", 10080), limit("monthly", 43200),
 	}
 	SortLimits(got)
@@ -186,7 +187,7 @@ func TestSortLimits(t *testing.T) {
 	for _, l := range got {
 		names = append(names, l.Window)
 	}
-	if want := []string{"five_hour", "weekly-1", "weekly-2", "monthly", "unknown-1", "unknown-2"}; !slices.Equal(names, want) {
+	if want := []string{"five_hour", "weekly-1", "weekly-2", "monthly", "longest", "unknown-1", "unknown-2"}; !slices.Equal(names, want) {
 		t.Errorf("SortLimits = %v, want %v", names, want)
 	}
 }
