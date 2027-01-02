@@ -52,6 +52,9 @@ type RolloutFile struct {
 	Path string
 	Day  string
 	Mod  time.Time
+	// passedOver is set when ListAllRollouts found something else in place of
+	// Day, its month, or its year, like a link to a directory, and left it out.
+	passedOver bool
 }
 
 // compressedExt is what Codex adds to a rollout's name when it compresses it
@@ -77,7 +80,8 @@ func (f RolloutFile) Name() string {
 // places are the paths at which the rollout can be: Codex can compress or
 // archive it, or undo either, at any time. The plain file goes before the
 // compressed one wherever they are, as in ListAllRollouts. A file whose name
-// doesn't tell its day is never archived (archivedFrom).
+// doesn't tell its day is never archived (archivedFrom). What the listing
+// passed over holds no rollout: behind a link there can be an old copy (#640).
 func (f RolloutFile) places() []string {
 	name := f.Name()
 	sessions := filepath.Join(f.Day, "..", "..", "..")
@@ -85,6 +89,9 @@ func (f RolloutFile) places() []string {
 		return []string{name, name + compressedExt}
 	}
 	archived := filepath.Join(ArchivedDir(filepath.Dir(sessions)), filepath.Base(name))
+	if f.passedOver {
+		return []string{archived, archived + compressedExt}
+	}
 	return []string{name, archived, name + compressedExt, archived + compressedExt}
 }
 
@@ -223,7 +230,7 @@ func (f RolloutFile) find(try func(path string) error) (string, error) {
 // while daily takes any gap as unknown totals (#187).
 func ListRollouts(sessions string) (files []RolloutFile, err error) {
 	var failed firstError
-	walkDays(sessions, failed.add, func(day string, entries []fs.DirEntry) {
+	walkDays(sessions, failed.add, func(string) {}, func(day string, entries []fs.DirEntry) {
 		for _, e := range entries {
 			if filepath.Ext(e.Name()) != ".jsonl" {
 				continue
@@ -236,7 +243,7 @@ func ListRollouts(sessions string) (files []RolloutFile, err error) {
 			} else {
 				mod = info.ModTime()
 			}
-			files = append(files, RolloutFile{filepath.Join(day, e.Name()), day, mod})
+			files = append(files, RolloutFile{Path: filepath.Join(day, e.Name()), Day: day, Mod: mod})
 		}
 	})
 	return files, failed.err
@@ -253,12 +260,15 @@ func ListRollouts(sessions string) (files []RolloutFile, err error) {
 // be a directory with such a name, which the caller is to leave out.
 func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err error) {
 	var failed firstError
-	index := map[string]int{} // into files, by Name
+	index := map[string]int{}       // into files, by Name
+	passedOver := map[string]bool{} // what isn't a directory, in place of a year, a month, or a day
 	add := func(dir string, e fs.DirEntry, day string) {
 		if filepath.Ext(strings.TrimSuffix(e.Name(), compressedExt)) != ".jsonl" {
 			return
 		}
 		f := RolloutFile{Path: filepath.Join(dir, e.Name()), Day: day}
+		month := filepath.Dir(day)
+		f.passedOver = passedOver[day] || passedOver[month] || passedOver[filepath.Dir(month)]
 		name := f.Name()
 		i, listed := index[name]
 		if listed && (f.Compressed() || !files[i].Compressed()) {
@@ -295,7 +305,8 @@ func ListAllRollouts(root string, statCompressed bool) (files []RolloutFile, err
 	// Before the sessions and after: a rollout taken out of the archive while
 	// they are listed is found the first time, and one archived the second.
 	before := listArchived()
-	walkDays(sessions, failed.add, func(day string, entries []fs.DirEntry) {
+	pass := func(path string) { passedOver[path] = true }
+	walkDays(sessions, failed.add, pass, func(day string, entries []fs.DirEntry) {
 		for _, e := range entries {
 			add(day, e, day)
 		}
@@ -344,24 +355,26 @@ func (f *firstError) add(err error) {
 }
 
 // walkDays calls fn with every day directory under sessions and its entries.
-// What can't be listed goes to fail.
+// What can't be listed goes to fail, and what is left out to pass.
 //
 // sessions, like the archive, can be a link to where the rollouts are. Below
 // it links aren't followed, as Codex's own walk doesn't, and are no failure: a
 // year linked away, or whose link leads nowhere by now, is left out like
 // anything else that isn't Codex's layout, and the rest counts.
-func walkDays(sessions string, fail func(error), fn func(day string, entries []fs.DirEntry)) {
+func walkDays(sessions string, fail func(error), pass func(path string), fn func(day string, entries []fs.DirEntry)) {
 	years, err := listDir(sessions, readDir)
 	if err != nil {
 		fail(err)
 		return
 	}
 	for _, y := range years {
+		year := filepath.Join(sessions, y.Name())
 		if !y.IsDir() {
+			pass(year)
 			continue
 		}
-		for _, month := range subdirs(filepath.Join(sessions, y.Name()), fail) {
-			for _, day := range subdirs(month, fail) {
+		for _, month := range subdirs(year, fail, pass) {
+			for _, day := range subdirs(month, fail, pass) {
 				entries, err := readRollouts(day)
 				if err != nil {
 					fail(err)
@@ -425,10 +438,10 @@ func (e nameEntry) Type() fs.FileMode {
 	return info.Mode().Type()
 }
 
-// subdirs lists dir's immediate subdirectories in name order. A directory
-// that can't be listed goes to fail and yields none — not the part ReadDir
-// read before failing.
-func subdirs(dir string, fail func(error)) []string {
+// subdirs lists dir's immediate subdirectories in name order. Its other
+// entries go to pass. A directory that can't be listed goes to fail and yields
+// none — not the part ReadDir read before failing.
+func subdirs(dir string, fail func(error), pass func(path string)) []string {
 	entries, err := readDir(dir)
 	if err != nil {
 		fail(err)
@@ -436,8 +449,10 @@ func subdirs(dir string, fail func(error)) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, filepath.Join(dir, e.Name()))
+		if path := filepath.Join(dir, e.Name()); e.IsDir() {
+			out = append(out, path)
+		} else {
+			pass(path)
 		}
 	}
 	return out
