@@ -294,8 +294,9 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		return found.turn == nil && found.tc.supersedes(session)
 	}
 	// A tail that misses either event says nothing of the limits before it, even
-	// once the event has been found further back.
-	partial := found.tc == nil || found.turn == nil
+	// once the event has been found further back. A turn from the future is one
+	// all the same here: the tail reaches back past it to the token_count (#700).
+	partial := found.tc == nil || found.turn == nil && found.later == nil
 	widen := func() bool {
 		missing, floor := found.windows == nil, cutoff
 		if session.current() || found.tc.current() { // no use for windows from the future
@@ -325,7 +326,7 @@ func sessionEvents(path string, clock func() time.Time, session *reading, cutoff
 		}
 		found, ahead = lastEvents(lines, clock())
 	}
-	if scan() {
+	if !whole && scan() {
 		if rereadHook != nil {
 			rereadHook(-1)
 		}

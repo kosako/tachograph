@@ -143,8 +143,9 @@ func TestCollectReadingsFromTheFuture(t *testing.T) {
 	}
 }
 
-// The model and the directory are of the turn the usage is of. A turn from the
-// future that began after a usage that isn't from it is a later one's (#700).
+// The model and the directory are the latest turn's, but for a turn from the
+// future that began after a usage that isn't from it: that one is shown only
+// when the rollout holds no other (#700).
 func TestCollectTurnOfTheReading(t *testing.T) {
 	now := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
 	const ahead = 48 * time.Hour
@@ -245,6 +246,9 @@ func TestCollectFutureReadingsBoundTheReading(t *testing.T) {
 		{"one that is not, back to lines from the future in the tail", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + output(ahead) + turn(-time.Minute)}, ahead, []int64{all}, 90, 90},
 		{"one that is not, no line in the tail", []string{latest, turn(-2*time.Hour) + limits(-time.Hour, 90) + long(-time.Minute)}, ahead, []int64{all}, 90, 90},
 		{"usage from the future, a line that is not after it", []string{turn(-time.Minute) + usage(-time.Minute, 95), limits(-time.Hour, 90) + output(ahead-2*time.Hour) + usage(ahead-time.Hour, 30) + turn(-time.Minute)}, 0, nil, 95, -1},
+		{"a later turn from the future, the usage's out of the tail", []string{turn(-2*time.Hour) + output(-time.Hour) + limits(-time.Minute, 90) + turn(ahead)}, 0, []int64{all}, 90, 90},
+		{"a later turn from the future, of an older one without limits", []string{turn(-time.Minute) + tcLine(ts(-time.Minute), 95) + "\n", turn(-4*time.Minute) + output(-3*time.Minute) + tcLine(ts(-2*time.Minute), 30) + "\n" + turn(ahead)}, ahead, nil, 95, -1},
+		{"no turn but a later one from the future, in a file read whole", []string{usage(-time.Minute, 90) + turn(ahead)}, 0, nil, 90, -1},
 		{"one last written today", []string{latest, turn(-time.Hour) + limits(-time.Hour, 90) + output(-time.Minute)}, -time.Minute, []int64{all}, 90, 90},
 	} {
 		t.Run(c.name, func(t *testing.T) {
