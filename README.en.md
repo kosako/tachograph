@@ -152,7 +152,10 @@ Follow these steps in order so Claude Code and SwiftBar don't try to run
    `tacho`. To restore your previous `statusLine`, copy just that entry from
    `settings.json.bak` in the same folder. The backup contains all your
    settings from just before tacho first wrote the file. Restoring the
-   entire file would erase any settings you added since then.
+   entire file would erase any settings you added since then. If running
+   `tacho setup claude --write` again left more backups
+   (`settings.json.<time>.bak`), copy from the one that holds the
+   `statusLine` you want back.
 2. If you use SwiftBar, delete `tacho.30s.sh` from your plugin folder (or
    the file under its new name if you renamed it).
 3. If you also want to remove your settings, run `tacho config path` first
@@ -289,10 +292,11 @@ sessions open, an idle one redrawing its status line doesn't replace them until
 then). While you use Claude outside the status line (IDE, desktop, `claude -p`),
 the snapshot is still shown until it goes stale; after that a fresher transcript
 supplies the model and session instead, and only the limit windows that haven't
-reset yet are carried over. The snapshot (and the 30-second cache) is tied to
-the config directories (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, `~/.claude` /
-`~/.codex` by default) it was observed from; a tacho run against other
-directories does not use it.
+reset yet are carried over. A session with `ANTHROPIC_API_KEY` set isn't saved
+before its first response, as it can't be told from a subscription's until then.
+The snapshot (and the 30-second cache) is tied to the config directories
+(`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, `~/.claude` / `~/.codex` by default) it was
+observed from; a tacho run against other directories does not use it.
 
 **Current limitation (freshness of Claude's limits, #331)**: the only Claude
 5h / weekly figures tacho can read are the ones Claude Code passes to the
@@ -392,7 +396,8 @@ again once the tool reports it.
   and `--`, as in `5h --`.
 - In the status line, Claude's windows include the ones an earlier call
   received: one Claude Code no longer sends stays, with its last value, until
-  its reset time.
+  its reset time, as long as both the session and the saved values are a
+  subscription's.
 
 Every `tokens` scope counts **billable tokens** (input + cache writes + cache
 reads + output), the same denominator as `cost` (since v0.5.0; before that,
@@ -402,8 +407,9 @@ session's today-only share for Codex, so it renders `--`.
 
 In the status line, `*.session.today` is counted on every draw, while
 `tokens.all` / `cost.all` come from the cache it shares with SwiftBar and
-`tacho`, which is reused for up to 30 seconds after it is saved. Claude Code
-doesn't redraw the status line while nothing happens, so those values stay on
+`tacho`, which is reused for up to 30 seconds after it is saved. While
+nothing happens, Claude Code seldom redraws the status line (it does when a
+limit resets or the prompt cache expires, for example), so those values stay on
 screen until the next draw. With both in one template, the session's share of
 today can therefore read higher than the all-session total. `daily` in
 `tacho status --json --no-cache` is the up-to-date total.

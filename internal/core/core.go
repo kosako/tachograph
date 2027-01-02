@@ -196,12 +196,12 @@ func addCodexSessionCost(t *schema.Tool, prices pricing.Table) {
 // and fallback.session_tokens then share the scope of session_today, daily,
 // and the cost Claude Code reports (#262); one pass over the tree serves
 // both. It is the only place they are counted: the collector leaves them null
-// (#375). Claude only — Codex's cumulative token_count can't be sliced to a
-// single day. No-op when there's no transcript path. When the tree total is
-// unknown (the main transcript or a nested one can't be read, or the main one
-// has no usage yet) session.tokens and fallback.session_tokens become null,
-// not a figure an earlier count left (a snapshot's): unknown is never served
-// as a stale or wrong-semantics value (#185).
+// (#375). Claude only: a Codex session's portion of today isn't counted. No-op
+// when there's no transcript path. When the tree total is unknown (the main
+// transcript or a nested one can't be read, or the main one has no usage yet)
+// session.tokens and fallback.session_tokens become null, not a figure an
+// earlier count left (a snapshot's): unknown is never served as a stale or
+// wrong-semantics value (#185).
 func AddSessionTree(t *schema.Tool, now time.Time, prices pricing.Table) {
 	if !t.Available || t.Error != nil || t.Session == nil || t.Session.TranscriptPath == nil {
 		return
