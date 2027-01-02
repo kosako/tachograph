@@ -4,8 +4,7 @@
 // limits.display is "used"). The ring is colored by usage (green/yellow/red),
 // so the output is a full-color PNG. Because a colored image can't be tinted
 // by the menu bar, the logo and track use a fixed ink that the caller picks:
-// white by default (dark or wallpaper-tinted menu bars), near-black with
-// TACHO_APPEARANCE=light.
+// white for a dark or wallpaper-tinted menu bar, near-black for a light one.
 package menubar
 
 import (
@@ -96,7 +95,7 @@ const (
 
 // PNGBase64 renders the gauges and returns a base64 PNG plus ok=false when
 // there is nothing to draw. dark picks the logo/track ink: white when true,
-// near-black when false (the caller passes false for TACHO_APPEARANCE=light);
+// near-black when false (for a light menu bar);
 // metric selects which value drives the ring as of now (see
 // render.MenubarMetric) and d whether a limit ring fills with headroom or
 // use.
