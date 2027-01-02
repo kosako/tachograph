@@ -574,11 +574,7 @@ func build(path string, from latest, now time.Time) schema.Tool {
 		// primary / secondary is the server's assignment, not a size order
 		// (the weekly window moved to primary when the 5h one was lifted in
 		// 2026-07); schema.md promises ascending window_minutes (#268).
-		// A window of unknown length goes last (#600).
-		sort.SliceStable(t.Limits, func(i, j int) bool {
-			a, b := t.Limits[i].WindowMinutes, t.Limits[j].WindowMinutes
-			return a != nil && (b == nil || *a < *b)
-		})
+		schema.SortLimits(t.Limits)
 		// The windows were observed when their token_count was written, which
 		// can be later than the usage snapshot collected_at follows (#295).
 		observed := windows.at.Local().Format(time.RFC3339)

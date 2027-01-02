@@ -50,8 +50,9 @@
     defines its Go types (keep `docs/schema.md`, the authoritative spec, in
     sync), the per-tool stale threshold and limit-window judgements
     (`ObservedStale`, `ResetPassed`) that every view and the notifications
-    share, and the one that tells a record from the future (`FromFuture`),
-    which the collectors and the cache share.
+    share, the one that tells a record from the future (`FromFuture`),
+    which the collectors and the cache share, and the order of the limit
+    windows (`SortLimits`).
   - `internal/config` owns `config.json`; `internal/cache` owns tacho's state
     in the cache dir: the short-lived status cache (`status.json`), the
     Claude snapshot, derived caches (daily history, session trees), the
