@@ -386,13 +386,19 @@ for (const [name, scenario, installed, want, error] of [
   }
 }
 
-// releaseCheck is the script of npm-install-smoke.yml's step that looks for the
-// version's release before installing it, as GitHub hands it to bash.
-function releaseCheck() {
-  const yml = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "npm-install-smoke.yml"), "utf8");
-  const step = yml.split(/^      - /m).find((s) => /^ +id: release$/m.test(s));
-  const [, body] = /^        run: \|\n((?: {10}.*\n|\n)+)/m.exec(step);
+// stepScript is the script of a workflow's step, the one step key matches, as
+// GitHub hands it to bash.
+function stepScript(workflow, key) {
+  const yml = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", workflow), "utf8");
+  const steps = yml.split(/^      - /m).filter((s) => key.test(s));
+  assert.strictEqual(steps.length, 1, `${workflow}: steps matching ${key}`);
+  const [, body] = /^        run: \|\n((?: {10}.*\n|\n)+)/m.exec(steps[0]);
   return body.replace(/^ {10}/gm, "");
+}
+
+// runStep runs a step's script as GitHub runs it.
+function runStep(script, options) {
+  return spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", script], { encoding: "utf8", ...options });
 }
 
 // The release gate waits for a release just published to have its files, for a
@@ -449,9 +455,8 @@ if [ "$answer" = dns ]; then exit 6; fi
 printf %s "$answer"
 `, 0o755);
         file("sleep", '#!/bin/bash\necho "sleep $1" >> "$LOG"\n', 0o755);
-        const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", file("step.sh", releaseCheck())], {
+        const r = runStep(file("step.sh", stepScript("npm-install-smoke.yml", /^ +id: release$/m)), {
           cwd: path.join(__dirname, ".."),
-          encoding: "utf8",
           env: {
             ...process.env,
             PATH: root + path.delimiter + process.env.PATH,
@@ -475,6 +480,58 @@ printf %s "$answer"
       }
     });
   }
+}
+
+// A release goes ahead only from a tag whose commit is on main, and stops as
+// well when that can't be told (#617). The step's script runs in a repository
+// checked out the way the release job's is: HEAD at the tag's commit, and main
+// as origin's branch (#701).
+for (const [name, head, main, status, want] of [
+  ["main's latest commit", "second", "second", 0, ""],
+  ["an earlier commit of main", "first", "second", 0, ""],
+  ["a commit that isn't on main", "branch", "second", 1, /^::error::the commit of v9\.9\.9 is not on main;/],
+  ["a commit main hasn't reached", "second", "first", 1, /^::error::the commit of v9\.9\.9 is not on main;/],
+  ["a commit when main isn't there to compare", "second", null, 1,
+    /^::error::can't tell whether the commit of v9\.9\.9 is on main \(git merge-base: exit 128\)/],
+]) {
+  test(`the release's check of a tag on ${name}`, { skip: process.platform === "win32" && "bash" }, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "tacho-release-test-"));
+    try {
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+      Object.assign(env, {
+        GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull, // no one's settings or hooks
+        GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.invalid",
+        GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.invalid",
+        GITHUB_REF_NAME: "v9.9.9",
+      });
+      const repo = path.join(root, "repo");
+      const git = (...args) => {
+        const r = spawnSync("git", args, { cwd: repo, env, encoding: "utf8", input: "" });
+        assert.strictEqual(r.status, 0, `git ${args.join(" ")}: ${r.error || r.stderr}`);
+        return r.stdout.trim();
+      };
+      fs.mkdirSync(repo);
+      git("init", "--quiet");
+      const tree = git("mktree");
+      const first = git("commit-tree", "-m", "first", tree);
+      const commits = {
+        first,
+        second: git("commit-tree", "-m", "second", "-p", first, tree),
+        branch: git("commit-tree", "-m", "branch", "-p", first, tree),
+      };
+      git("update-ref", "--no-deref", "HEAD", commits[head]);
+      if (main) git("update-ref", "refs/remotes/origin/main", commits[main]);
+
+      const script = path.join(root, "step.sh");
+      fs.writeFileSync(script, stepScript("release.yml", /^name: Verify the tag's commit is on main$/m));
+      const r = runStep(script, { cwd: repo, env });
+      assert.strictEqual(r.status, status, r.stdout + r.stderr);
+      if (want) assert.match(r.stdout, want);
+      else assert.strictEqual(r.stdout, "");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 }
 
 // runLauncher runs a copy of bin/tacho.js the way npm's bin shim does, next to
