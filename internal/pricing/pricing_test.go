@@ -143,6 +143,8 @@ func TestDefaultPricesCurrent(t *testing.T) {
 		{"openai.gpt-6.3-astra", Rate{8, 40, 0.4, 10}},          // Bedrock form of the same
 		{"gpt-6.3-astra-healthcare", Rate{8, 40, 0.4, 10}},      // Healthcare configuration, same price, by prefix
 		{"gpt-6-cyber", Rate{20, 100, 2, 25}},                   // Specialized trusted-access tier; previously unpriced (#490)
+		{"gpt-6.2-cyber", Rate{40, 200, 2, 50}},                 // Specialized trusted-access tier; previously unpriced (#695)
+		{"gpt-6.2-cyber-2027-01-01", Rate{40, 200, 2, 50}},      // a dated id, by prefix
 		{"gpt-6-rosalind", Rate{10, 50, 1, 12.5}},               // Specialized, promotional rate; previously unpriced (#490)
 		{"gpt-5.6", Rate{5, 30, 0.5, 6.25}},                     // Sol (default tier), standard price after the promo ended 2026-11-30 (#516)
 		{"gpt-5.6-sol", Rate{5, 30, 0.5, 6.25}},                 // full Sol id → base alias
