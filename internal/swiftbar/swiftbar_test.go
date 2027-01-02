@@ -266,8 +266,8 @@ func TestRenderUsedDisplay(t *testing.T) {
 		barRow("weekly", 41, ""),
 		barRow("context", 24, ""), // unchanged: context is always usage
 		"--リミット表示\n",
-		"----    残量 | bash=",
-		"----✓ 使用率 | bash=",
+		"----残量 | bash=",
+		"----使用率 | checked=true bash=",
 		"param3=\"limits.display\" param4=\"remaining\"",
 		"param3=\"limits.display\" param4=\"used\"",
 	} {
@@ -469,6 +469,50 @@ func TestRenderTextTitleFollowsMetric(t *testing.T) {
 	}
 }
 
+// Each group of options to pick from has one checked, whichever it is, and all
+// labels start at the same place: SwiftBar drops the spaces before one, and a
+// mark of our own would push its label to the right (#612).
+func TestRenderSettingsChecksOneOfEach(t *testing.T) {
+	now := time.Now()
+	s := schema.Status{Tools: []schema.Tool{tool(schema.ToolClaudeCode, false, 24, 41)}}
+	groups := map[string]map[string]string{ // the config key, its values, and their labels
+		"menubar.style": {config.StyleMeter: "メーター", config.StyleNumber: "数字"},
+		"menubar.metric": {
+			render.MetricLimit5h: "5h limit", render.MetricLimitWeekly: "weekly limit",
+			render.MetricCost: "cost", render.MetricTokens: "tokens",
+		},
+		"limits.display": {string(render.LimitRemaining): "残量", string(render.LimitUsed): "使用率"},
+	}
+	if n := len(groups["menubar.metric"]); n != len(render.MenubarMetrics) {
+		t.Errorf("%d metrics here, tacho has %d", n, len(render.MenubarMetrics))
+	}
+	for key, options := range groups {
+		for picked := range options {
+			cfg := config.Default()
+			switch key {
+			case "menubar.style":
+				cfg.Menubar.Style = picked
+			case "menubar.metric":
+				cfg.Menubar.Metric = picked
+			case "limits.display":
+				cfg.Limits.Display = picked
+			}
+			out := (Renderer{BinPath: "/bin/tacho"}).Render(s, now, true, cfg, core.DailyHistory{})
+			for value, label := range options {
+				check := ""
+				if value == picked {
+					check = "checked=true "
+				}
+				want := fmt.Sprintf("\n----%s | %sbash=\"/bin/tacho\" terminal=false refresh=true param1=\"config\" param2=\"set\" param3=%q param4=%q\n",
+					label, check, key, value)
+				if !strings.Contains(out, want) {
+					t.Errorf("%s = %s: no line %q:\n%s", key, picked, want, out)
+				}
+			}
+		}
+	}
+}
+
 func TestRenderSettingsMenu(t *testing.T) {
 	now := time.Now()
 	s := schema.Status{Tools: []schema.Tool{tool(schema.ToolClaudeCode, false, 24, 41)}}
@@ -481,15 +525,15 @@ func TestRenderSettingsMenu(t *testing.T) {
 		"--表示形式\n",
 		"--指標\n",
 		"--表示するツール\n",
-		// style: meter selected (✓), set directly
-		"----✓ メーター | bash=",
+		// style: meter selected, set directly
+		"----メーター | checked=true bash=",
 		"param3=\"menubar.style\" param4=\"meter\"",
 		// metric submenu lists all options
 		"param3=\"menubar.metric\" param4=\"cost\"",
 		"param3=\"menubar.metric\" param4=\"tokens\"",
 		// limit display: headroom selected by default
 		"--リミット表示\n",
-		"----✓ 残量 | bash=",
+		"----残量 | checked=true bash=",
 		"param3=\"limits.display\" param4=\"used\"",
 		// tools as checkboxes: Claude enabled, Codex disabled
 		"----☑ Claude | bash=",
@@ -575,7 +619,7 @@ func TestRenderLimitsHidden(t *testing.T) {
 				"--表示する項目\n",
 				"----☐ リミット(5h / weekly) | bash=",
 				"param3=\"menubar.limits\" param4=\"show\"",
-				"----✓ cost | bash=", // the check follows what the menu bar shows
+				"----cost | checked=true bash=", // the check follows what the menu bar shows
 			} {
 				if !strings.Contains(out, want) {
 					t.Errorf("hidden-limits output missing %q:\n%s", want, out)
@@ -610,7 +654,7 @@ func TestRenderLimitsHidden(t *testing.T) {
 		t.Errorf("title after showing the limits again = %q, want the weekly headroom back", title)
 	}
 	for _, want := range []string{
-		"----✓ weekly limit | bash=",
+		"----weekly limit | checked=true bash=",
 		fmt.Sprintf("%-*s ", labelW, "weekly"),
 		"--リミット表示\n",
 		"----☑ リミット(5h / weekly) | bash=",
@@ -619,7 +663,7 @@ func TestRenderLimitsHidden(t *testing.T) {
 			t.Errorf("output after showing the limits again missing %q:\n%s", want, shown)
 		}
 	}
-	if strings.Contains(hidden, "----✓ weekly limit") {
+	if strings.Contains(hidden, "----weekly limit | checked=true") {
 		t.Errorf("hidden output still checks the stored weekly limit:\n%s", hidden)
 	}
 }

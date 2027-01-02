@@ -125,7 +125,7 @@ func (r Renderer) settings(b *strings.Builder, cfg config.Config, hideLimits, hi
 		{config.StyleMeter, "メーター"},
 		{config.StyleNumber, "数字"},
 	} {
-		r.clickOption(b, 2, mark(cfg.Menubar.Style == o.value)+o.label,
+		r.radioOption(b, 2, cfg.Menubar.Style == o.value, o.label,
 			"config", "set", "menubar.style", o.value)
 	}
 
@@ -135,7 +135,7 @@ func (r Renderer) settings(b *strings.Builder, cfg config.Config, hideLimits, hi
 		if hideLimits && render.IsLimitMetric(m) {
 			continue
 		}
-		r.clickOption(b, 2, mark(metric == m)+render.MetricLabel(m),
+		r.radioOption(b, 2, metric == m, render.MetricLabel(m),
 			"config", "set", "menubar.metric", m)
 	}
 
@@ -149,7 +149,7 @@ func (r Renderer) settings(b *strings.Builder, cfg config.Config, hideLimits, hi
 			{render.LimitRemaining, "残量"},
 			{render.LimitUsed, "使用率"},
 		} {
-			r.clickOption(b, 2, mark(cfg.Limits.Display == string(o.value))+o.label,
+			r.radioOption(b, 2, cfg.Limits.Display == string(o.value), o.label,
 				"config", "set", "limits.display", string(o.value))
 		}
 	}
@@ -185,14 +185,6 @@ func flipped(hidden bool) string {
 	return config.VisibilityHide
 }
 
-// mark prefixes the selected radio option with a check.
-func mark(selected bool) string {
-	if selected {
-		return "✓ "
-	}
-	return "    "
-}
-
 // checkbox prefixes an enabled tool with a filled box.
 func checkbox(on bool) string {
 	if on {
@@ -204,8 +196,26 @@ func checkbox(on bool) string {
 // clickOption writes a SwiftBar submenu item at the given nesting depth that
 // runs `BinPath params...` on click and refreshes.
 func (r Renderer) clickOption(b *strings.Builder, depth int, label string, params ...string) {
+	r.option(b, depth, label, "", params)
+}
+
+// radioOption is clickOption for one of several options to pick from. The
+// selected one has macOS's own checkmark, in the margin left of every item, so
+// that the labels line up whatever the font: SwiftBar drops spaces put before
+// a label (#612).
+func (r Renderer) radioOption(b *strings.Builder, depth int, selected bool, label string, params ...string) {
+	attr := ""
+	if selected {
+		attr = "checked=true "
+	}
+	r.option(b, depth, label, attr, params)
+}
+
+// option writes the item of clickOption and radioOption. attr goes before the
+// other parameters.
+func (r Renderer) option(b *strings.Builder, depth int, label, attr string, params []string) {
 	b.WriteString(strings.Repeat("--", depth))
-	fmt.Fprintf(b, "%s | bash=%q terminal=false refresh=true", label, r.BinPath)
+	fmt.Fprintf(b, "%s | %sbash=%q terminal=false refresh=true", label, attr, r.BinPath)
 	for i, p := range params {
 		fmt.Fprintf(b, " param%d=%q", i+1, p)
 	}
