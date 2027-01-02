@@ -176,12 +176,12 @@ func drawGauge(img *image.NRGBA, ox int, t schema.Tool, now time.Time, pal palet
 	track := pal.track
 	// A window with (almost) nothing left draws no visible headroom arc: at
 	// 100% used there is none, and just below it (99.9%) the arc spans a
-	// fraction of a degree that never reaches a sample point. Either would
-	// look exactly like a tool with no limit data, so once the headroom arc
-	// is shorter than one point the track itself takes the pressure color,
-	// dimmed, and the empty ring still reads as "red: used up". With the used
-	// display an empty ring means nothing used, and an exhausted window
-	// already draws a full pressure-colored arc.
+	// fraction of a degree, too little to make out. Either would look just
+	// like a tool with no limit data, so once the headroom arc is shorter than
+	// one point the track itself takes the pressure color, dimmed, and the
+	// empty ring still reads as "red: used up". With the used display an empty
+	// ring means nothing used, and an exhausted window already draws a full
+	// pressure-colored arc.
 	arc := pct * 2 * math.Pi * rOut / sub // arc length in points
 	if hasPct && arc < 1 && d != render.LimitUsed {
 		track = fill

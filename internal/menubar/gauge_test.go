@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"image/png"
-	"math"
 	"testing"
 	"time"
 
@@ -38,9 +37,9 @@ func decode(t *testing.T, b64 string) (w, h int) {
 	return b.Dx(), b.Dy()
 }
 
-// resolution returns the pixels per inch the image says it has, across and
+// perMeter returns the pixels per meter the image says it has, across and
 // down: what its pHYs chunk, which has to come before the pixels, tells.
-func resolution(t *testing.T, b64 string) (x, y float64) {
+func perMeter(t *testing.T, b64 string) (x, y uint32) {
 	t.Helper()
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
@@ -56,8 +55,7 @@ func resolution(t *testing.T, b64 string) (x, y float64) {
 			if n != 9 || data[8] != 1 {
 				t.Fatalf("pHYs = % x, want pixels per meter", data)
 			}
-			perInch := func(b []byte) float64 { return float64(binary.BigEndian.Uint32(b)) * 0.0254 }
-			return perInch(data), perInch(data[4:])
+			return binary.BigEndian.Uint32(data), binary.BigEndian.Uint32(data[4:])
 		}
 		rest = rest[12+n:]
 	}
@@ -65,9 +63,10 @@ func resolution(t *testing.T, b64 string) (x, y float64) {
 	return 0, 0
 }
 
-// The image has two pixels for each point it is shown at, and says so: shown at
-// 72 points to the inch, a tool is 22 points high and two are 46 wide, as when
-// it had one (#627).
+// The image has two pixels for each point it is shown at, and says so: at 72
+// points to the inch that is 144 pixels to the inch, or 5670 to the meter. A
+// tool is then shown 22 points high and two are 46 wide, as when a point had
+// one pixel (#627).
 func TestPNGBase64Resolution(t *testing.T) {
 	for n, points := range map[int]int{1: 22, 2: 46} {
 		tools := []schema.Tool{toolWith(schema.ToolClaudeCode, 34), toolWith(schema.ToolCodex, 78)}[:n]
@@ -79,9 +78,8 @@ func TestPNGBase64Resolution(t *testing.T) {
 		if w != 2*points || h != 44 {
 			t.Errorf("%d tools: %dx%d pixels, want %dx44", n, w, h, 2*points)
 		}
-		x, y := resolution(t, b64)
-		if gotW, gotH := float64(w)*72/x, float64(h)*72/y; math.Abs(gotW-float64(points)) > 0.01 || math.Abs(gotH-22) > 0.01 {
-			t.Errorf("%d tools: shown at %.3fx%.3f points, want %dx22", n, gotW, gotH, points)
+		if x, y := perMeter(t, b64); x != 5670 || y != 5670 {
+			t.Errorf("%d tools: %dx%d pixels per meter, want 5670", n, x, y)
 		}
 	}
 }
