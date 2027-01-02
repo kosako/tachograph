@@ -440,9 +440,12 @@ a cycle that has ended: the ring shows no value, the number reads `--`, and
 the moon text `◌` (without switching to another window); the window's
 dropdown row reads `--` too. In the dropdown, besides each tool's header (`⚠` + age when the row
 is stale), a limit window's row whose observation is old is dimmed and shows its
-age (e.g. `⚠3h`). The logo and track are
-white by default (for Dark mode or a wallpaper-darkened menu bar); set
-`TACHO_APPEARANCE=light` if your menu bar is light. Set
+age (e.g. `⚠3h`). With SwiftBar 2.1.1 or
+later the logo and track are white or black to suit the menu bar; after its
+look changes, they can keep the old color until the next change in what is
+shown. With an older SwiftBar they are white (for Dark mode or a
+wallpaper-darkened menu bar). `TACHO_APPEARANCE=light` makes them always black
+and `TACHO_APPEARANCE=dark` always white. Set
 `TACHO_SWIFTBAR_TEXT=1` to fall back to the moon-dial text (`C🌔 X🌑`; with the
 default headroom display a full moon = all left, with the usage display a full
 moon = used up).
@@ -507,9 +510,10 @@ with the full path including `tachograph` instead, since exporting
 `tacho setup swiftbar --write` drops these settings, so copy them back from
 the saved file.
 
-`tacho swiftbar --png <file>` writes the meter's image to a PNG. It is drawn
-with twice the pixels, for Retina displays: 92×44 pixels for two tools, shown
-in the menu bar at half that, 46×22 points.
+`tacho swiftbar --png <file>` writes the meter's image to a PNG, with a white
+logo, or a black one with `TACHO_APPEARANCE=light`. It is drawn with twice the
+pixels, for Retina displays: 92×44 pixels for two tools, shown in the menu bar
+at half that, 46×22 points.
 
 #### Configuring what's shown
 

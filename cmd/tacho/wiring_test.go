@@ -36,7 +36,7 @@ func plantStatus(t *testing.T, configJSON string) (schema.Status, time.Time) {
 	for _, name := range []string{"HOME", "USERPROFILE", "TACHO_CACHE_DIR", "TACHO_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
 		t.Setenv(name, t.TempDir())
 	}
-	for _, name := range []string{"SWIFTBAR_PLUGIN_PATH", "TACHO_SWIFTBAR_TEXT", "TACHO_APPEARANCE"} {
+	for _, name := range []string{"SWIFTBAR_PLUGIN_PATH", "SWIFTBAR_VERSION", "TACHO_SWIFTBAR_TEXT", "TACHO_APPEARANCE"} {
 		t.Setenv(name, "")
 	}
 	if err := os.WriteFile(config.Path(), []byte(configJSON), 0o644); err != nil {
@@ -133,6 +133,7 @@ func TestCommandsUseSnapshotSavedWhileTheyRan(t *testing.T) {
 
 // The menu bar, and its --png preview, take TACHO_APPEARANCE, and the dropdown
 // takes the system's appearance; a click in the dropdown runs this binary.
+// Without TACHO_APPEARANCE, a SwiftBar that can picks the menu bar's (#614).
 func TestRunSwiftbarAppearanceAndBinary(t *testing.T) {
 	s, now := plantStatus(t, `{"menubar":{"history":"hide"}}`)
 	cfg := config.Load()
@@ -146,21 +147,40 @@ func TestRunSwiftbarAppearanceAndBinary(t *testing.T) {
 	}
 	for _, c := range []struct {
 		appearance string // TACHO_APPEARANCE
+		version    string // SWIFTBAR_VERSION
 		dark       bool   // the menu bar's
-	}{{"", true}, {"dark", true}, {"light", false}} {
+		both       bool   // the menu bar's image is left to SwiftBar
+	}{
+		{"", "", true, false}, {"", "2.0.1", true, false}, {"", "2.1.1", true, true},
+		{"dark", "", true, false}, {"dark", "2.1.1", true, false},
+		{"light", "", false, false}, {"light", "2.1.1", false, false},
+	} {
 		for _, menuDark := range []bool{false, true} {
 			t.Setenv("TACHO_APPEARANCE", c.appearance)
+			t.Setenv("SWIFTBAR_VERSION", c.version)
 			stubSystemDark(t, menuDark)
-			want := swiftbar.Renderer{MenuDark: menuDark, BinPath: exe}.Render(s, now, c.dark, cfg, core.DailyHistory{})
+			want := swiftbar.Renderer{MenuDark: menuDark, BinPath: exe, BothBars: c.both}.Render(s, now, c.dark, cfg, core.DailyHistory{})
 			if code, got, stderr := runCaptured(t, []string{"swiftbar"}); code != 0 || got != want {
-				t.Errorf("TACHO_APPEARANCE=%s, a dark system: %v: exit %d, stderr %q, output\n%s\nwant\n%s", c.appearance, menuDark, code, stderr, got, want)
+				t.Errorf("TACHO_APPEARANCE=%s, SwiftBar %s, a dark system: %v: exit %d, stderr %q, output\n%s\nwant\n%s", c.appearance, c.version, menuDark, code, stderr, got, want)
 			}
 			png := filepath.Join(t.TempDir(), "gauge.png")
 			code, _, stderr := runCaptured(t, []string{"swiftbar", "--png", png})
 			image, _ := os.ReadFile(png)
 			if want, _ := swiftbar.MenubarImage(s, now, c.dark, cfg); code != 0 || base64.StdEncoding.EncodeToString(image) != want {
-				t.Errorf("TACHO_APPEARANCE=%s, a dark system: %v: --png exit %d, stderr %q; want the menu bar's image", c.appearance, menuDark, code, stderr)
+				t.Errorf("TACHO_APPEARANCE=%s, SwiftBar %s, a dark system: %v: --png exit %d, stderr %q; want the menu bar's image", c.appearance, c.version, menuDark, code, stderr)
 			}
+		}
+	}
+}
+
+func TestPicksImage(t *testing.T) {
+	for version, want := range map[string]bool{
+		"2.1.1": true, "2.1.2": true, "2.2": true, "2.10.0": true, "3": true, "2.1.2-beta-9": true,
+		"2.1.0": false, "2.1": false, "2.0.1": false, "1.4.3": false, "1.10.9": false, "2.1.1-beta-2": false,
+		"": false, "dev": false, "2.1.x": false, "2..1": false, "2.1.1.1": false, "v2.1.1": false,
+	} {
+		if got := picksImage(version); got != want {
+			t.Errorf("SwiftBar %q: %v, want %v", version, got, want)
 		}
 	}
 }

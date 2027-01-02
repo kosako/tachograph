@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -209,6 +210,8 @@ func runSwiftbar(args []string) int {
 	// The dropdown follows the system appearance; its settings click the
 	// running binary, or `tacho` on PATH when the executable can't be found.
 	r := swiftbar.Renderer{MenuDark: systemDark(), BinPath: "tacho"}
+	// SwiftBar picks the menu bar's appearance where it can, unless one is set.
+	r.BothBars = os.Getenv("TACHO_APPEARANCE") == "" && picksImage(os.Getenv("SWIFTBAR_VERSION"))
 	// The history cache is keyed by the binary: its version plus the
 	// executable's own stamp, so a rebuilt dev binary (version "dev" or a
 	// pseudo-version) also starts the cache over rather than serving figures
@@ -534,12 +537,36 @@ func setConfigValue(c *config.Config, key, val string) int {
 
 // appearanceDark decides the logo/track ink for the colored menu bar gauge.
 // The menu bar's light/dark look follows the wallpaper, not the Light/Dark
-// mode setting, and there's no reliable CLI signal for it — so we default to
-// a dark menu bar (white ink), which is correct for Dark mode and for the
-// common case of a wallpaper-tinted bar. Users with a light menu bar set
-// TACHO_APPEARANCE=light.
+// mode setting, and there's no reliable CLI signal for it — so where SwiftBar
+// can't pick the image itself (picksImage) we default to a dark menu bar
+// (white ink), which is correct for Dark mode and for the common case of a
+// wallpaper-tinted bar. Users with a light menu bar set TACHO_APPEARANCE=light
+// there.
 func appearanceDark() bool {
 	return os.Getenv("TACHO_APPEARANCE") != "light"
+}
+
+// picksImage reports whether a SwiftBar of this version (SWIFTBAR_VERSION)
+// picks the image for a light or a dark menu bar by the look its own item has.
+// It does from 2.1.1 on. 2.0 goes by the look of a new item instead, and 1.4
+// knows of one image only, so an older version, or one that can't be told,
+// gets a single image (#614).
+func picksImage(version string) bool {
+	release, _, pre := strings.Cut(version, "-")
+	parts := strings.Split(release, ".")
+	got := make([]int, 3)
+	if len(parts) > len(got) {
+		return false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		got[i] = n
+	}
+	c := slices.Compare(got, []int{2, 1, 1})
+	return c > 0 || c == 0 && !pre
 }
 
 // systemDark reports macOS dark mode. Unlike the menu bar (which follows the

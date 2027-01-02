@@ -57,6 +57,9 @@ type Renderer struct {
 	// BinPath is the tacho executable invoked by the clickable dropdown
 	// settings.
 	BinPath string
+	// BothBars has Render write the gauge image for a light menu bar and for a
+	// dark one, for SwiftBar to pick from, instead of the one dark asks for.
+	BothBars bool
 }
 
 func (r Renderer) ink() string {
@@ -71,8 +74,9 @@ func (r Renderer) ink() string {
 const HistoryDays = 7
 
 // Render produces the full plugin output for one status document. dark
-// selects the menu bar appearance; cfg selects which tools, metric, and
-// display style to show; hist supplies the per-day rows (none when empty).
+// selects the menu bar appearance, unless r.BothBars leaves it to SwiftBar; cfg
+// selects which tools, metric, and display style to show; hist supplies the
+// per-day rows (none when empty).
 func (r Renderer) Render(s schema.Status, now time.Time, dark bool, cfg config.Config, hist core.DailyHistory) string {
 	shown := cfg.FilterStatus(s)
 	limits := render.LimitDisplay(cfg.Limits.Display)
@@ -81,7 +85,13 @@ func (r Renderer) Render(s schema.Status, now time.Time, dark bool, cfg config.C
 	metric := effectiveMetric(cfg, hideLimits)
 
 	var b strings.Builder
-	b.WriteString(titleLine(shown, now, dark, cfg, limits, metric))
+	title := titleLine(shown, now, dark && !r.BothBars, cfg, limits, metric)
+	b.WriteString(title)
+	if r.BothBars && strings.HasPrefix(title, imageTitle) {
+		// `image=light,dark`: SwiftBar takes the first on a light menu bar and
+		// the last on a dark one (#614).
+		b.WriteString("," + strings.TrimPrefix(titleLine(shown, now, true, cfg, limits, metric), imageTitle))
+	}
 	b.WriteString("\n---\n")
 	for i, t := range shown.Tools {
 		if i > 0 {
@@ -212,6 +222,10 @@ func (r Renderer) clickOption(b *strings.Builder, depth int, label string, param
 	b.WriteByte('\n')
 }
 
+// imageTitle starts a title line that is an image: no text, and the image
+// (base64 PNG) after it.
+const imageTitle = "| image="
+
 // titleLine is the menu bar representation. With the meter style it is a
 // tachometer gauge image (colored, so `image=` not the tinted
 // `templateImage=`) driven by metric (see effectiveMetric); with the number
@@ -231,7 +245,7 @@ func titleLine(s schema.Status, now time.Time, dark bool, cfg config.Config, lim
 	}
 	if os.Getenv("TACHO_SWIFTBAR_TEXT") == "" {
 		if b64, ok := GaugePNG(s, now, dark, metric, limits); ok {
-			return "| image=" + b64
+			return imageTitle + b64
 		}
 	}
 	return title(s, now, metric, limits)
@@ -256,13 +270,14 @@ const staleMark = "⚠"
 
 // MenubarImage is the image (base64 PNG) the menu bar shows for s under cfg,
 // as `tacho swiftbar --png` previews it: the title line Render writes, when
-// that is an image. It's false when the menu bar shows text instead — the
+// that is an image, for the menu bar appearance dark selects. It's false when
+// the menu bar shows text instead — the
 // number style, a metric with no gauge (cost or tokens, including a limit
 // window replaced by cost while the limits are hidden), one the menu bar
 // doesn't offer, or TACHO_SWIFTBAR_TEXT (#415).
 func MenubarImage(s schema.Status, now time.Time, dark bool, cfg config.Config) (string, bool) {
 	line := titleLine(cfg.FilterStatus(s), now, dark, cfg, render.LimitDisplay(cfg.Limits.Display), effectiveMetric(cfg, cfg.LimitsHidden()))
-	return strings.CutPrefix(line, "| image=")
+	return strings.CutPrefix(line, imageTitle)
 }
 
 // GaugePNG is the meter style's gauge image (base64 PNG) for s, with the

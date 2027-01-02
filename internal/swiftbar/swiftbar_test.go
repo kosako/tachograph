@@ -107,6 +107,40 @@ func TestRenderTitleImageByDefault(t *testing.T) {
 	}
 }
 
+// With BothBars the title line holds the image for a light menu bar and the one
+// for a dark one, in the order SwiftBar takes them, whichever dark asks for; a
+// title that is text, and everything below the title, stay the same (#614).
+func TestRenderBothBars(t *testing.T) {
+	now, _ := time.Parse(time.RFC3339, "2026-06-13T11:00:00+09:00") // before tool()'s 5h reset
+	s := schema.Status{Tools: []schema.Tool{tool(schema.ToolClaudeCode, false, 24, 41), tool(schema.ToolCodex, false, 7, 2)}}
+	for _, c := range []struct{ style, metric, textEnv string }{
+		{config.StyleMeter, render.MetricLimit5h, ""},
+		{config.StyleMeter, render.MetricLimit5h, "1"},
+		{config.StyleMeter, render.MetricCost, ""},
+		{config.StyleNumber, render.MetricLimit5h, ""},
+	} {
+		t.Setenv("TACHO_SWIFTBAR_TEXT", c.textEnv)
+		cfg := config.Default()
+		cfg.Menubar.Style, cfg.Menubar.Metric = c.style, c.metric
+		light, image := MenubarImage(s, now, false, cfg)
+		dark, _ := MenubarImage(s, now, true, cfg)
+		if image != (c == struct{ style, metric, textEnv string }{config.StyleMeter, render.MetricLimit5h, ""}) || image && light == dark {
+			t.Fatalf("%+v: an image: %v, the same for both bars: %v", c, image, light == dark)
+		}
+		for _, menuBarDark := range []bool{false, true} {
+			title, rest, _ := strings.Cut((Renderer{BothBars: true}).Render(s, now, menuBarDark, cfg, core.DailyHistory{}), "\n")
+			one, oneRest, _ := strings.Cut((Renderer{}).Render(s, now, menuBarDark, cfg, core.DailyHistory{}), "\n")
+			want := one
+			if image {
+				want = "| image=" + light + "," + dark
+			}
+			if title != want || rest != oneRest {
+				t.Errorf("%+v, dark %v: title\n%s\nwant\n%s\nthe rest the same: %v", c, menuBarDark, title, want, rest == oneRest)
+			}
+		}
+	}
+}
+
 // The meter style can't fill a ring for cost/tokens (no fraction), so it must
 // fall back to the number/text title instead of drawing an empty gauge.
 func TestRenderMeterCostFallsBackToNumber(t *testing.T) {
