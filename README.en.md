@@ -283,7 +283,7 @@ statusLine is configured.
 
 Claude Code pipes its session JSON (model, context, rate limits) to
 `tacho statusline`, which prints one line combining it with Codex usage.
-As a side effect each invocation snapshots the Claude rate limits, so bare
+As a side effect it saves the Claude rate limits to a snapshot, so bare
 `tacho` / `tacho watch` in other terminals can show them too (kept as a
 last-known value for up to 30 days, shown as stale after 60 minutes; ctx and
 the session's tokens / cost describe the session used last (the one with the
@@ -291,9 +291,12 @@ latest response or start), so they turn into `--` once stale. With several
 sessions open, an idle one redrawing its status line doesn't replace them until
 then). While you use Claude outside the status line (IDE, desktop, `claude -p`),
 the snapshot is still shown until it goes stale; after that a fresher transcript
-supplies the model and session instead, and only the limit windows that haven't
-reset yet are carried over. A session with `ANTHROPIC_API_KEY` set isn't saved
-before its first response, as it can't be told from a subscription's until then.
+supplies the model and session instead, and if both are a subscription's, the
+limit windows that haven't reset yet are carried over. When `ANTHROPIC_API_KEY`
+is the only sign of the provider and no limit windows were received, nothing is
+saved before the session's first response or right after a `/compact`: whether it
+is a subscription's can't be told yet (`backend` in
+[docs/schema.md](docs/schema.md) has the details).
 The snapshot (and the 30-second cache) is tied to the config directories
 (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, `~/.claude` / `~/.codex` by default) it was
 observed from; a tacho run against other directories does not use it.
