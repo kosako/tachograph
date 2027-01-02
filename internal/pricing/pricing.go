@@ -108,10 +108,13 @@ var defaults = map[string]Rate{
 	// input, writes at 1.25x. No bare "gpt-6.3" alias is guessed. Its
 	// Healthcare configuration prices the same and resolves here by prefix.
 	"gpt-6.3-astra": {In: 8, Out: 40, CacheRead: 0.4, CacheWrite: 10},
-	// Trusted-access GPT-6 tiers from the Specialized section, which no other
-	// key prefix-matches (#490). Rosalind's rate is promotional, through at
-	// least 2026-12-31 per OpenAI's pricing page.
+	// Trusted-access tiers from the Specialized section, which no other key
+	// prefix-matches (#490, #695). 6.2 Cyber costs twice as much as 6 Cyber,
+	// except its cache hits, which are at 0.05x input like the other 6.2
+	// models'. Rosalind's rate is promotional, through at least 2026-12-31 per
+	// OpenAI's pricing page.
 	"gpt-6-cyber":    {In: 20, Out: 100, CacheRead: 2, CacheWrite: 25},
+	"gpt-6.2-cyber":  {In: 40, Out: 200, CacheRead: 2, CacheWrite: 50},
 	"gpt-6-rosalind": {In: 10, Out: 50, CacheRead: 1, CacheWrite: 12.5},
 	// gpt-5.2 / gpt-5.4 / gpt-5.5 / gpt-5.6, their variants, and gpt-5's
 	// mini / nano / pro are priced separately from the original gpt-5; the more
