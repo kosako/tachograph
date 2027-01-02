@@ -230,8 +230,9 @@ func AddSessionTree(t *schema.Tool, now time.Time, prices pricing.Table) {
 // over the transcript route (which cannot see them). Once the snapshot is
 // stale, the transcript route is asked too: Claude used outside the
 // statusline (IDE, desktop, `claude -p`) keeps writing transcripts, so when a
-// transcript is fresher its session, model, and collected_at win, and the
-// snapshot's still-running rate-limit windows are carried over (#263).
+// transcript is fresher its session, model, and collected_at win, and if both
+// are a subscription's, the snapshot's still-running rate-limit windows are
+// carried over (#263).
 //
 // Outside the statusline "session" can only mean the most recently observed
 // session, and that reading holds only while it is fresh. Whichever route

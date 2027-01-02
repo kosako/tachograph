@@ -294,9 +294,10 @@ the snapshot is still shown until it goes stale; after that a fresher transcript
 supplies the model and session instead, and if both are a subscription's, the
 limit windows that haven't reset yet are carried over. When `ANTHROPIC_API_KEY`
 is the only sign of the provider and no limit windows were received, nothing is
-saved before the session's first response or right after a `/compact`: whether it
-is a subscription's can't be told yet (`backend` in
-[docs/schema.md](docs/schema.md) has the details).
+saved while the input's `context_window` has no `current_usage` (or a null one),
+as before the session's first response or right after a `/compact`: whether it is
+a subscription's can't be told yet (`backend` in [docs/schema.md](docs/schema.md)
+has the details).
 The snapshot (and the 30-second cache) is tied to the config directories
 (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, `~/.claude` / `~/.codex` by default) it was
 observed from; a tacho run against other directories does not use it.
