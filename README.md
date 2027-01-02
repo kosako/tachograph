@@ -273,6 +273,8 @@ tacho setup swiftbar --write   # プラグインフォルダに tacho.30s.sh を
 
 SwiftBar から起動されるプラグインにはシェルの設定(`~/.zshrc` など)が効かないことがあります。`TACHO_APPEARANCE` / `TACHO_SWIFTBAR_TEXT` はこのファイルの `exec` の前に書きます(例: `export TACHO_APPEARANCE=light`)。`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `TACHO_CONFIG_DIR` をシェルで変えている場合も、同じ値をここで `export` してください。`XDG_CONFIG_HOME` を使っている場合は、これをプラグインに書くと `tacho doctor` の検査対象から外れるので、`TACHO_CONFIG_DIR` に `tachograph` までの絶対パスを書きます。`tacho setup swiftbar --write` で置き直すと消えるので、退避したファイルから書き戻します。
 
+メーター表示の画像は `tacho swiftbar --png <ファイル>` で PNG に書き出せます。Retina ディスプレイに合わせて 2 倍の画素で描くので、画像は 2 ツールのとき 92×44 ピクセルです。メニューバーには、その半分の 46×22 ポイントの大きさで表示されます。
+
 #### 表示内容の設定
 
 ドロップダウンには各ツールの全メトリクス(リミットの枠 / context / cost / tokens)が並びます。メニューバーはそのうち選んだ1つを表示します。選んだ 5h / weekly 枠をツールが報告していないとき(例: Codex の 5h 枠が無いとき)は、報告のある枠で代わりに表示します(数字表示では `X wk85%` のように枠名が付きます)。月齢テキスト表示(`TACHO_SWIFTBAR_TEXT=1`)も選んだ枠を描き、同じように代わりの枠へ切り替わります。ドロップダウンも、ツールが報告している枠だけを、短い順に並べます。5h と weekly 以外の長さの枠は `720h`(30 日)のように長さで、長さの分からない枠は `unknown` と出し、最後に置きます。値の無い枠とリセット時刻を過ぎた枠は `--` の行で出し、枠の報告が 1 つも無いとき(Bedrock など)は 5h と weekly の両方を `--` で出します。Claude の行が transcript に切り替わったとき(前述)は、リセット時刻を過ぎた枠を引き継ぎません。引き継いだ枠が片方だけならその行だけを出し、どちらも残らなければ両方を `--` で出します。

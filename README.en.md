@@ -507,6 +507,10 @@ with the full path including `tachograph` instead, since exporting
 `tacho setup swiftbar --write` drops these settings, so copy them back from
 the saved file.
 
+`tacho swiftbar --png <file>` writes the meter's image to a PNG. It is drawn
+with twice the pixels, for Retina displays: 92×44 pixels for two tools, shown
+in the menu bar at half that, 46×22 points.
+
 #### Configuring what's shown
 
 The dropdown lists every metric per tool (limit windows / context / cost /
