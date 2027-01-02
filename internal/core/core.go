@@ -3,9 +3,7 @@ package core
 
 import (
 	"maps"
-	"math"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/kosako/tachograph/internal/agentpath"
@@ -338,19 +336,8 @@ func MergeLimits(live, carried []schema.Limit) []schema.Limit {
 			merged = append(merged, c)
 		}
 	}
-	sort.SliceStable(merged, func(i, j int) bool {
-		return windowLength(merged[i]) < windowLength(merged[j])
-	})
+	schema.SortLimits(merged)
 	return merged
-}
-
-// windowLength is a limit's window_minutes for ordering; a window of unknown
-// length sorts last.
-func windowLength(l schema.Limit) int {
-	if l.WindowMinutes == nil {
-		return math.MaxInt
-	}
-	return *l.WindowMinutes
 }
 
 // ObservationTime is when l was observed; ok is false when its observed_at is

@@ -2,7 +2,11 @@
 // docs/schema.md is the authoritative specification.
 package schema
 
-import "time"
+import (
+	"cmp"
+	"slices"
+	"time"
+)
 
 const Version = "3.1"
 
@@ -138,6 +142,23 @@ type Limit struct {
 	// Projection extrapolates this observation to the reset (#295). Always
 	// present with fixed keys; see Projection.
 	Projection Projection `json:"projection"`
+}
+
+// SortLimits puts limits in the order the schema promises: ascending
+// window_minutes, with a window of unknown length last (#600). Windows of the
+// same length keep the order they came in.
+func SortLimits(limits []Limit) {
+	slices.SortStableFunc(limits, func(a, b Limit) int {
+		switch {
+		case a.WindowMinutes == nil && b.WindowMinutes == nil:
+			return 0
+		case a.WindowMinutes == nil:
+			return 1
+		case b.WindowMinutes == nil:
+			return -1
+		}
+		return cmp.Compare(*a.WindowMinutes, *b.WindowMinutes)
+	})
 }
 
 // Projection is the window-average extrapolation of a limit from its latest

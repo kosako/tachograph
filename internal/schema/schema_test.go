@@ -3,6 +3,7 @@ package schema
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -163,5 +164,29 @@ func TestStatusJSON(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%T: the JSON\n%s\nisn't docs/schema.md's\n%s", c.value, b, c.want)
 		}
+	}
+}
+
+// Every view lists the windows in this order; the collectors and the merge of
+// the snapshots all sort with SortLimits (#704).
+func TestSortLimits(t *testing.T) {
+	limit := func(name string, mins int) Limit {
+		l := Limit{Window: name}
+		if mins > 0 {
+			l.WindowMinutes = &mins
+		}
+		return l
+	}
+	got := []Limit{
+		limit("unknown-1", 0), limit("weekly-1", 10080), limit("five_hour", 300),
+		limit("unknown-2", 0), limit("weekly-2", 10080), limit("monthly", 43200),
+	}
+	SortLimits(got)
+	var names []string
+	for _, l := range got {
+		names = append(names, l.Window)
+	}
+	if want := []string{"five_hour", "weekly-1", "weekly-2", "monthly", "unknown-1", "unknown-2"}; !slices.Equal(names, want) {
+		t.Errorf("SortLimits = %v, want %v", names, want)
 	}
 }
