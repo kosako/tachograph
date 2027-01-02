@@ -307,11 +307,23 @@ func TestEvaluateSkipsAndPreservesState(t *testing.T) {
 	if len(ev) != 0 || len(next[keyOf(schema.ToolClaudeCode, schema.WindowFiveHour)].Notified) != 1 {
 		t.Errorf("stale tool: events = %+v, state = %+v, want none and the record kept", ev, next)
 	}
-	errTool := schema.Unavailable(schema.ToolCodex)
-	errTool.Available = true
-	errTool.Error = &schema.Error{Code: "x"}
-	if ev, _ := Evaluate(status(schema.Unavailable(schema.ToolClaudeCode), errTool), th, State{}, testRoots, testNow); len(ev) != 0 {
-		t.Errorf("unavailable / errored tools: events = %+v, want none", ev)
+	// Each holds a window over the threshold, which fires but for what sets it
+	// apart (#702).
+	for _, c := range []struct {
+		name  string
+		set   func(*schema.Tool)
+		fires bool
+	}{
+		{"neither", func(*schema.Tool) {}, true},
+		{"unavailable", func(tool *schema.Tool) { tool.Available = false }, false},
+		{"errored", func(tool *schema.Tool) { tool.Error = &schema.Error{Code: "x"} }, false},
+	} {
+		tool := limitsTool(schema.ToolCodex, false, 99, 0, "")
+		c.set(&tool)
+		ev, next := Evaluate(status(tool), th, State{}, testRoots, testNow)
+		if (len(ev) != 0) != c.fires || (len(next) != 0) != c.fires {
+			t.Errorf("%s: events = %+v, state = %+v, fires want %v", c.name, ev, next, c.fires)
+		}
 	}
 	if ev, _ := Evaluate(status(limitsTool(schema.ToolClaudeCode, false, 99, 99, "")), nil, State{}, testRoots, testNow); len(ev) != 0 {
 		t.Errorf("no thresholds: events = %+v, want none", ev)
