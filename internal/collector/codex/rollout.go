@@ -152,10 +152,44 @@ func openAt(path string) (*os.File, error) {
 	return os.Open(path)
 }
 
+// lookAt is lookAt of one of the rollout's places. A day directory the listing
+// doesn't go into holds no rollout: what is in there is a copy someone keeps,
+// say, and a file in its place isn't one that can't be read (#640).
+//
+// The listing has just been to the day directory of a rollout it found there,
+// so only an archived one's is looked at, and only when something is in the way.
+func (f RolloutFile) lookAt(path string) (fs.FileInfo, error) {
+	info, err := lookAt(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNoRollout) {
+		return info, err
+	}
+	if filepath.Dir(path) == f.Day && filepath.Dir(f.Path) != f.Day && passedOver(f.Day) {
+		return nil, &fs.PathError{Op: "stat", Path: path, Err: fs.ErrNotExist}
+	}
+	return info, err
+}
+
+// passedOver reports whether walkDays leaves out the day directory: it, its
+// month, or its year is there without being a directory, like a link to one.
+// What can't be told isn't left out.
+func passedOver(day string) bool {
+	month := filepath.Dir(day)
+	for _, dir := range []string{filepath.Dir(month), month, day} {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return false
+		}
+		if !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 // Stat is os.Stat of the rollout, wherever it is by now.
 func (f RolloutFile) Stat() (info os.FileInfo, err error) {
 	_, err = f.find(func(path string) (err error) {
-		info, err = lookAt(path)
+		info, err = f.lookAt(path)
 		return err
 	})
 	return info, err
@@ -166,7 +200,9 @@ func (f RolloutFile) Stat() (info os.FileInfo, err error) {
 func (f RolloutFile) Open() (io.ReadCloser, error) {
 	var file *os.File
 	path, err := f.find(func(path string) (err error) {
-		file, err = openAt(path)
+		if _, err = f.lookAt(path); err == nil {
+			file, err = os.Open(path)
+		}
 		return err
 	})
 	if err != nil {
@@ -189,7 +225,7 @@ func (f RolloutFile) Open() (io.ReadCloser, error) {
 	return nil, err
 }
 
-// find calls try, which looks at the path with lookAt, with each of the
+// find calls try, which looks at the path with f.lookAt, with each of the
 // rollout's places until there is something at one that can stand for it, and
 // returns that path. The error is the one for the path the rollout was listed
 // at when it is at none.

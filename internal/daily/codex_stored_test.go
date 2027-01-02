@@ -701,3 +701,96 @@ func TestCodexDaysWhateverIsAtTheBase(t *testing.T) {
 		}
 	}
 }
+
+// A thread archived today started 10 days ago, in a year, a month, and a day
+// that aren't today's. Whatever stands in place of one of those directories,
+// today's use is what the archived rollout tells, not what an older copy behind
+// a link does. It is unknown only over a window that has the day in it, when
+// what is there can't be listed (#640).
+func TestCodexDaysArchivedRolloutBehindALink(t *testing.T) {
+	today := time.Date(2026, 1, 5, 0, 0, 0, 0, time.Local)
+	now := today.Add(2 * time.Hour)
+	pinTimeNow(t, now)
+	at := func(back int) string { return today.AddDate(0, 0, -back).Add(time.Hour).Format(time.RFC3339) }
+	const id = "019e5933-2289-7e72-88fd-cccccccccccc"
+	const older, before, after = 60, 100, 150 // what the thread had used: in the copy, up to today, and by now
+	day := today.AddDate(0, 0, -10)           // 2025-12-26
+	for _, kept := range []struct {
+		name     string
+		rollouts []storedRollout // the first is the archived one
+	}{
+		{"written today", []storedRollout{{10, 0, id, codexSessionAt([2]any{at(10), older}, [2]any{at(9), before}, [2]any{at(0), after})}}},
+		{"resumed today", []storedRollout{
+			{10, 9, id, codexSessionAt([2]any{at(10), older}, [2]any{at(9), before})},
+			{0, 0, id, codexSessionAt([2]any{at(0), after})},
+		}},
+	} {
+		archived := kept.rollouts[0]
+		for _, level := range []string{"2006", "2006/01", "2006/01/02"} {
+			for _, c := range []struct {
+				what     string
+				put      func(path, elsewhere string) error
+				listable bool // and so no failure when it is in the window
+			}{
+				{"nothing", func(_, _ string) error { return nil }, true},
+				{"a link to a directory", func(path, elsewhere string) error { return os.Symlink(elsewhere, path) }, true},
+				{"a dangling link", func(path, elsewhere string) error { return os.Symlink(elsewhere+"-gone", path) }, false},
+				{"a file", func(path, _ string) error { return os.WriteFile(path, nil, 0o644) }, false},
+			} {
+				for _, copied := range []string{"", ".jsonl", ".jsonl.zst"} {
+					for _, compressed := range []bool{false, true} {
+						if compressed && archived.written < 7 {
+							continue // Codex compresses none so soon
+						}
+						root, elsewhere := t.TempDir(), t.TempDir()
+						for _, r := range kept.rollouts {
+							writeFile(t, r.path(root, now), r.text, r.mod(now))
+						}
+						path := archived.path(root, now)
+						if compressed {
+							compress(t, path)
+							path += ".zst"
+						}
+						archive(t, root, path)
+						if err := os.RemoveAll(filepath.Join(root, "sessions", "2025")); err != nil {
+							t.Fatal(err)
+						}
+						blocked := filepath.Join(root, "sessions", filepath.FromSlash(day.Format(level)))
+						if copied != "" {
+							rest, err := filepath.Rel(blocked, archived.path(root, now))
+							if err != nil {
+								t.Fatal(err)
+							}
+							text := codexSessionAt([2]any{at(10), older})
+							if copied == ".jsonl.zst" {
+								rest, text = rest+".zst", string(zsttest.Frame([]byte(text)))
+							}
+							writeFile(t, filepath.Join(elsewhere, rest), text, day)
+						}
+						if err := os.MkdirAll(filepath.Dir(blocked), 0o755); err != nil {
+							t.Fatal(err)
+						}
+						if err := c.put(blocked, elsewhere); err != nil {
+							cantPut(t, c.what, err)
+							continue
+						}
+						for _, days := range []int{1, 8, 15} {
+							from := DayStartFrom(today, 1-days)
+							want := int64(after - before)
+							for d := from; d.Before(now) && !c.listable; d = DayStartFrom(d, 1) {
+								if d.Format(level) == day.Format(level) {
+									want = -1
+								}
+							}
+							got, err := CodexDays(root, from, DayStartFrom(today, 1), noPrices)
+							if want < 0 && err == nil || want >= 0 && (err != nil || got[DayKey(now)].Tokens != want) {
+								t.Errorf("%s, %s at %s, a copy %q there, compressed %v, %d days: %v, %v, want %d today (-1: an error)",
+									kept.name, c.what, day.Format(level), copied, compressed, days, got, err, want)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

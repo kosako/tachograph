@@ -575,6 +575,113 @@ func TestRolloutFileWhateverIsThere(t *testing.T) {
 	}
 }
 
+// What the listing passes over on the way to an archived rollout's day
+// directory holds no rollout, whatever it is: the archived one is read, not a
+// copy of it behind a link. In a day directory of Codex's own it is the plain
+// file that was taken out of the archive (#640).
+func TestRolloutFileBehindWhatIsPassedOver(t *testing.T) {
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	levels := []string{"2026", "2026/05", "2026/05/23"}
+	for _, c := range []struct {
+		what string
+		put  func(path, elsewhere string) error
+		read bool // the copy, in Codex's own directory
+	}{
+		{"a directory", func(path, elsewhere string) error { return os.Rename(elsewhere, path) }, true},
+		{"a link to a directory", func(path, elsewhere string) error { return os.Symlink(elsewhere, path) }, false},
+		{"a link that leads nowhere", func(path, elsewhere string) error { return os.Symlink(elsewhere+"-gone", path) }, false},
+		{"a link to itself", func(path, _ string) error { return os.Symlink(path, path) }, false},
+		{"a link to a file", func(path, elsewhere string) error {
+			if err := os.WriteFile(elsewhere+"-file", nil, 0o644); err != nil {
+				return err
+			}
+			return os.Symlink(elsewhere+"-file", path)
+		}, false},
+		{"a file", func(path, _ string) error { return os.WriteFile(path, nil, 0o644) }, false},
+		{"a pipe", func(path, _ string) error { return mkfifo(path) }, false},
+	} {
+		if err := c.put(filepath.Join(t.TempDir(), "x"), t.TempDir()); err != nil {
+			cantPut(t, c.what, err)
+			continue
+		}
+		for i, level := range levels {
+			for _, copied := range []string{"", name, name + ".zst"} {
+				for _, listed := range []string{name, name + ".zst"} {
+					root, elsewhere := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
+					at := filepath.Join(SessionsDir(root), filepath.FromSlash(level))
+					in := filepath.Join(elsewhere, filepath.FromSlash([]string{"05/23", "23", ""}[i]))
+					mkdirs(t, filepath.Dir(at), in, ArchivedDir(root))
+					archived := filepath.Join(ArchivedDir(root), listed)
+					if err := os.WriteFile(archived, stored(archived), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+					want := archived
+					if copied != "" {
+						path := filepath.Join(day, copied)
+						if err := os.WriteFile(filepath.Join(in, copied), stored(path), 0o644); err != nil {
+							t.Fatal(err)
+						}
+						// The plain file goes first, and then the one in the day directory.
+						if c.read && (copied == name || listed != name) {
+							want = path
+						}
+					}
+					if err := c.put(at, elsewhere); err != nil {
+						t.Fatal(err)
+					}
+					info, err := os.Stat(want)
+					if err != nil {
+						t.Fatal(err)
+					}
+					about := fmt.Sprintf("%s at %s, a copy %q there, %s archived", c.what, level, copied, listed)
+					f := RolloutFile{Path: archived, Day: day}
+					if got, err := f.Stat(); err != nil || !os.SameFile(got, info) {
+						t.Errorf("%s: Stat = %v, %v, want that of %s", about, got, err, want)
+					}
+					r, err := f.Open()
+					if err != nil {
+						t.Errorf("%s: %v", about, err)
+						continue
+					}
+					got, err := io.ReadAll(r)
+					r.Close()
+					if err != nil || string(got) != want {
+						t.Errorf("%s: read %q, %v, want %s", about, got, err, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A day directory that can't be looked into can hold the rollout by now: that is
+// a failure, not one the listing passes over.
+func TestRolloutFileBehindWhatCannotBeTold(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("no directory is closed to the test here")
+	}
+	const name = "rollout-2026-05-23T10-00-00-" + storedID + ".jsonl"
+	root := t.TempDir()
+	day := filepath.Join(SessionsDir(root), "2026", "05", "23")
+	mkdirs(t, day, ArchivedDir(root))
+	writeRollout(t, ArchivedDir(root), name, "{}", time.Now())
+	for _, closed := range []string{day, filepath.Dir(day), filepath.Dir(filepath.Dir(day))} {
+		if err := os.Chmod(closed, 0); err != nil {
+			t.Fatal(err)
+		}
+		f := RolloutFile{Path: filepath.Join(ArchivedDir(root), name), Day: day}
+		_, statErr := f.Stat()
+		r, openErr := f.Open()
+		if err := os.Chmod(closed, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(statErr, fs.ErrPermission) || !errors.Is(openErr, fs.ErrPermission) {
+			t.Errorf("%s closed: Stat: %v, Open: %v, %v, want no permission", closed, statErr, r, openErr)
+		}
+	}
+}
+
 // The day a rollout is of and the thread it belongs to are read out of the same
 // names, compressed or not.
 func TestRolloutNames(t *testing.T) {
