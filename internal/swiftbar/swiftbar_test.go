@@ -133,6 +133,9 @@ func TestRenderBothBars(t *testing.T) {
 			want := one
 			if image {
 				want = "| image=" + light + "," + dark
+				if single := map[bool]string{false: light, true: dark}[menuBarDark]; one != "| image="+single {
+					t.Errorf("dark %v: the single image isn't the one for that menu bar", menuBarDark)
+				}
 			}
 			if title != want || rest != oneRest {
 				t.Errorf("%+v, dark %v: title\n%s\nwant\n%s\nthe rest the same: %v", c, menuBarDark, title, want, rest == oneRest)

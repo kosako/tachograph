@@ -177,7 +177,7 @@ func TestPicksImage(t *testing.T) {
 	for version, want := range map[string]bool{
 		"2.1.1": true, "2.1.2": true, "2.2": true, "2.10.0": true, "3": true, "2.1.2-beta-9": true,
 		"2.1.0": false, "2.1": false, "2.0.1": false, "1.4.3": false, "1.10.9": false, "2.1.1-beta-2": false,
-		"": false, "dev": false, "2.1.x": false, "2..1": false, "2.1.1.1": false, "v2.1.1": false,
+		"": false, "dev": false, "2.1.x": false, "2..1": false, "2.1.1.1": false, "v2.1.1": false, "2.1.+1": false, "-3": false,
 	} {
 		if got := picksImage(version); got != want {
 			t.Errorf("SwiftBar %q: %v, want %v", version, got, want)

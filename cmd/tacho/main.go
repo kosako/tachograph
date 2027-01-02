@@ -554,18 +554,18 @@ func appearanceDark() bool {
 func picksImage(version string) bool {
 	release, _, pre := strings.Cut(version, "-")
 	parts := strings.Split(release, ".")
-	got := make([]int, 3)
+	got := make([]uint64, 3)
 	if len(parts) > len(got) {
 		return false
 	}
 	for i, p := range parts {
-		n, err := strconv.Atoi(p)
+		n, err := strconv.ParseUint(p, 10, 64) // no sign, unlike Atoi
 		if err != nil {
 			return false
 		}
 		got[i] = n
 	}
-	c := slices.Compare(got, []int{2, 1, 1})
+	c := slices.Compare(got, []uint64{2, 1, 1})
 	return c > 0 || c == 0 && !pre
 }
 
