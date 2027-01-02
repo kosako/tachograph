@@ -32,7 +32,7 @@ func TestListAllRollouts(t *testing.T) {
 	d23 := filepath.Join(sessions, "2026", "05", "23")
 	d24 := filepath.Join(sessions, "2026", "05", "24")
 	mkdirs(t, d23, d24, filepath.Join(archived, "dir.jsonl"), filepath.Join(d23, "dir.jsonl.zst"))
-	dir := RolloutFile{filepath.Join(d23, "dir.jsonl.zst"), d23, time.Time{}} // known for one only when looked at
+	dir := RolloutFile{Path: filepath.Join(d23, "dir.jsonl.zst"), Day: d23} // known for one only when looked at
 	mod := func(hour int) time.Time { return time.Date(2026, 5, 24, hour, 0, 0, 0, time.UTC) }
 	add := func(dir, name string, hour int) RolloutFile {
 		day := dir
@@ -40,7 +40,7 @@ func TestListAllRollouts(t *testing.T) {
 			day = ""
 		}
 		writeRollout(t, dir, name, "{}", mod(hour))
-		return RolloutFile{filepath.Join(dir, name), day, mod(hour)}
+		return RolloutFile{Path: filepath.Join(dir, name), Day: day, Mod: mod(hour)}
 	}
 	from := func(day string, f RolloutFile) RolloutFile { f.Day = day; return f }
 
@@ -635,7 +635,12 @@ func TestRolloutFileBehindWhatIsPassedOver(t *testing.T) {
 						t.Fatal(err)
 					}
 					about := fmt.Sprintf("%s at %s, a copy %q there, %s archived", c.what, level, copied, listed)
-					f := RolloutFile{Path: archived, Day: day}
+					files, err := ListAllRollouts(root, true)
+					if err != nil || len(files) != 1 {
+						t.Errorf("%s: %v, %v, want one rollout", about, files, err)
+						continue
+					}
+					f := files[0]
 					if got, err := f.Stat(); err != nil || !os.SameFile(got, info) {
 						t.Errorf("%s: Stat = %v, %v, want that of %s", about, got, err, want)
 					}
@@ -656,7 +661,7 @@ func TestRolloutFileBehindWhatIsPassedOver(t *testing.T) {
 }
 
 // A day directory that can't be looked into can hold the rollout by now: that is
-// a failure, not one the listing passes over.
+// a failure, and not something the listing passes over.
 func TestRolloutFileBehindWhatCannotBeTold(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Getuid() == 0 {
 		t.Skip("no directory is closed to the test here")
@@ -670,9 +675,12 @@ func TestRolloutFileBehindWhatCannotBeTold(t *testing.T) {
 		if err := os.Chmod(closed, 0); err != nil {
 			t.Fatal(err)
 		}
-		f := RolloutFile{Path: filepath.Join(ArchivedDir(root), name), Day: day}
-		_, statErr := f.Stat()
-		r, openErr := f.Open()
+		files, listErr := ListAllRollouts(root, true)
+		if len(files) != 1 {
+			t.Fatalf("%s closed: %v, %v, want the archived rollout", closed, files, listErr)
+		}
+		_, statErr := files[0].Stat()
+		r, openErr := files[0].Open()
 		if err := os.Chmod(closed, 0o755); err != nil {
 			t.Fatal(err)
 		}

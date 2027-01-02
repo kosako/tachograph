@@ -50,8 +50,8 @@ func TestListRolloutsLayout(t *testing.T) {
 		t.Fatalf("err = %v, want nil", err)
 	}
 	want := []RolloutFile{
-		{filepath.Join(d23, "a.jsonl"), d23, mod23},
-		{filepath.Join(d24, "b.jsonl"), d24, mod24},
+		{Path: filepath.Join(d23, "a.jsonl"), Day: d23, Mod: mod23},
+		{Path: filepath.Join(d24, "b.jsonl"), Day: d24, Mod: mod24},
 	}
 	if len(files) != len(want) {
 		t.Fatalf("files = %v, want %v", files, want)
