@@ -12,11 +12,14 @@ import (
 	"bytes"
 	"embed"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/kosako/tachograph/internal/render"
@@ -51,10 +54,16 @@ func mustLoadLogo(name string) *image.NRGBA {
 	return out
 }
 
+// SwiftBar shows the image at the size it says it has. Sizes are in points,
+// what the screen shows it at (menu-bar-icon sized), and a point is two pixels
+// of the image, as it is on a Retina display; on others macOS scales it down
+// (#627).
 const (
-	ss     = 6  // supersampling factor for anti-aliasing
-	canvas = 22 // final pixels per tool — SwiftBar shows the image near 1:1,
-	gap    = 2  // so this is roughly the on-screen size (menu-bar-icon sized)
+	canvas = 22 // points per tool
+	gap    = 2  // points between two
+	scale  = 2  // pixels of the image per point
+	ss     = 6  // supersampling factor for anti-aliasing, per pixel
+	sub    = scale * ss
 )
 
 // Ring pressure colors (match the CLI / dropdown palette).
@@ -98,17 +107,32 @@ func PNGBase64(s schema.Status, now time.Time, dark bool, metric string, d rende
 	pal := paletteFor(dark)
 	n := len(s.Tools)
 	w := canvas*n + gap*(n-1)
-	big := image.NewNRGBA(image.Rect(0, 0, w*ss, canvas*ss))
+	big := image.NewNRGBA(image.Rect(0, 0, w*sub, canvas*sub))
 	for i, t := range s.Tools {
-		drawGauge(big, (canvas+gap)*i*ss, t, now, pal, metric, d)
+		drawGauge(big, (canvas+gap)*i*sub, t, now, pal, metric, d)
 	}
-	img := downsample(big, w, canvas)
+	img := downsample(big, w*scale, canvas*scale)
 
 	var buf bytes.Buffer
 	if png.Encode(&buf, img) != nil {
 		return "", false
 	}
-	return base64.StdEncoding.EncodeToString(buf.Bytes()), true
+	return base64.StdEncoding.EncodeToString(withResolution(buf.Bytes())), true
+}
+
+// withResolution adds to an encoded PNG the chunk (pHYs) that tells how large
+// it is to be shown: scale pixels per point, of which there are 72 to the inch.
+// image/png writes none, and without it a pixel is a point.
+func withResolution(encoded []byte) []byte {
+	const perMeter = scale*72*10000/254 + 1 // rounded up: 5670 for 144 dpi
+	chunk := binary.BigEndian.AppendUint32(nil, 9)
+	chunk = append(chunk, "pHYs"...)
+	chunk = binary.BigEndian.AppendUint32(chunk, perMeter) // across
+	chunk = binary.BigEndian.AppendUint32(chunk, perMeter) // down
+	chunk = append(chunk, 1)                               // per meter
+	chunk = binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(chunk[4:]))
+	const header = 8 + 25 // the signature and the first chunk (IHDR)
+	return slices.Insert(encoded, header, chunk...)
 }
 
 // ringColor is the fill color of the ring arc: gray when stale, otherwise
@@ -127,11 +151,11 @@ func ringColor(t schema.Tool, pressure render.PressureLevel) color.NRGBA {
 	}
 }
 
-// drawGauge renders one tool into a canvas*ss square at horizontal offset ox
+// drawGauge renders one tool into a canvas*sub square at horizontal offset ox
 // (supersampled coordinates). metric selects which value fills the ring as
 // of now and d whether a limit fills it with headroom or use.
 func drawGauge(img *image.NRGBA, ox int, t schema.Tool, now time.Time, pal palette, metric string, d render.LimitDisplay) {
-	c := float64(canvas * ss)
+	c := float64(canvas * sub)
 	cx := float64(ox) + c/2
 	cy := c / 2
 
@@ -154,12 +178,12 @@ func drawGauge(img *image.NRGBA, ox int, t schema.Tool, now time.Time, pal palet
 	// 100% used there is none, and just below it (99.9%) the arc spans a
 	// fraction of a degree that never reaches a sample point. Either would
 	// look exactly like a tool with no limit data, so once the headroom arc
-	// is shorter than one on-screen pixel the track itself takes the pressure
-	// color, dimmed, and the empty ring still reads as "red: used up". With
-	// the used display an empty ring means nothing used, and an exhausted
-	// window already draws a full pressure-colored arc.
-	arcPx := pct * 2 * math.Pi * rOut / ss // arc length in final pixels
-	if hasPct && arcPx < 1 && d != render.LimitUsed {
+	// is shorter than one point the track itself takes the pressure color,
+	// dimmed, and the empty ring still reads as "red: used up". With the used
+	// display an empty ring means nothing used, and an exhausted window
+	// already draws a full pressure-colored arc.
+	arc := pct * 2 * math.Pi * rOut / sub // arc length in points
+	if hasPct && arc < 1 && d != render.LimitUsed {
 		track = fill
 		track.A = aExhaustedTrack
 	}
@@ -168,8 +192,8 @@ func drawGauge(img *image.NRGBA, ox int, t schema.Tool, now time.Time, pal palet
 	// fills it with its headroom, so the arc drains as the window is used up
 	// (fuel-gauge reading, #223), or with its use so the arc grows (#228);
 	// the color always tracks used pressure.
-	for py := 0; py < canvas*ss; py++ {
-		for px := ox; px < ox+canvas*ss; px++ {
+	for py := 0; py < canvas*sub; py++ {
+		for px := ox; px < ox+canvas*sub; px++ {
 			dx := float64(px) + 0.5 - cx
 			dy := float64(py) + 0.5 - cy
 			dist := math.Hypot(dx, dy)

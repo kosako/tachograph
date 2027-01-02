@@ -3,7 +3,9 @@ package menubar
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"image/png"
+	"math"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ func toolWith(name string, pct5 float64) schema.Tool {
 	}
 }
 
+// decode returns the image's size in pixels.
 func decode(t *testing.T, b64 string) (w, h int) {
 	t.Helper()
 	raw, err := base64.StdEncoding.DecodeString(b64)
@@ -35,21 +38,51 @@ func decode(t *testing.T, b64 string) (w, h int) {
 	return b.Dx(), b.Dy()
 }
 
-func TestPNGBase64Dimensions(t *testing.T) {
-	s := schema.Status{Tools: []schema.Tool{
-		toolWith(schema.ToolClaudeCode, 34),
-		toolWith(schema.ToolCodex, 78),
-	}}
-	b64, ok := PNGBase64(s, time.Now(), true, render.MetricLimit5h, render.LimitRemaining)
-	if !ok {
-		t.Fatal("PNGBase64 not ok")
+// resolution returns the pixels per inch the image says it has, across and
+// down: what its pHYs chunk, which has to come before the pixels, tells.
+func resolution(t *testing.T, b64 string) (x, y float64) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		t.Fatal(err)
 	}
-	w, h := decode(t, b64)
-	if want := canvas*2 + gap; w != want {
-		t.Errorf("width = %d, want %d", w, want)
+	for rest := raw[8:]; len(rest) >= 12; {
+		n, kind := binary.BigEndian.Uint32(rest), string(rest[4:8])
+		data := rest[8 : 8+n]
+		if kind == "IDAT" {
+			break
+		}
+		if kind == "pHYs" {
+			if n != 9 || data[8] != 1 {
+				t.Fatalf("pHYs = % x, want pixels per meter", data)
+			}
+			perInch := func(b []byte) float64 { return float64(binary.BigEndian.Uint32(b)) * 0.0254 }
+			return perInch(data), perInch(data[4:])
+		}
+		rest = rest[12+n:]
 	}
-	if h != canvas {
-		t.Errorf("height = %d, want %d", h, canvas)
+	t.Fatal("no pHYs chunk before the pixels")
+	return 0, 0
+}
+
+// The image has two pixels for each point it is shown at, and says so: shown at
+// 72 points to the inch, a tool is 22 points high and two are 46 wide, as when
+// it had one (#627).
+func TestPNGBase64Resolution(t *testing.T) {
+	for n, points := range map[int]int{1: 22, 2: 46} {
+		tools := []schema.Tool{toolWith(schema.ToolClaudeCode, 34), toolWith(schema.ToolCodex, 78)}[:n]
+		b64, ok := PNGBase64(schema.Status{Tools: tools}, time.Now(), true, render.MetricLimit5h, render.LimitRemaining)
+		if !ok {
+			t.Fatal("PNGBase64 not ok")
+		}
+		w, h := decode(t, b64)
+		if w != 2*points || h != 44 {
+			t.Errorf("%d tools: %dx%d pixels, want %dx44", n, w, h, 2*points)
+		}
+		x, y := resolution(t, b64)
+		if gotW, gotH := float64(w)*72/x, float64(h)*72/y; math.Abs(gotW-float64(points)) > 0.01 || math.Abs(gotH-22) > 0.01 {
+			t.Errorf("%d tools: shown at %.3fx%.3f points, want %dx22", n, gotW, gotH, points)
+		}
 	}
 }
 
@@ -170,6 +203,22 @@ func TestExhaustedRingStaysVisible(t *testing.T) {
 	}
 }
 
+// The ring goes over to the pressure color once its arc is shorter than a point
+// on the screen, however many pixels of the image that is: the ring is about 61
+// points long, so a point is some 1.6% of the window.
+func TestExhaustedRingFromOnePoint(t *testing.T) {
+	red := func(used float64) int {
+		return reddish(t, schema.Status{Tools: []schema.Tool{toolWith(schema.ToolClaudeCode, used)}}, true)
+	}
+	full := red(100)
+	if n := red(98.6); n < full*9/10 { // 0.85 points, 1.7 pixels
+		t.Errorf("98.6%% used: %d red pixels, want the whole ring (%d)", n, full)
+	}
+	if n := red(98.1); n == 0 || n > full/5 { // 1.15 points
+		t.Errorf("98.1%% used: %d red pixels, want just the arc (the whole ring has %d)", n, full)
+	}
+}
+
 // A tool reporting only a weekly window must still fill the ring when the
 // menu bar metric is limit_5h — the ring falls back to the available window
 // (Codex dropped its 5h window in 2026-07, issue #210).
@@ -212,8 +261,8 @@ func TestUnavailableRendersTrackOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("not ok")
 	}
-	if w, h := decode(t, b64); w != canvas || h != canvas {
-		t.Errorf("dims = %dx%d, want %dx%d", w, h, canvas, canvas)
+	if w, h := decode(t, b64); w != 44 || h != 44 {
+		t.Errorf("dims = %dx%d, want 44x44", w, h)
 	}
 }
 
