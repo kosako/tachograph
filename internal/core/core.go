@@ -167,9 +167,9 @@ func addDaily(t *schema.Tool, tot daily.Totals) {
 }
 
 // addCodexSessionCost estimates the session cost as current model x whole
-// cumulative usage. token_count only carries cumulative totals, so a
-// mid-session model switch is approximated at the current model's rate —
-// daily.cost_usd is the per-event precise figure (#191).
+// cumulative usage (total_token_usage), so a mid-session model switch is
+// approximated at the current model's rate — daily.cost_usd is the per-event
+// precise figure (#191).
 func addCodexSessionCost(t *schema.Tool, prices pricing.Table) {
 	if t.Tool != schema.ToolCodex || !t.Available || t.Error != nil ||
 		t.Model == nil || t.Session == nil || t.Session.Tokens == nil {
@@ -196,12 +196,12 @@ func addCodexSessionCost(t *schema.Tool, prices pricing.Table) {
 // and fallback.session_tokens then share the scope of session_today, daily,
 // and the cost Claude Code reports (#262); one pass over the tree serves
 // both. It is the only place they are counted: the collector leaves them null
-// (#375). Claude only — Codex's cumulative token_count can't be sliced to a
-// single day. No-op when there's no transcript path. When the tree total is
-// unknown (the main transcript or a nested one can't be read, or the main one
-// has no usage yet) session.tokens and fallback.session_tokens become null,
-// not a figure an earlier count left (a snapshot's): unknown is never served
-// as a stale or wrong-semantics value (#185).
+// (#375). Claude only: a Codex session's portion of today isn't counted. No-op
+// when there's no transcript path. When the tree total is unknown (the main
+// transcript or a nested one can't be read, or the main one has no usage yet)
+// session.tokens and fallback.session_tokens become null, not a figure an
+// earlier count left (a snapshot's): unknown is never served as a stale or
+// wrong-semantics value (#185).
 func AddSessionTree(t *schema.Tool, now time.Time, prices pricing.Table) {
 	if !t.Available || t.Error != nil || t.Session == nil || t.Session.TranscriptPath == nil {
 		return
@@ -230,8 +230,9 @@ func AddSessionTree(t *schema.Tool, now time.Time, prices pricing.Table) {
 // over the transcript route (which cannot see them). Once the snapshot is
 // stale, the transcript route is asked too: Claude used outside the
 // statusline (IDE, desktop, `claude -p`) keeps writing transcripts, so when a
-// transcript is fresher its session, model, and collected_at win, and the
-// snapshot's still-running rate-limit windows are carried over (#263).
+// transcript is fresher its session, model, and collected_at win, and if both
+// are a subscription's, the snapshot's still-running rate-limit windows are
+// carried over (#263).
 //
 // Outside the statusline "session" can only mean the most recently observed
 // session, and that reading holds only while it is fresh. Whichever route

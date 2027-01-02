@@ -84,7 +84,7 @@
     "output": 200537,
     "cost_usd": null                  // 料金表ベースの推定コスト。推定額が 0 のとき(料金表にあるモデルの使用が無いときなど)は null
   },
-  "session_today": {                  // 現セッションの当日分のみ。Claudeのみ(Codexは累積記録のためnull)。内訳は daily と同じ
+  "session_today": {                  // 現セッションの当日分のみ。Claudeのみ(Codexは集計しないためnull)。内訳は daily と同じ
     "tokens": 68000,
     "input": 66000,
     "cached_input": 60000,

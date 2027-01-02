@@ -111,6 +111,7 @@ go install github.com/kosako/tachograph/cmd/tacho@latest
 1. Claude Code の `~/.claude/settings.json` (`CLAUDE_CONFIG_DIR` を設定している場合はその下の `settings.json`) から、`tacho` を呼び出す `statusLine` だけを削除します。
    以前の `statusLine` に戻す場合は、同じフォルダの `settings.json.bak` からその項目だけをコピーします。
    このバックアップには、tacho が最初に書き込む直前の設定全体が入っています。ファイルごと戻すと、その後に追加した設定が消えます。
+   `tacho setup claude --write` をやり直したときのバックアップ (`settings.json.<日時>.bak`) もある場合は、戻したい時点のファイルからコピーします。
 2. SwiftBar を使っている場合は、プラグインフォルダから `tacho.30s.sh` (名前を変えた場合はそのファイル) を削除します。
 3. 設定も削除する場合は、先に `tacho config path` で `config.json` の場所を控えておきます。それから、インストール方法に応じて本体を削除します。
    - npm で入れた場合は `npm uninstall -g tachograph` を実行します。
@@ -175,7 +176,7 @@ PATH 上の `tacho` が実行中のバイナリ自身であれば `tacho statusl
 
 うまく動かないときは `tacho doctor` がバイナリの実パス・PATH疎通・各設定ファイル・データソースの鮮度・キャッシュ・SwiftBar連携・各ツールの現在の取得状態(ok / stale / エラー時の対処ヒント)・statusLineの設定状況を診断します。当日使ったモデルと、その単価に使った料金表の行も並べます。
 
-Claude CodeはセッションJSON(モデル・コンテキスト・レートリミット)を `tacho statusline` にパイプし、tachoはそれにCodexの残量を合成して1行表示します。副作用として呼び出しのたびにClaudeのリミット情報がスナップショット保存されるため、別ターミナルの `tacho` / `tacho watch` でも直近のリミットが表示できます(last-known値として最大30日保持され、60分を超えると stale 表示になります。ctx / セッションのトークン・コストは「最後に使ったセッション」の値で、stale になると `--` になります。どれが最後かは、最後の応答と開始のうち新しい方で決めます。使っていないセッションが描き直されても、stale になるまでは替わりません。statusLine を通らない Claude(IDE・デスクトップ版・`claude -p` など)で作業中も、スナップショットが stale になるまではそのスナップショットを表示し、stale になったあとは transcript の方が新しければそちらのモデルとセッションを表示して、リミットはまだリセットされていない枠だけを引き継ぎます)。スナップショット(と 30 秒のキャッシュ)は観測したときの設定ディレクトリ(`CLAUDE_CONFIG_DIR` / `CODEX_HOME`、既定は `~/.claude` / `~/.codex`)に紐づき、別の設定ディレクトリに対して動かす tacho には使われません。
+Claude CodeはセッションJSON(モデル・コンテキスト・レートリミット)を `tacho statusline` にパイプし、tachoはそれにCodexの残量を合成して1行表示します。副作用として、呼び出しのときにClaudeのリミット情報をスナップショットに保存するため、別ターミナルの `tacho` / `tacho watch` でも直近のリミットが表示できます(last-known値として最大30日保持され、60分を超えると stale 表示になります。ctx / セッションのトークン・コストは「最後に使ったセッション」の値で、stale になると `--` になります。どれが最後かは、最後の応答と開始のうち新しい方で決めます。使っていないセッションが描き直されても、stale になるまでは替わりません。statusLine を通らない Claude(IDE・デスクトップ版・`claude -p` など)で作業中も、スナップショットが stale になるまではそのスナップショットを表示し、stale になったあとは transcript の方が新しければそちらのモデルとセッションを表示します。リミットは、どちらもサブスクリプションのものなら、まだリセットされていない枠だけを引き継ぎます)。提供元の手掛かりが `ANTHROPIC_API_KEY` だけで、リミットの枠も届いていないときは、入力の `context_window` に `current_usage` が無い(または null の)間は保存しません。最初の応答が返る前や `/compact` の直後などで、サブスクリプションかどうかがまだ分からないためです(条件の詳細は [docs/schema.md](docs/schema.md) の `backend`)。スナップショット(と 30 秒のキャッシュ)は観測したときの設定ディレクトリ(`CLAUDE_CONFIG_DIR` / `CODEX_HOME`、既定は `~/.claude` / `~/.codex`)に紐づき、別の設定ディレクトリに対して動かす tacho には使われません。
 
 **現状の制約(Claude の残量の鮮度、#331)**: tacho が読める Claude の 5h / weekly は、Claude Code が statusLine に渡す値(Claude Code が API の応答で受け取った値)だけです。このため、この Mac の Claude Code が API を呼んでいない間は更新されず、Claude.ai・デスクトップアプリのチャット・別のマシンでの使用は、次にこの Mac の Claude Code が API を呼ぶまで反映されません。使っている間も、公式の表示(Claude Code の `/usage`、デスクトップアプリの設定画面)より遅れることがあります(1 ポイントの差が約 20 分続いた例があります)。観測が古い値には、SwiftBar で `⚠` が付きます。
 
@@ -236,7 +237,7 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 
 `tokens` 系はどのスコープも**課金対象トークン**(input + cache write + cache read + output)で、`cost` と同じ分母です(v0.5.0 以降。以前の `tokens.all` / `tokens.session.today` は cache read を除いた「新規トークン」でした)。`*.session.today` はClaudeのみです(tacho は Codex の現セッションの当日分を集計しないため、Codex では `--`)。
 
-ステータスラインでは、`*.session.today` は描画のたびに数えますが、`tokens.all` / `cost.all` は SwiftBar や `tacho` と共有するキャッシュの値で、保存から最大 30 秒の間は同じ値を使います。Claude Code は、動きが無い間はステータスラインを描き直さないので、その値は次に描き直されるまで残ります。そのため、両方を並べると、一部であるはずの `*.session.today` が合計を上回って見えることがあります。最新の当日合計は `tacho status --json --no-cache` の `daily` で分かります。
+ステータスラインでは、`*.session.today` は描画のたびに数えますが、`tokens.all` / `cost.all` は SwiftBar や `tacho` と共有するキャッシュの値で、保存から最大 30 秒の間は同じ値を使います。Claude Code は、動きが無い間はステータスラインをあまり描き直さない(リセット時刻の通過やプロンプトキャッシュの期限などでは描き直します)ので、その値は次に描き直されるまで残ります。そのため、両方を並べると、一部であるはずの `*.session.today` が合計を上回って見えることがあります。最新の当日合計は `tacho status --json --no-cache` の `daily` で分かります。
 
 `limits` は、報告のある枠だけを並べます。`5h.pct` や `wk.pct` は、ツールがその枠を報告していないと `--` になります。`limits` なら、報告の無い枠は場所を取らず、報告が戻れば自動で現れます。
 
@@ -250,7 +251,7 @@ tacho config statusline-preset moon      # 選んで statusline.tmpl に書き�
 - 後ろに `pct` / `bar` / `dial` / `moon` / `resets` を `.` でつなぐと、枠ごとにその順で並べます(例: `{claude.limits.dial.pct.resets}`)。何も書かなければ `pct` です。`:幅` は `bar` に効きます
 - `limits.rest` は枠ごとに前へ ` · ` を付けるので、`{claude.limits.first.bar.pct:6}{claude.limits.rest}` のように、間を空けずに続けて書きます
 - 値の無い枠と、リセット時刻を過ぎた枠は、`5h --` のように名前と `--` だけになります
-- statusline の Claude の枠には、以前の呼び出しで受け取った枠も入ります。Claude Code が送ってこなくなった枠も、リセット時刻までは前の値で並びます
+- statusline の Claude の枠には、以前の呼び出しで受け取った枠も入ります。Claude Code が送ってこなくなった枠も、リセット時刻までは前の値で並びます(今のセッションと保存された値が、どちらもサブスクリプションのものであるときだけ)
 
 欠損値は `--` で表示されます。リセット時刻を過ぎた 5h / 週次の枠(終わった周期の値)も、パーセントとリセット時刻は `--`、ゲージとダイヤルはデータ無しの表示になります。観測が古い枠(観測がツールの stale 閾値より前か、ツールの行が stale のとき)の値は薄く表示し、枠ごとに `⚠` を 1 つ付けます(例: `41%⚠`)。`⚠` はテンプレートにあるその枠の最初のパーセントの後ろに付き、パーセントが無いときは最初のゲージかダイヤルの後ろに付きます。行が stale で、テンプレートにそのツールの `stale`(`{claude.stale}` / `{codex.stale}`)があるときは、その印に任せて、値には `⚠` を付けず、色も通常の使用率の色のままにします。5h / 週次のパーセントとゲージは既定で**残量**(残り割合)を表示し、色分けは使用率基準(使用 <50% 緑 / ≥50% 黄 / ≥80% 赤)です。`tacho config set limits.display used` で**使用率**表示に切り替えられます(ゲージは使うほど増え、色分けはそのまま。`remaining` で既定の残量表示に戻ります)。`ctx` はコンテキストの使用率のままです。`--no-color` または `NO_COLOR` で無効化できます。
 
